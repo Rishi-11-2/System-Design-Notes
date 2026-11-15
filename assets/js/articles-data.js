@@ -2524,6 +2524,32 @@ const ARTICLES_DATA = [
       "Anti-Cheat"
     ],
     "featured": true
+  },
+  {
+    "id": "uber-mcp-gateway-management-platform",
+    "slug": "uber-mcp-gateway-management-platform.html",
+    "title": "Designing MCP Gateway: Uber's Scalable Management Platform for 5,000+ Agent Tools",
+    "category": "AI Infrastructure & Distributed Platforms",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "24 min read",
+    "date": "Nov 15, 2026",
+    "badge": "AI Platform Architecture",
+    "pdfSource": "Docs/Uber_MCP_Gateway_Architecture_Technical_Breakdown.pdf",
+    "excerpt": "In-depth architectural breakdown of Uber's MCP Gateway: scaling the Model Context Protocol to 800+ servers and 5,000+ tools. Covers Cadence AutoCrawler discovery engine, protocol translation (gRPC, Thrift, HTTP via Muttley service mesh), Omni MCP incremental discovery, response projection, and multi-actor security.",
+    "tags": [
+      "Uber Engineering",
+      "Model Context Protocol",
+      "MCP Gateway",
+      "AI Agents",
+      "Cadence",
+      "Muttley Service Mesh",
+      "Protocol Translation",
+      "Omni MCP",
+      "Response Projection",
+      "Token Optimization"
+    ],
+    "featured": true
   }
 ];
 

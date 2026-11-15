@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Designing MCP Gateway: Uber's Scalable Management Platform for 5,000+ Agent Tools — System Design Notes</title>
+  <meta name="description" content="In-depth architectural breakdown of Uber's MCP Gateway: scaling the Model Context Protocol to 800+ servers and 5,000+ tools. Covers the Cadence AutoCrawler discovery engine, protocol translation (gRPC, Thrift, HTTP via Muttley service mesh), Omni MCP incremental discovery, response projection, and enterprise access control.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/lib/common.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
+        securityLevel: 'loose'
+      });
+    });
+  </script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">System Design</a>
+      <span>/</span>
+      <span>Uber MCP Gateway Architecture</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Production Architecture • AI Infrastructure &amp; Edge Platforms</span>
+      <h1 class="article-header-title">Designing MCP Gateway: Uber's Scalable Management Platform for 5,000+ Agent Tools</h1>
+      <div class="article-header-meta">
+        <span>📁 Category: AI Infrastructure &amp; Distributed Platforms</span>
+        <span>•</span>
+        <span>⏱️ 24 min read</span>
+        <span>•</span>
+        <span>Source: Uber Engineering Architecture Analysis</span>
+      </div>
+      <div class="article-header-actions">
+        <a href="../Docs/Uber_MCP_Gateway_Architecture_Technical_Breakdown.pdf" target="_blank" download class="btn-secondary">
+          <span>📥 Download Technical PDF (3 Pages)</span>
+        </a>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">📌 Primary Architectural Insight: APIs as the Fastest Path to Agentic Tools</div>
+          <p>As autonomous AI agents and developer assistants expand across enterprise organizations, connecting LLMs to internal production services becomes the primary operational bottleneck. Rather than forcing hundreds of engineering teams to manually write, deploy, and maintain bespoke <strong>Model Context Protocol (MCP)</strong> servers, Uber architected the <strong>MCP Gateway</strong>. By decoupling the control plane (<strong>MCP Registry</strong> powered by Cadence workflows) from the runtime data plane (<strong>Proxy Gateway</strong> integrated into the <strong>Muttley</strong> service mesh sidecar), Uber automatically crawls Interface Definition Languages (IDLs like Protobuf and Thrift), enriches API schemas using LLMs, and transparently projects existing microservices into agent tools. Today, this unified infrastructure powers <strong>800+ MCP servers</strong> and <strong>5,000+ tools</strong> with enterprise-grade access control, dynamic protocol translation, and novel token optimization patterns like <strong>Omni MCP</strong> and <strong>Response Projection</strong>.</p>
+        </div>
+
+        <h2 id="motivation-fragmentation">1. The Enterprise Agent Dilemma: Fragmentation at Scale</h2>
+        <p>When autonomous AI agents first demonstrated capability inside Uber—debugging infrastructure, triaging alerts, querying analytics, and executing automated code migrations—individual engineering teams naturally created ad-hoc tool integrations. The Model Context Protocol (MCP) emerged as an open standard for bridging models to tools, but organic, unmanaged enterprise adoption rapidly triggered systemic failure modes:</p>
+
+        <h3 id="ad-hoc-failure-modes">1.1 Critical Scaling Bottlenecks</h3>
+        <ul>
+          <li><strong>Duplicated Infrastructure:</strong> Dozens of internal teams independently wrote wrapper services and deployed redundant container fleets to bridge similar business APIs to agents.</li>
+          <li><strong>Discovery &amp; Visibility Collapse:</strong> There was no centralized catalog or registry. Engineers building new agents had no visibility into tools already built by other organizations, leading to reinvention and stale endpoints.</li>
+          <li><strong>Protocol Heterogeneity:</strong> Uber's production backend comprises thousands of microservices communicating over heterogeneous protocols: <strong>gRPC</strong> (Protocol Buffers), <strong>TChannel</strong> (Apache Thrift), and legacy <strong>HTTP/REST</strong> (JSON). Point-to-point MCP servers struggled to bridge these disparate binary serialization formats reliably.</li>
+          <li><strong>Security &amp; Governance Blind Spots:</strong> Ad-hoc MCP servers lacked standardized authentication, actor-based authorization (distinguishing whether a human, an automated service, or an autonomous agent initiated an action), rate limiting, and sensitive PII data redaction.</li>
+          <li><strong>Context Window Bloat &amp; Excessive Costs:</strong> The native MCP specification requires agents to establish connections to discrete servers and ingest full JSON schemas upfront. Exposing hundreds of enterprise tools directly to an LLM consumed hundreds of thousands of tokens before an agent even formulated its initial plan, degrading model reasoning and exploding inference costs.</li>
+        </ul>
+
+        <h2 id="core-architecture">2. High-Level Architecture: Control Plane vs. Data Plane</h2>
+        <p>To overcome these challenges, Uber designed the <strong>MCP Gateway</strong> as a centralized orchestration platform divided cleanly into an asynchronous control plane and a high-performance runtime data plane.</p>
+
+        <div class="mermaid">
+flowchart TD
+    subgraph ControlPlane["Control Plane: Discovery &amp; Governance"]
+        IDL_Registry["Uber IDL Registry (Protobuf &amp; Thrift)"]
+        Native_MCP["Native MCP Servers (MCPFx Heartbeats)"]
+        Cadence["Cadence AutoCrawler Workflow"]
+        LLM_Enrich["LLM Tool Schema &amp; Description Generator"]
+        MCP_Registry["MCP Registry (PostgreSQL &amp; Config Store)"]
+        Admin_UI["MCP Registry Dashboard (Service Owner Review)"]
+    end
+
+    subgraph DataPlane["Data Plane: Proxy Gateway Runtime"]
+        Agent_Clients["AI Agents / IDEs / aifx CLI"]
+        Gateway_LB["L7 Edge Proxy Gateway"]
+        Auth_Engine["Access Control Engine (Charter Policies)"]
+        Redactor["Automated PII &amp; Sensitive Data Redaction"]
+        Muttley["Muttley Service Mesh Sidecar"]
+    end
+
+    subgraph Downstream["Enterprise Microservice Mesh"]
+        gRPC_Services["gRPC Microservices (Protobuf)"]
+        Thrift_Services["TChannel Services (Thrift)"]
+        HTTP_Services["HTTP REST Services (JSON)"]
+        ThirdParty["Third-Party Services (Jira, Google via OAuth)"]
+    end
+
+    IDL_Registry --&gt;|Schema Events| Cadence
+    Native_MCP --&gt;|Heartbeat Signals| Cadence
+    Cadence --&gt;|Raw Methods| LLM_Enrich
+    LLM_Enrich --&gt;|Enriched Tools| MCP_Registry
+    Admin_UI --&gt;|Approve &amp; Enable| MCP_Registry
+
+    MCP_Registry --&gt;|Dynamic In-Memory Sync (Fixed Cadence)| Gateway_LB
+
+    Agent_Clients --&gt;|JSON-RPC 2.0 /mcp| Gateway_LB
+    Gateway_LB --&gt; Auth_Engine
+    Auth_Engine --&gt; Redactor
+    Redactor --&gt;|Wire Serialization| Muttley
+
+    Muttley --&gt;|gRPC / HTTP2| gRPC_Services
+    Muttley --&gt;|TChannel / Thrift| Thrift_Services
+    Muttley --&gt;|HTTP / JSON| HTTP_Services
+    Muttley --&gt;|Token Exchange| ThirdParty
+        </div>
+
+        <h3 id="architectural-components">2.1 Core Platform Components</h3>
+        <ol>
+          <li><strong>MCP Registry (Control Plane):</strong> A distributed database and metadata catalog maintaining definitions for over 800 MCP servers and 5,000+ tools. It manages ownership hierarchies, schema versioning, audit histories, and enablement flags.</li>
+          <li><strong>AutoCrawler Engine:</strong> A distributed background scanner built on <strong>Cadence</strong> that automatically monitors Uber's IDL (Interface Definition Language) repository and live service heartbeats, synthesizing production APIs into candidate MCP tool definitions.</li>
+          <li><strong>Proxy Gateway (Data Plane):</strong> A high-throughput, low-latency microservice that exposes virtualized endpoints (<code>/&lt;service-name&gt;/mcp</code>). It performs dynamic protocol translation, applies actor-level authorization, and redacts PII at runtime.</li>
+          <li><strong>Muttley Service Mesh Integration:</strong> Rather than reimplementing network routing, load balancing, or circuit breakers, the Gateway delegates downstream dispatch to Muttley—Uber's battle-tested internal service mesh sidecar.</li>
+        </ol>
+
+        <h2 id="autocrawler-discovery">3. AutoCrawler: The Automated API-to-Tool Discovery Engine</h2>
+        <p>At Uber's scale, asking service owners to manually handcraft MCP tool schemas for thousands of existing APIs would result in adoption stalling. AutoCrawler solves this by treating the company's existing schema repository as the primary source of truth.</p>
+
+        <div class="mermaid">
+sequenceDiagram
+    autonumber
+    participant Cadence as Cadence Cron Trigger
+    participant Crawler as AutoCrawler Worker
+    participant IDL as Uber IDL Repository
+    participant LLM as LLM Schema Synthesizer
+    participant Registry as MCP Registry
+
+    Cadence-&gt;&gt;Crawler: Trigger Scheduled Scan
+    Crawler-&gt;&gt;IDL: Query New/Updated Protobuf &amp; Thrift Definitions
+    IDL--&gt;&gt;Crawler: Return IDL Schemas &amp; Method Comments
+    Crawler-&gt;&gt;LLM: Prompt: Transform RPC Schemas into Agent-Friendly Tool Descriptions
+    LLM--&gt;&gt;Crawler: Return Natural-Language Prompts &amp; JSON-RPC Schemas
+    Crawler-&gt;&gt;Registry: Upsert Virtual MCP Server (Status: DISABLED)
+    Crawler-&gt;&gt;Registry: Register Converted Tools (Status: DISABLED)
+    Note over Registry: Awaits Explicit Service Owner Review &amp; Activation
+        </div>
+
+        <h3 id="idl-backed-crawling">3.1 IDL-Backed Services (Protobuf &amp; Thrift)</h3>
+        <p>For services defined in Protobuf or Thrift, AutoCrawler executes a five-stage extraction pipeline:</p>
+        <ul>
+          <li><strong>Virtual Server Upsert:</strong> Materializes or updates a virtual MCP server entity mapping directly to the underlying service cluster.</li>
+          <li><strong>AST &amp; Comment Parsing:</strong> Parses IDL abstract syntax trees (ASTs), extracting RPC method names, input/output data structures, deprecation tags, and developer docstrings.</li>
+          <li><strong>LLM Description Enrichment:</strong> Developer docstrings are often too terse or domain-specific for generalized agent reasoning. An LLM ingests the extracted signatures and generates rich, agent-optimized descriptions detailing <em>when</em> to select the tool, <em>what side-effects</em> occur, and <em>how parameters map to domain concepts</em>.</li>
+          <li><strong>Schema Normalization:</strong> Binary Protobuf and Thrift structures are converted into standardized, validated JSON-RPC 2.0 schemas.</li>
+          <li><strong>Quarantined Registration:</strong> The tool is registered in the MCP Registry in an inactive state.</li>
+        </ul>
+
+        <h3 id="native-mcpservers">3.2 Native MCP Servers &amp; MCPFx</h3>
+        <p>In addition to auto-generated tools from existing APIs, teams build custom, agent-native tools using <strong>MCPFx</strong>—Uber's internal Go/Java application framework for MCP servers. Each native server emits a lightweight periodic heartbeat metric. AutoCrawler listens for these heartbeats, automatically queries the server's <code>listTools</code> endpoint, and provisions a transparent proxy registration in the centralized Registry.</p>
+
+        <h2 id="governance-ownership">4. Governance &amp; Service Ownership: "Discovery Does Not Imply Exposure"</h2>
+        <p>A non-negotiable security tenet of the MCP Gateway is that <strong>automated discovery never equates to public agent exposure</strong>. An uncurated agent tool with write capabilities could execute unintended mutations across production datastores.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">⚠️ The Principle of Explicit Enablement</div>
+          <p>Every auto-crawled server and tool begins in a <strong>strictly disabled state</strong>. Ownership is automatically bound to the verified team owning the underlying microservice. Before any agent can invoke a tool, the owning team must review the LLM-generated description, verify parameter constraints, approve configuration diffs, and toggle active enablement in the MCP Registry UI. If an API contract changes, AutoCrawler generates a config diff that requires human review and supports 1-click rollbacks to previous stable versions.</p>
+        </div>
+
+        <h2 id="data-plane-runtime">5. Runtime Data Plane &amp; Protocol Translation</h2>
+        <p>The Proxy Gateway is the runtime execution tier. Rather than maintaining heavy database connections per request, the data plane continuously syncs server and tool metadata from the control plane at a fixed cadence (e.g., every 30 seconds). Changes to schemas, rate limits, or access policies propagate into the gateway's in-memory routing tables in real time without requiring service restarts or rolling pod deployments.</p>
+
+        <h3 id="protocol-translation-pipeline">5.1 Dynamic Protocol Translation Workflow</h3>
+        <p>When an agent issues a standardized JSON-RPC 2.0 tool invocation (e.g., <code>POST /rider-service/mcp</code> with method <code>tools/call</code>):</p>
+        <ol>
+          <li><strong>Routing Lookup:</strong> The server handler retrieves the in-memory metadata describing the downstream target (HTTP endpoint, gRPC service/method, or TChannel procedure).</li>
+          <li><strong>Wire Format Serialization:</strong> The Gateway converts the incoming JSON arguments into the target wire format:
+            $\text{Payload}_{\text{Wire}} = \text{Serialize}_{\text{TargetFormat}}(\text{JSON}_{\text{Args}})$
+          </li>
+          <li><strong>Muttley Sidecar Dispatch:</strong> The request is dispatched via the local Muttley sidecar using internal mTLS, taking advantage of automatic load balancing, retry budgets, circuit breaking, and distributed tracing.</li>
+          <li><strong>Response Transcoding:</strong> The downstream binary response (Protobuf/Thrift) is transcoded back into clean, JSON-RPC 2.0 compliant response frames and streamed back to the agent.</li>
+        </ol>
+
+        <h2 id="security-redaction">6. Enterprise Security: Actor-Based Authorization &amp; Redaction</h2>
+        <p>Allowing autonomous agents to interact with production microservices requires sophisticated perimeter security. Traditional API keys or static credentials fail because they do not capture the multi-tier delegation chain.</p>
+
+        <h3 id="actor-based-auth">6.1 Multi-Actor Charter Policies</h3>
+        <p>The Gateway integrates directly with Uber's internal Access Control System, evaluating incoming requests across three distinct caller actors:</p>
+        <ul>
+          <li><strong>The Human User:</strong> The employee or customer directing the agent (e.g., Engineer Jane Doe).</li>
+          <li><strong>The Client Service:</strong> The operational platform running the agent (e.g., Incident Triage Worker Pool).</li>
+          <li><strong>The Agent Identity:</strong> The specific model/system configuration executing the prompt.</li>
+        </ul>
+        <p>Security policies (termed <em>Charters</em>) are evaluated at the virtual server level with optional granular overrides per tool. For example, a diagnostic read-only tool may permit automated agent execution, whereas a destructive database migration tool requires explicit human approval tokens.</p>
+
+        <h3 id="pii-redaction">6.2 Real-Time PII &amp; Sensitive Data Redaction</h3>
+        <p>Tool execution results frequently contain sensitive operational data, including customer telephone numbers, GPS coordinates, or payment identifiers. The Proxy Gateway applies high-throughput, regex and semantic redaction filters at the egress boundary, masking PII before the response payload is returned to the LLM context.</p>
+
+        <h2 id="extending-gateway">7. Solving Context Bloat, Token Exhaustion &amp; Cost</h2>
+        <p>When Uber reached hundreds of MCP servers and thousands of tools, the platform encountered an unexpected scaling limit: <strong>Context Window Bloat</strong>. In standard MCP, an agent client must receive the schemas of all available tools upfront. Injecting 5,000 JSON schemas consumes millions of tokens, completely overwhelming the model's context window, degrading prompt adherence, and incurring massive inference expenses.</p>
+
+        <p>To overcome this, Uber engineered three pioneering platform extensions:</p>
+
+        <div class="mermaid">
+flowchart LR
+    subgraph Problem["The Enterprise Scale Problem"]
+        P1["800+ MCP Servers<br/>5,000+ Tools"] --&gt;|Direct Injection| P2["2,500,000+ Tokens<br/>Context Bloat &amp; High Cost"]
+    end
+
+    subgraph Solutions["Gateway Optimization Tier"]
+        S1["Omni MCP<br/>4 Meta-Tools Discovery"]
+        S2["Response Projection<br/>GraphQL-Style Field Trimming"]
+        S3["Code Mode (aifx)<br/>Shell CLI &amp; File Grep"]
+    end
+
+    subgraph Result["Production Efficiency"]
+        R1["Sub-5,000 Token Footprint<br/>99% Context Reduction"]
+    end
+
+    P1 -.->|Replaced By| Solutions
+    Solutions --&gt; Result
+        </div>
+
+        <h3 id="omni-mcp">7.1 Omni MCP: Hierarchical, Incremental Discovery</h3>
+        <p>Instead of connecting an agent to 800 separate endpoints, Uber introduced <strong>Omni MCP</strong>—a single, universal proxy server that exposes only <strong>four meta-tools</strong>:</p>
+
+        <pre><code class="language-text">1. discover_server(intent_query)
+   ↳ Performs semantic search across the MCP Registry to find relevant servers.
+   ↳ Returns: Matching server IDs (e.g., ["trip-management", "driver-status"])
+
+2. discover_tools(server_name)
+   ↳ Lists names and high-level descriptions of tools hosted by that specific server.
+   ↳ Returns: Tool names without heavy JSON schemas.
+
+3. get_tool_schema(tool_name)
+   ↳ Fetches the exact input/output JSON schema for a single tool on-demand.
+   ↳ Injected into context only when the agent decides to invoke it.
+
+4. invoke_tool(tool_name, arguments)
+   ↳ Dispatches the execution request through the Proxy Gateway.</code></pre>
+
+        <p>By moving from static upfront declaration to <strong>just-in-time incremental tool resolution</strong>, Omni MCP slashes context consumption by over 95%, allowing agents to query a universe of 5,000+ tools while maintaining a minuscule initial context footprint.</p>
+
+        <h3 id="response-projection">7.2 Response Projection: GraphQL-Style Runtime Trimming</h3>
+        <p>Enterprise microservice APIs typically return massive JSON documents containing hundreds of diagnostic fields. When an LLM only needs two specific attributes (e.g., <code>trip_status</code> and <code>fare_amount</code>), ingesting the entire raw response wastes tokens and dilutes attention.</p>
+        <p>The MCP Gateway solves this by dynamically injecting a <code>_projected_fields</code> parameter into auto-generated tool schemas. The model specifies an array of JSON paths it actually needs:</p>
+
+        <pre><code class="language-json">{
+  "trip_id": "8934f-39d2",
+  "_projected_fields": [
+    "trip.status",
+    "trip.driver.first_name",
+    "fare.total_amount"
+  ]
+}</code></pre>
+
+        <p>The Gateway inspects the downstream response, strips all unrequested keys in memory, and returns only the projected projection slice. This guarantees enterprise schema compatibility without token bloat.</p>
+
+        <h3 id="code-mode">7.3 Code Mode &amp; the <code>aifx</code> CLI</h3>
+        <p>For autonomous software engineering agents operating within terminal shells, passing large JSON-RPC payloads into conversational context is anti-pattern. Uber introduced <strong>Code Mode</strong> via <code>aifx</code>—Uber's internal agentic CLI tool.</p>
+        <p>Agents execute MCP operations directly via shell commands:</p>
+        <pre><code class="language-bash"># Search for tools across the entire enterprise
+aifx mcp search "query driver location"
+
+# Invoke tool and stream output directly to local disk
+aifx mcp call driver-locator --trip-id="xyz" > /tmp/driver_info.json
+
+# Extract only necessary fields using standard shell utilities
+jq '.coordinates' /tmp/driver_info.json</code></pre>
+        <p>By directing raw data to disk and using filesystem tools (<code>grep</code>, <code>jq</code>, <code>head</code>), coding agents inspect only what they need, keeping context pristine. Code Mode is now the default operational pattern for developer assistants across Uber.</p>
+
+        <h2 id="third-party-integrations">8. Third-Party Integrations &amp; Token Exchange</h2>
+        <p>Enterprise workflows require agents to interact with external SaaS ecosystems such as Jira, Google Workspace, and GitHub. The MCP Gateway manages these interactions through a secure token delegation pattern:</p>
+
+        <div class="mermaid">
+sequenceDiagram
+    autonumber
+    participant Agent as Autonomous Agent
+    participant Gateway as MCP Gateway
+    participant AuthExchange as Third-Party Token Exchange Service
+    participant SaaS as External SaaS (e.g., Jira API)
+
+    Agent-&gt;&gt;Gateway: Call Jira MCP Tool (Internal User JWT)
+    Gateway-&gt;&gt;Gateway: Enforce Rate Limits &amp; Audit Logs
+    Gateway-&gt;&gt;AuthExchange: Forward Internal Token &amp; Request
+    AuthExchange-&gt;&gt;AuthExchange: Validate Identity &amp; Exchange for OAuth2 Refresh Token
+    AuthExchange-&gt;&gt;SaaS: Dispatch API Call with OAuth Bearer Token
+    SaaS--&gt;&gt;AuthExchange: Return SaaS Response
+    AuthExchange--&gt;&gt;Gateway: Return Encrypted Response
+    Gateway-&gt;&gt;Gateway: Apply Data Redaction Filters
+    Gateway--&gt;&gt;Agent: Return Cleaned Tool Result
+        </div>
+
+        <p>This architecture guarantees that agents never touch or store third-party credentials, while centralizing revoke capabilities and compliance audits.</p>
+
+        <h2 id="scale-impact">9. Production Scale &amp; Architectural Takeaways</h2>
+        <p>Uber's MCP Gateway demonstrates that the primary challenge of building enterprise agentic systems is not model capability, but the <strong>connective infrastructure</strong> that connects models to production systems safely and reliably.</p>
+
+        <table style="width:100%; border-collapse: collapse; margin-top: 1.5rem;">
+          <thead>
+            <tr style="border-bottom: 2px solid var(--border-color); text-align: left;">
+              <th style="padding: 0.75rem;">System Dimension</th>
+              <th style="padding: 0.75rem;">Traditional / Ad-Hoc MCP</th>
+              <th style="padding: 0.75rem;">Uber MCP Gateway Platform</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="border-bottom: 1px solid var(--border-color);">
+              <td style="padding: 0.75rem;"><strong>Tool Creation</strong></td>
+              <td style="padding: 0.75rem;">Manual server coding per API; high developer friction</td>
+              <td style="padding: 0.75rem;">AutoCrawler scans IDL (Protobuf/Thrift); zero-code creation</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border-color);">
+              <td style="padding: 0.75rem;"><strong>Governance</strong></td>
+              <td style="padding: 0.75rem;">Decentralized, untracked, implicit exposure</td>
+              <td style="padding: 0.75rem;">Disabled-by-default; mandatory service owner review and diffs</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border-color);">
+              <td style="padding: 0.75rem;"><strong>Protocol Support</strong></td>
+              <td style="padding: 0.75rem;">Hardcoded HTTP/JSON bindings</td>
+              <td style="padding: 0.75rem;">Dynamic translation to gRPC, TChannel, and HTTP via Muttley mesh</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border-color);">
+              <td style="padding: 0.75rem;"><strong>Context Scaling</strong></td>
+              <td style="padding: 0.75rem;">Static schema injection; collapses at &gt;50 tools</td>
+              <td style="padding: 0.75rem;">Omni MCP (4 meta-tools), Response Projection, and Code Mode</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border-color);">
+              <td style="padding: 0.75rem;"><strong>Security &amp; Auth</strong></td>
+              <td style="padding: 0.75rem;">Static API keys; no caller distinction</td>
+              <td style="padding: 0.75rem;">Multi-actor Charters (Human + Service + Agent); automated PII redaction</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border-color);">
+              <td style="padding: 0.75rem;"><strong>Current Footprint</strong></td>
+              <td style="padding: 0.75rem;">Fragmented single-team silos</td>
+              <td style="padding: 0.75rem;"><strong>800+ MCP Servers, 5,000+ Tools</strong> serving company-wide agents</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout callout-note" style="margin-top: 2.5rem;">
+          <div class="callout-title">🎯 Key Architectural Lessons for Engineering Teams</div>
+          <p>
+            <strong>1. Meet Microservices Where They Are:</strong> Asking teams to rewrite services into native agent interfaces fails at enterprise scale. Expose existing APIs transparently through automated IDL crawling.<br>
+            <strong>2. Separate Control Plane from Data Plane:</strong> Use Cadence/Temporal workflows for discovery and human-in-the-loop governance, while keeping the runtime proxy lightweight, in-memory, and synchronized.<br>
+            <strong>3. Treat Context as a Precious Resource:</strong> At scale, naive tool schema injection destroys model performance. Design for lazy, hierarchical tool discovery (Omni MCP) and runtime response projection.<br>
+            <strong>4. Leverage Existing Mesh Infrastructure:</strong> Avoid building custom routing, load balancing, or circuit breaking—integrate directly with your company's service mesh sidecars (like Muttley or Envoy).
+          </p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Table of Contents</div>
+        <ul class="toc-list">
+          <li><a href="#motivation-fragmentation">1. The Enterprise Dilemma</a></li>
+          <li class="toc-sub"><a href="#ad-hoc-failure-modes">Ad-Hoc Bottlenecks</a></li>
+          <li><a href="#core-architecture">2. High-Level Architecture</a></li>
+          <li class="toc-sub"><a href="#architectural-components">Core Subsystems</a></li>
+          <li><a href="#autocrawler-discovery">3. AutoCrawler Engine</a></li>
+          <li class="toc-sub"><a href="#idl-backed-crawling">IDL-Backed Services</a></li>
+          <li class="toc-sub"><a href="#native-mcpservers">Native MCP &amp; MCPFx</a></li>
+          <li><a href="#governance-ownership">4. Governance &amp; Ownership</a></li>
+          <li><a href="#data-plane-runtime">5. Runtime Data Plane</a></li>
+          <li class="toc-sub"><a href="#protocol-translation-pipeline">Protocol Translation</a></li>
+          <li><a href="#security-redaction">6. Enterprise Security &amp; Auth</a></li>
+          <li class="toc-sub"><a href="#actor-based-auth">Multi-Actor Charters</a></li>
+          <li class="toc-sub"><a href="#pii-redaction">PII Redaction</a></li>
+          <li><a href="#extending-gateway">7. Context Optimization</a></li>
+          <li class="toc-sub"><a href="#omni-mcp">Omni MCP Discovery</a></li>
+          <li class="toc-sub"><a href="#response-projection">Response Projection</a></li>
+          <li class="toc-sub"><a href="#code-mode">Code Mode (aifx)</a></li>
+          <li><a href="#third-party-integrations">8. Third-Party Integrations</a></li>
+          <li><a href="#scale-impact">9. Scale &amp; Engineering Lessons</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Curated engineering notes, production architecture dissections, and distributed systems research papers.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Core Categories</h5>
+        <ul>
+          <li><a href="uber-mcp-gateway-management-platform.html">Uber MCP Gateway Architecture</a></li>
+          <li><a href="chess-com-system-design-multiplayer.html">Chess.com Real-Time Architecture</a></li>
+          <li><a href="storage-compute-separation-aurora.html">Storage-Compute Separation</a></li>
+          <li><a href="kafka-exactly-once-semantics.html">Kafka Exactly-Once (EOS)</a></li>
+          <li><a href="amazon-aurora-cloud-native-databases.html">Amazon Aurora Architecture</a></li>
+          <li><a href="microservices-adoption-tradeoffs.html">Microservices Architecture</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../Docs/System_Design_Notes.pdf" target="_blank">Complete Notes (184 Pages)</a></li>
+          <li><a href="../Docs/Uber_MCP_Gateway_Architecture_Technical_Breakdown.pdf" target="_blank">Uber MCP Gateway PDF (3 Pages)</a></li>
+          <li><a href="../Docs/Chess_Com_System_Design_Multiplayer_Technical_Breakdown.pdf" target="_blank">Chess.com PDF (3 Pages)</a></li>
+          <li><a href="../Docs/Uber_Emergency_SOS_Architecture_Breakdown.pdf" target="_blank">Uber SOS PDF (3 Pages)</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>
