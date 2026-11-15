@@ -2499,6 +2499,31 @@ const ARTICLES_DATA = [
       "Edge Optimization"
     ],
     "featured": true
+  },
+  {
+    "id": "chess-com-system-design-multiplayer",
+    "slug": "chess-com-system-design-multiplayer.html",
+    "title": "Designing a Scalable Real-Time Multiplayer Chess Platform: The Chess.com Architecture",
+    "category": "Real-Time Systems & Gaming",
+    "categorySlug": "real-time-systems",
+    "topic": "system-design",
+    "readTime": "26 min read",
+    "date": "Nov 15, 2026",
+    "badge": "Real-Time Gaming",
+    "pdfSource": "Docs/Chess_Com_System_Design_Multiplayer_Technical_Breakdown.pdf",
+    "excerpt": "Exhaustive technical deep dive into designing an online multiplayer chess platform like Chess.com: WebSockets connection tier, Redis ZSET matchmaking algorithms, authoritative game loops, bitboard board representation, lag compensation, spectator fanout, and anti-cheat analysis pipelines.",
+    "tags": [
+      "Chess.com",
+      "WebSockets",
+      "Real-Time Gaming",
+      "Redis ZSET",
+      "Matchmaking",
+      "Bitboards",
+      "Lag Compensation",
+      "Spectator Fanout",
+      "Anti-Cheat"
+    ],
+    "featured": true
   }
 ];
 
