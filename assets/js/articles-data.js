@@ -2550,6 +2550,55 @@ const ARTICLES_DATA = [
       "Token Optimization"
     ],
     "featured": true
+  },
+  {
+    "id": "claude-dreaming-dynamic-workflow-memory",
+    "slug": "claude-dreaming-dynamic-workflow-memory.html",
+    "title": "Dreaming with Dynamic Workflows: Distilling Multi-Session Agent Memory at Scale",
+    "category": "AI Infrastructure & Agent Systems",
+    "categorySlug": "agent-systems",
+    "topic": "system-design",
+    "readTime": "22 min read",
+    "date": "Nov 15, 2026",
+    "badge": "Agent Architecture",
+    "pdfSource": "Docs/Claude_Dreaming_Dynamic_Workflow_Technical_Breakdown.pdf",
+    "excerpt": "Architectural analysis of Anthropic's Dreaming pattern: using Claude Managed Agents dynamic workflows to distill multi-session execution transcripts into an indexed, wiki-style memory store for future autonomous sessions.",
+    "tags": [
+      "Anthropic",
+      "Claude Managed Agents",
+      "Dynamic Workflows",
+      "Agent Memory",
+      "Dreaming Pattern",
+      "Knowledge Distillation",
+      "Multi-Agent Systems",
+      "Few-Turn Optimization"
+    ],
+    "featured": true
+  },
+  {
+    "id": "airbnb-frontier-quality-llm-classifiers-benchmark",
+    "slug": "airbnb-frontier-quality-llm-classifiers-benchmark.html",
+    "title": "Frontier Quality at 1% Cost: Benchmarking Airbnb's GLOWC Production LLM Classifiers",
+    "category": "ML Infrastructure & LLM Serving",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "20 min read",
+    "date": "Nov 15, 2026",
+    "badge": "Production ML Serving",
+    "pdfSource": "Docs/Airbnb_Production_LLM_Classifiers_Technical_Breakdown.pdf",
+    "excerpt": "Exhaustive production benchmark and architectural analysis of Airbnb's GLOWC framework: fine-tuning compact 2B parameter LLMs to match GPT-6.1 Sol and Claude Sonnet 5.5 quality in under 100ms at 1% of the cost.",
+    "tags": [
+      "Airbnb Engineering",
+      "GLOWC",
+      "LLM Serving",
+      "vLLM",
+      "Fine-Tuning",
+      "Content Moderation",
+      "Gemma4-E2B",
+      "Logprob Calibration",
+      "Cost Optimization"
+    ],
+    "featured": true
   }
 ];
 

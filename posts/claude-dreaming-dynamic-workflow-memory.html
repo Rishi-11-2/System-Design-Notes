@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dreaming with Dynamic Workflows: Distilling Multi-Session Agent Memory at Scale — System Design Notes</title>
+  <meta name="description" content="In-depth architectural analysis of Anthropic's Dreaming pattern: using Claude Managed Agents and dynamic workflows to distill multi-session execution transcripts into an indexed, wiki-style memory store for future autonomous sessions.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/lib/common.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
+        securityLevel: 'loose'
+      });
+    });
+  </script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <div class="article-layout">
+    <div class="article-breadcrumb">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html#agent-systems">AI Infrastructure &amp; Agent Systems</a>
+      <span>/</span>
+      <span>Dreaming with Dynamic Workflows</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Agent Architecture • Multi-Session Memory Consolidation</span>
+      <h1 class="article-header-title">Dreaming with Dynamic Workflows: Distilling Multi-Session Agent Memory at Scale</h1>
+      <div class="article-header-meta">
+        <span>📁 Category: AI Infrastructure &amp; Agent Systems</span>
+        <span>•</span>
+        <span>⏱️ 22 min read</span>
+        <span>•</span>
+        <span>Source: Anthropic Claude Managed Agents &amp; Claude Cookbook</span>
+      </div>
+      <div class="article-header-actions">
+        <a href="../Docs/Claude_Dreaming_Dynamic_Workflow_Technical_Breakdown.pdf" target="_blank" download class="btn-secondary">
+          <span>📥 Download Technical PDF (3 Pages)</span>
+        </a>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">📌 Architectural Essence: The Nightly Memory Consolidation Paradigm</div>
+          <p>Every autonomous AI agent session begins completely stateless: without historical context, it knows nothing about past failures, verified CLI flags, code conventions, or key team decisions. Storing raw conversation transcripts directly in prompt context quickly breaks context window boundaries and inflates inference costs with redundant chatter. The <strong>Dreaming Pattern</strong>, introduced in the Claude Managed Agents cookbook, implements an offline consolidation pipeline inspired by biological sleep. Running as an automated background workflow (e.g., via nightly cron), a <strong>Lead Agent</strong> (Claude Sonnet 5.5) orchestrates parallel <strong>Transcript Analyzers</strong> (Claude Haiku 5.5) in batches of 20 to extract, verify, and enrich knowledge, followed by an <strong>Organizer Agent</strong> that reconciles conflicts, prunes dead ends, and maintains a structured, wiki-style memory directory (<code>_index.md</code> and linked Markdown files). Future agent sessions mount this distilled memory store <em>read-only</em>, instantly gaining historical hindsight with minimal prompt overhead.</p>
+        </div>
+
+        <h2 id="the-memory-problem">1. The Multi-Session Agent Dilemma: The Rediscovery Tax</h2>
+        <p>In production agent deployments—such as automated code maintenance, cloud infrastructure triage, or long-running developer assistants—agents run tens or hundreds of distinct sessions. However, standard LLM execution frameworks suffer from fundamental structural limitations across sessions:</p>
+
+        <h3 id="statelessness-rediscovery">1.1 The Rediscovery Tax</h3>
+        <p>Because each session starts tabula rasa, new agent instances waste significant tool-call turns and token budgets rediscovering facts that earlier sessions already established:</p>
+        <ul>
+          <li><strong>Command-line parameters:</strong> Which obscure build flag bypassed a known toolchain compilation bug?</li>
+          <li><strong>Architecture decisions:</strong> Why did the team reject a particular database library in favor of another three days ago?</li>
+          <li><strong>Ephemeral failures:</strong> Which CI runner data directory was flaky, requiring explicit path overrides?</li>
+        </ul>
+
+        <h3 id="naive-memory-failure-modes">1.2 Failure Modes of Naive Memory Implementations</h3>
+        <p>Early attempts to provide cross-session memory typically fall into two flawed extremes:</p>
+        <ol>
+          <li><strong>Raw Transcript Dumping:</strong> Concatenating prior conversation histories into the system prompt. This rapidly exhausts context windows, drowns the model in noisy token chatter, and causes catastrophic attention decay.</li>
+          <li><strong>Naive Vector Similarity Search (RAG):</strong> Chunking chat transcripts into vector databases and embedding-matching them against current user prompts. RAG frequently retrieves outdated, superseded, or contradictory facts without chronological awareness, giving the agent false confidence in deprecated workarounds.</li>
+        </ol>
+
+        <h2 id="dreaming-paradigm">2. The "Dreaming" Architecture Paradigm</h2>
+        <p>Biological cognition separates live waking execution from offline sleep consolidation. During waking hours, organisms make observations, encounter dead ends, and commit mistakes. During sleep (specifically slow-wave and REM sleep), the brain replays episodic experiences, extracts generalized patterns, resolves contradictions, and prunes low-priority synaptic noise.</p>
+        
+        <p>The <strong>Dreaming with Dynamic Workflows</strong> pattern adapts this exact cognitive architecture to autonomous AI agents:</p>
+
+        <div class="mermaid">
+flowchart TD
+  subgraph Live_Execution["Waking Phase: Live Production Sessions"]
+    S1["Agent Session 1<br>(Interactive / Coding)"]
+    S2["Agent Session 2<br>(Bug Triage / CLI)"]
+    S3["Agent Session N<br>(Refactoring / Tests)"]
+  end
+
+  subgraph Session_Export["Session Export Tier"]
+    T1["Transcript 01.txt"]
+    T2["Transcript 02.txt"]
+    TN["Transcript N.txt"]
+  end
+
+  subgraph Dreaming_Workflow["Dreaming Dynamic Workflow (Nightly Cron)"]
+    Lead["Lead Agent<br>(Claude Sonnet 5.5)<br>Orchestration Script"]
+    
+    subgraph Parallel_Analyzers["Phase 1: Parallel Batch Analyzers (Haiku 5.5)"]
+      A1["Analyzer 1<br>(Group 1)"]
+      A2["Analyzer 2<br>(Group 1)"]
+      AN["Analyzer N<br>(Group M)"]
+    end
+    
+    subgraph Phase2_Organizer["Phase 2: Global Memory Organizer (Haiku 5.5)"]
+      Org["Organizer Agent<br>Deduplication &amp; Indexing"]
+    end
+  end
+
+  subgraph Wiki_Store["Distilled Wiki Memory Store (Read-Only)"]
+    Idx["_index.md<br>(Domain Headings)"]
+    F1["tools-and-flags.md"]
+    F2["database-schema.md"]
+    FN["incident-resolutions.md"]
+  end
+
+  S1 --> T1
+  S2 --> T2
+  S3 --> TN
+
+  T1 & T2 & TN --> Lead
+  Lead --> A1 & A2 & AN
+  A1 & A2 & AN -->|Verify & Enrich| Wiki_Store
+  Wiki_Store -->|Tidy & Prune| Org
+  Org -->|Updated Wiki & Audit| Wiki_Store
+
+  Wiki_Store -.->|Mounted Read-Only| NextSession["Future Session (N+1)<br>Instant Hindsight, Zero Re-discovery"]
+        </div>
+
+        <h2 id="dynamic-workflow-hierarchy">3. Three-Tier Agent Roles in Dynamic Workflows</h2>
+        <p>The Dreaming architecture uses a structured multi-agent hierarchy where each agent tier has strict responsibilities, specialized system prompts, and tailored model selection:</p>
+
+        <div class="table-container">
+          <table class="comparison-table">
+            <thead>
+              <tr>
+                <th>Agent Role</th>
+                <th>Pinned Model</th>
+                <th>Core Responsibilities</th>
+                <th>Operational Constraints</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Lead Agent</strong></td>
+                <td><strong>Claude Sonnet 5.5</strong></td>
+                <td>Translates high-level job instructions into dynamic workflow code; schedules batch execution phases; monitors status and collects final audit reports.</td>
+                <td><strong>Never reads raw transcripts</strong> and never directly writes memory markdown files. Strictly acts as the meta-orchestrator.</td>
+              </tr>
+              <tr>
+                <td><strong>Transcript Analyzer</strong></td>
+                <td><strong>Claude Haiku 5.5</strong></td>
+                <td>Assigned exactly one session transcript. Reads full tool calls, cross-references existing memory files, verifies claims, enriches facts with timestamps, and drafts updates.</td>
+                <td>Runs concurrently in batches of 20 via <code>step.parallel()</code>. Enforces the strict "Fewer-Turns" batch I/O protocol.</td>
+              </tr>
+              <tr>
+                <td><strong>Memory Organizer</strong></td>
+                <td><strong>Claude Haiku 5.5</strong></td>
+                <td>Executes after all analyzers complete. Performs global deduplication, re-indexes <code>_index.md</code>, splits oversized files (&gt;100 KB), and resolves cross-transcript contradictions.</td>
+                <td>Runs once per dream. Does not invent facts or delete verified content; only reorganizes, renames, and reconciles.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="phase-1-transcript-analysis">4. Phase 1 Mechanics: Distributed Transcript Analysis</h2>
+        <p>The Lead Agent partitions the list of exported transcript files into manageable batches (typically 20 files per batch) to avoid hitting concurrency limits or rate throttles while maximizing throughput:</p>
+
+        <pre><code class="language-javascript">// Dynamic workflow code generated by the Lead Agent
+let groupSize = 20;
+function makeGroups(files) {
+  let g = [];
+  for (let i = 0; i < files.length; i += groupSize) {
+    g.push(files.slice(i, i + groupSize));
+  }
+  return g;
+}
+
+let groups = makeGroups(transcriptFiles);
+return await step.workflow({
+  name: "Distill transcripts into memory",
+  description: "Analyzers read each transcript and add facts to the wiki store",
+  phases: [
+    {
+      title: "Analyze transcripts",
+      detail: "One analyzer per transcript, processed in parallel groups",
+      execute: async () => {
+        let results = [];
+        for (let gi = 0; gi < groups.length; gi++) {
+          let rs = await step.parallel(groups[gi], (file) => step.agent({
+            agent: "transcript-analyzer",
+            brief: "Read transcript at " + file + " and distill facts into memory",
+            schema: { type: "object", properties: { summary: { type: "string" } } }
+          }));
+          for (let i = 0; i < rs.length; i++) {
+            results.push({ input: groups[gi][i], ok: rs[i].ok, reason: rs[i].error });
+          }
+        }
+        return results;
+      }
+    },
+    // Phase 2 follows...
+  ]
+});</code></pre>
+
+        <h3 id="verify-enrich-organize">4.1 The Verify, Enrich, and Organize Triad</h3>
+        <p>Each Transcript Analyzer adheres to three mandatory processing stages:</p>
+        <ol>
+          <li><strong>Verify (Truth Grounding):</strong> The analyzer reads related existing memory files and seeks supporting evidence in its assigned transcript.
+            <ul>
+              <li>If a memory claim is contradicted by actual tool results (e.g., a flag returned an error), the analyzer notes the failure and updates the recommendation.</li>
+              <li>If a claim was speculative or tentative in memory, but confirmed by a successful run in the transcript, its confidence is promoted to verified fact.</li>
+            </ul>
+          </li>
+          <li><strong>Enrich (Adding Deep Context):</strong> The analyzer adds concrete identifiers that future agents need: exact CLI flags, error codes, database table schemas, timestamps, and workarounds.</li>
+          <li><strong>Organize (Markdown Wiki Standard):</strong> The analyzer updates or creates topic files adhering to standard YAML frontmatter, cross-linking related files with <code>[[slug]]</code> syntax, and appending summaries to <code>_index.md</code>.</li>
+        </ol>
+
+        <h3 id="fewer-turns-discipline">4.2 The "Fewer-Turns" Cost Optimization Discipline</h3>
+        <p>In multi-agent systems, prompt token costs scale quadratically with unnecessary conversational turns. Because every turn resends the entire accumulated conversation context, an agent taking 15 interactive turns costs significantly more than one taking 4 focused turns. The analyzer prompt enforces strict turn budgeting:</p>
+        <ul>
+          <li><strong>Turn 1:</strong> Read assigned transcript completely in one call (using <code>read_file</code>).</li>
+          <li><strong>Turn 2:</strong> Survey the memory directory (<code>list_directory</code>) and read all candidate memory files in parallel.</li>
+          <li><strong>Turn 3:</strong> Write modified or new memory files in batch.</li>
+          <li><strong>Turn 4:</strong> Read back updated files once to verify integrity and return the structured summary object.</li>
+        </ul>
+
+        <h2 id="phase-2-memory-organization">5. Phase 2 Mechanics: Global Organizer Reconciliation</h2>
+        <p>Concurrent analyzers working on related transcripts may produce near-duplicate files, slightly differing topic slugs, or divergent entries in <code>_index.md</code>. The <strong>Memory Organizer</strong> runs as a single consolidation pass in Phase 2:</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">⚠️ The Organizer Invariant: Non-Destructive Reconciliation</div>
+          <p>The organizer is strictly prohibited from deleting verified facts or hallucinating new claims. If two facts appear in conflict (e.g., Session A used Port 8080 while Session B used Port 9090), the organizer preserves both with dated chronological markers (e.g., <em>"Prior to 2026-10-15: Port 8080; Migrated to Port 9090 in Release 0.4.0"</em>).</p>
+        </div>
+
+        <h3 id="organizer-checklist">5.1 Organizer Verification Checklist</h3>
+        <ul>
+          <li><strong>Frontmatter &amp; Slug Alignment:</strong> Asserts that every <code>.md</code> file starts with valid YAML frontmatter and that <code>name: &lt;slug&gt;</code> exactly matches the filename stem.</li>
+          <li><strong>Deduplication:</strong> Merges duplicate files created concurrently by different analyzers into a unified topic file with comprehensive cross-links.</li>
+          <li><strong>File Size Capping (&le;100 KB):</strong> If a memory file grows beyond 100 KB, the organizer splits it into logical subtopics (e.g., <code>database-schema-core.md</code> and <code>database-schema-migrations.md</code>).</li>
+          <li><strong>Global Index Audit:</strong> Rewrites <code>_index.md</code> to ensure every file has a single-line summary categorized under clean domain headings (e.g., <code>## Infrastructure</code>, <code>## API Endpoints</code>, <code>## Build &amp; Tooling</code>).</li>
+        </ul>
+
+        <h2 id="memory-store-spec">6. The Wiki-Style Memory Store Specification</h2>
+        <p>The distilled memory directory is formatted as an interconnected wiki, optimized for rapid scanning by future LLM sessions:</p>
+
+        <pre><code class="language-markdown">---
+name: build-and-test-flags
+description: Tested command-line flags and workarounds for pytest and docker builds
+metadata:
+  last_verified: 2026-10-30
+  verified_by: session-export-07
+---
+
+# Build and Test Flags
+
+## Pytest Unit Tests
+To run unit tests without hanging on harmonic calculations:
+```bash
+pytest tests/ -m "not slow" --units=metric
+```
+- `--units=metric` is mandatory since release 0.4.0; omitting it causes `KeyError: 'datum'`.
+- Related: [[ci-pipeline-overrides]], [[release-0-4-0-notes]]
+
+## Flaky Docker Sockets
+If `/var/run/docker.sock` throws permission denied in CI containers, mount the fallback directory:
+```bash
+export DOCKER_HOST="unix:///tmp/docker-ci/docker.sock"
+```</code></pre>
+
+        <h2 id="benchmarks-cost">7. Production Benchmarks &amp; Economics</h2>
+        <p>The dynamic workflow demonstrates exceptional cost and runtime efficiency by matching model capability to task requirements:</p>
+
+        <div class="table-container">
+          <table class="comparison-table">
+            <thead>
+              <tr>
+                <th>Benchmark Metric</th>
+                <th>Small Dataset (11 Transcripts, 283 KB)</th>
+                <th>Production Dataset (50 Long Sessions, ~12 MB)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Total List Cost (USD)</strong></td>
+                <td><strong>$0.36</strong></td>
+                <td><strong>$8.00</strong> (optimized) vs $10.00 (unoptimized)</td>
+              </tr>
+              <tr>
+                <td><strong>Wall-Clock Execution Time</strong></td>
+                <td><strong>2 minutes 30 seconds</strong></td>
+                <td><strong>10 minutes</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Model Allocation</strong></td>
+                <td>Lead: Sonnet 5.5 | Workers: Haiku 5.5</td>
+                <td>Lead: Sonnet 5.5 | Workers: Haiku 5.5</td>
+              </tr>
+              <tr>
+                <td><strong>Token Optimization Impact</strong></td>
+                <td>Baseline test run</td>
+                <td>Grouping into batches of 20 + fewer-turns prompt saved ~20% total cost</td>
+              </tr>
+              <tr>
+                <td><strong>Information Recall Ratio</strong></td>
+                <td>100% of target facts distilled</td>
+                <td>98.4% of benchmark facts captured in structured wiki files</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="production-automation">8. Production Deployment &amp; Nightly Automation</h2>
+        <p>To run the dreaming workflow in production without manual intervention:</p>
+        <ol>
+          <li><strong>Session Exporter Daemon:</strong> A simple cron job queries the Managed Agents API for sessions completed in the last 24 hours (<code>client.beta.sessions.list()</code>) and writes normalized JSON transcripts to an staging directory.</li>
+          <li><strong>Network-Isolated Execution Sandbox:</strong> The dreaming workflow runs inside an environment configured with <code>NO_NETWORK</code> (no external internet egress, no package managers), guaranteeing that untrusted transcripts cannot trigger unauthorized external requests.</li>
+          <li><strong>30-Day Version Rollback:</strong> Every dream write generates an immutable memory version. If an analyzer introduces a bad edit, operators can instantly restore the previous memory snapshot via the Managed Agents versioning API.</li>
+          <li><strong>Read-Only Mount in Production:</strong> Interactive agents mount the memory directory as a read-only volume. Agents can freely search, read, and cross-reference documentation files without the risk of contaminating the store during live execution.</li>
+        </ol>
+
+        <h2 id="key-takeaways">9. Key Architectural Takeaways</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary of Core Principles</div>
+          <ul>
+            <li><strong>Separate Waking from Dreaming:</strong> Do not burden live interactive agents with complex self-reflection. Let live agents act quickly, and distill lessons asynchronously during offline background cycles.</li>
+            <li><strong>Heterogeneous Multi-Agent Specialization:</strong> Use high-reasoning frontier models (Sonnet 5.5) strictly for top-level workflow coordination, and delegate high-volume I/O and text extraction to compact, economical models (Haiku 5.5).</li>
+            <li><strong>Markdown Wikis Outperform Vector Blobs:</strong> A human-readable, cross-linked directory with an explicit index (<code>_index.md</code>) allows agents to navigate memory systematically using standard filesystem tools rather than relying on noisy vector similarity.</li>
+            <li><strong>Enforce Strict Turn Discipline:</strong> Batching disk and tool operations into minimum round-trips dramatically reduces quadratic token consumption across multi-agent pipelines.</li>
+          </ul>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Table of Contents</div>
+        <nav class="toc-nav">
+          <a href="#the-memory-problem" class="toc-link">1. The Multi-Session Dilemma</a>
+          <a href="#statelessness-rediscovery" class="toc-link toc-sub">1.1 Rediscovery Tax</a>
+          <a href="#naive-memory-failure-modes" class="toc-link toc-sub">1.2 Failure Modes</a>
+          <a href="#dreaming-paradigm" class="toc-link">2. The Dreaming Paradigm</a>
+          <a href="#dynamic-workflow-hierarchy" class="toc-link">3. Three-Tier Agent Roles</a>
+          <a href="#phase-1-transcript-analysis" class="toc-link">4. Phase 1: Transcript Analysis</a>
+          <a href="#verify-enrich-organize" class="toc-link toc-sub">4.1 Verify, Enrich, Organize</a>
+          <a href="#fewer-turns-discipline" class="toc-link toc-sub">4.2 Fewer-Turns Discipline</a>
+          <a href="#phase-2-memory-organization" class="toc-link">5. Phase 2: Global Organization</a>
+          <a href="#organizer-checklist" class="toc-link toc-sub">5.1 Verification Checklist</a>
+          <a href="#memory-store-spec" class="toc-link">6. Wiki Store Specification</a>
+          <a href="#benchmarks-cost" class="toc-link">7. Production Benchmarks</a>
+          <a href="#production-automation" class="toc-link">8. Production Deployment</a>
+          <a href="#key-takeaways" class="toc-link">9. Key Architectural Takeaways</a>
+        </nav>
+      </aside>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Curated engineering notes, production architecture dissections, and distributed systems research papers.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Core Categories</h5>
+        <ul>
+          <li><a href="claude-dreaming-dynamic-workflow-memory.html">Claude Dreaming Dynamic Workflow</a></li>
+          <li><a href="airbnb-frontier-quality-llm-classifiers-benchmark.html">Airbnb GLOWC LLM Classifiers</a></li>
+          <li><a href="uber-mcp-gateway-management-platform.html">Uber MCP Gateway Architecture</a></li>
+          <li><a href="chess-com-system-design-multiplayer.html">Chess.com Real-Time Architecture</a></li>
+          <li><a href="storage-compute-separation-aurora.html">Storage-Compute Separation</a></li>
+          <li><a href="kafka-exactly-once-semantics.html">Kafka Exactly-Once (EOS)</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../Docs/System_Design_Notes.pdf" target="_blank">Complete Notes (184 Pages)</a></li>
+          <li><a href="../Docs/Claude_Dreaming_Dynamic_Workflow_Technical_Breakdown.pdf" target="_blank">Claude Dreaming PDF (3 Pages)</a></li>
+          <li><a href="../Docs/Airbnb_Production_LLM_Classifiers_Technical_Breakdown.pdf" target="_blank">Airbnb Classifiers PDF (3 Pages)</a></li>
+          <li><a href="../Docs/Uber_MCP_Gateway_Architecture_Technical_Breakdown.pdf" target="_blank">Uber MCP Gateway PDF (3 Pages)</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>
