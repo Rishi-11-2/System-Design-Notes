@@ -273,10 +273,10 @@ def place_order(order_payload):
 
         <h3 id="coordinator-actions-p1">Coordinator Protocol in Phase 1</h3>
         <ol>
-          <li>The Coordinator generates a globally unique transaction identifier $T_{	ext{id}}$.</li>
+          <li>The Coordinator generates a globally unique transaction identifier $T_{\text{id}}$.</li>
           <li>The Coordinator writes a record to its local Write-Ahead Log (WAL): <code>START_2PC(TxID, CohortList)</code>.</li>
           <li>The Coordinator broadcasts a <code>PREPARE(TxID)</code> RPC to all cohorts $\{C_1, C_2, \dots, C_k\}$.</li>
-          <li>The Coordinator sets a timeout timer $	au_{	ext{prepare}}$.</li>
+          <li>The Coordinator sets a timeout timer $\tau_{\text{prepare}}$.</li>
         </ol>
 
         <h3 id="cohort-actions-p1">Cohort Protocol in Phase 1</h3>
@@ -298,9 +298,9 @@ def place_order(order_payload):
         </blockquote>
 
         <h2 id="phase-2-commit">6. Phase 2: The Commit (Decision) Phase</h2>
-        <p>Once all votes are in, or when the timer $	au_{	ext{prepare}}$ expires, the Coordinator computes the final outcome.</p>
+        <p>Once all votes are in, or when the timer $\tau_{\text{prepare}}$ expires, the Coordinator computes the final outcome.</p>
 
-        <h3 id="case-unanimous-commit">Case A: Unanimous Approval ($orall C_i: 	ext{Vote}_i = 	ext{YES}$)</h3>
+        <h3 id="case-unanimous-commit">Case A: Unanimous Approval ($\forall C_i: \text{Vote}_i = \text{YES}$)</h3>
         <ol>
           <li>The Coordinator writes <code>GLOBAL_COMMIT(TxID)</code> to its local WAL and <strong>forces an fsync to persistent disk</strong>. The transaction is officially committed the exact millisecond this disk write finishes.</li>
           <li>The Coordinator sends <code>GLOBAL_COMMIT(TxID)</code> to all cohorts.</li>
@@ -308,7 +308,7 @@ def place_order(order_payload):
           <li>Once all ACKs are received, the Coordinator writes <code>END_2PC(TxID)</code> to its log and garbage-collects transaction state from RAM.</li>
         </ol>
 
-        <h3 id="case-abort">Case B: One or More Aborts or Timeouts ($\exists C_i: 	ext{Vote}_i = 	ext{NO} \lor 	ext{Timeout}$)</h3>
+        <h3 id="case-abort">Case B: One or More Aborts or Timeouts ($\exists C_i: \text{Vote}_i = \text{NO} \lor \text{Timeout}$)</h3>
         <ol>
           <li>The Coordinator writes <code>GLOBAL_ABORT(TxID)</code> to its local WAL and flushes to disk.</li>
           <li>The Coordinator broadcasts <code>GLOBAL_ABORT(TxID)</code> to all cohorts that voted YES (cohorts that voted NO already released their locks in Phase 1).</li>
@@ -330,7 +330,7 @@ def place_order(order_payload):
             <tbody>
               <tr>
                 <td><strong>Cohort crashes before voting in Phase 1</strong></td>
-                <td>Coordinator (via timeout $	au_{	ext{prepare}}$)</td>
+                <td>Coordinator (via timeout $\tau_{\text{prepare}}$)</td>
                 <td>Coordinator times out waiting for vote. Writes <code>GLOBAL_ABORT</code> to WAL. Broadcasts abort to all cohorts. Safe.</td>
               </tr>
               <tr>
@@ -340,7 +340,7 @@ def place_order(order_payload):
               </tr>
               <tr>
                 <td><strong>Coordinator crashes before sending Phase 2 decision</strong></td>
-                <td>All Cohorts (via timeout $	au_{	ext{cohort}}$)</td>
+                <td>All Cohorts (via timeout $\tau_{\text{cohort}}$)</td>
                 <td>Cohorts are stuck in <code>PREPARED</code> state. <strong>This is the Coordinator Blocking Problem</strong> (detailed below).</td>
               </tr>
               <tr>
@@ -407,9 +407,9 @@ def place_order(order_payload):
 
         <h3>2. Commit Latency Lower Bound</h3>
         <p>A single 2PC transaction requires a minimum of two sequential network round-trips plus at least two synchronous disk fsyncs:</p>
-        $$	ext{Latency}_{	ext{2PC}} \ge 2 	imes 	ext{RTT}_{	ext{network}} + 2 	imes 	ext{Time}_{	ext{fsync}}$$
+        $$\text{Latency}_{\text{2PC}} \ge 2 \times \text{RTT}_{\text{network}} + 2 \times \text{Time}_{\text{fsync}}$$
 
-        <p>In a cloud environment where cross-AZ network latency is $pprox 1.5	ext{ ms}$ and SSD fsync takes $pprox 2	ext{ ms}$, a single distributed transaction takes at minimum $7	ext{ ms}$ to $12	ext{ ms}$, during which database rows remain strictly locked.</p>
+        <p>In a cloud environment where cross-AZ network latency is $\approx 1.5\text{ ms}$ and SSD fsync takes $\approx 2\text{ ms}$, a single distributed transaction takes at minimum $7\text{ ms}$ to $12\text{ ms}$, during which database rows remain strictly locked.</p>
 
         <h3>3. Throughput Bottlenecks &amp; The Convoy Effect</h3>
         <p>Because locks are held from the instant a cohort responds to Phase 1 until Phase 2 delivers the ACK, the <strong>lock contention duration</strong> is determined by the <em>slowest cohort</em> in the cluster (the straggler problem). If one database instance experiences a slow disk I/O stall or network jitter, all other cohorts hold locks waiting for that straggler, resulting in catastrophic convoy effects and rapid thread exhaustion.</p>

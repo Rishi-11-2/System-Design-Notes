@@ -129,7 +129,7 @@
           <li><strong>Matchmaking Service:</strong> Players can enter matchmaking queues based on game type (Bullet 1|0, Blitz 3|0 or 3|2, Rapid 10|0, Classical) and skill ratings (Elo/Glicko-2). The system matches players with comparable ratings within an acceptable wait threshold.</li>
           <li><strong>Direct Game Challenges:</strong> Players can create private game rooms or share challenge links with specific friends.</li>
           <li><strong>Authoritative Move Validation:</strong> The server acts as the absolute source of truth. It validates move legality according to FIDE rules (including castling rights, en-passant captures, pawn promotions, and draw conditions like threefold repetition and the 50-move rule).</li>
-          <li><strong>Real-Time Move Synchronization:</strong> Valid moves submitted by one player must immediately reflect on the opponent's client with minimal latency ($&lt; 100	ext{ms}$).</li>
+          <li><strong>Real-Time Move Synchronization:</strong> Valid moves submitted by one player must immediately reflect on the opponent's client with minimal latency ($< 100\text{ ms}$).</li>
           <li><strong>Server-Side Clocks &amp; Time Controls:</strong> Clocks are maintained authoritative server-side. Clock decrement occurs per turn, accounting for increments (Fischer timing) and network transmission lag compensation.</li>
           <li><strong>Game Lifecycle Management:</strong> Handling game terminations (checkmate, resignation, timeout/flag fall, mutual draw, stalemate, abandonment/disconnection).</li>
           <li><strong>Spectator Mode:</strong> Unauthenticated or authenticated users can spectate active games in real time, with high-profile grandmaster matches supporting 100,000+ simultaneous viewers.</li>
@@ -139,7 +139,7 @@
 
         <h3 id="non-functional-requirements">1.2 Non-Functional Requirements</h3>
         <ul>
-          <li><strong>Ultra-Low Latency:</strong> Move broadcast latency must remain strictly below $50	ext{–}100	ext{ms}$ to support high-speed bullet games where fractions of a second decide the outcome.</li>
+          <li><strong>Ultra-Low Latency:</strong> Move broadcast latency must remain strictly below $50\text{--}100\text{ ms}$ to support high-speed bullet games where fractions of a second decide the outcome.</li>
           <li><strong>Strict Consistency:</strong> The board state must never desynchronize between White, Black, and the server. Zero race conditions are permitted.</li>
           <li><strong>High Availability:</strong> 99.99% uptime for the gaming backend during peak global tournament events.</li>
           <li><strong>Fault Tolerance &amp; Graceful Recovery:</strong> If a connection server or gateway node crashes, active games must not be aborted. Players must reconnect seamlessly to the exact FEN board state and clock timestamps.</li>
@@ -151,32 +151,32 @@
 
         <h3 id="traffic-throughput">2.1 Traffic &amp; Throughput Analysis</h3>
         <ul>
-          <li><strong>Daily Active Users (DAU):</strong> $20	ext{ Million users/day}$.</li>
-          <li><strong>Peak Concurrent Users (PCU):</strong> Approximately 7.5% of DAU $pprox 1,500,000	ext{ concurrent online players}$.</li>
+          <li><strong>Daily Active Users (DAU):</strong> $20\text{ Million users/day}$.</li>
+          <li><strong>Peak Concurrent Users (PCU):</strong> Approximately 7.5% of DAU $\approx 1,500,000\text{ concurrent online players}$.</li>
           <li><strong>Active Concurrent Matches:</strong> Assuming 50% of concurrent players are in an active match:
-            $$	ext{Active Games} = rac{1,500,000 	imes 0.50}{2} = 375,000 	ext{ to } 750,000	ext{ games}$$
+            $$\text{Active Games} = \frac{1,500,000 \times 0.50}{2} = 375,000 \text{ to } 750,000\text{ games}$$
             We will design for the upper bound of <strong>$750,000$ simultaneous matches</strong>.</li>
-          <li><strong>Moves per Game:</strong> An average chess game spans $40	ext{ moves per side} = 80	ext{ plies (half-moves)}$.</li>
-          <li><strong>Game Duration:</strong> Rapid averages 10–15 mins, Blitz averages 3–5 mins, Bullet averages 1–2 mins. Weighted average active game length $pprox 450	ext{ seconds}$ (7.5 minutes).</li>
+          <li><strong>Moves per Game:</strong> An average chess game spans $40\text{ moves per side} = 80\text{ plies (half-moves)}$.</li>
+          <li><strong>Game Duration:</strong> Rapid averages 10–15 mins, Blitz averages 3–5 mins, Bullet averages 1–2 mins. Weighted average active game length $\approx 450\text{ seconds}$ (7.5 minutes).</li>
           <li><strong>Peak Moves per Second (MPS):</strong>
-            $$	ext{Peak MPS} = rac{750,000 	ext{ games} 	imes 80 	ext{ plies}}{450 	ext{ seconds}} pprox 133,333 	ext{ moves/second}$$
-            Adding safety margins for tournament spikes, the move ingestion pipeline must comfortably handle <strong>$150,000	ext{ moves/sec}$</strong>.</li>
+            $$\text{Peak MPS} = \frac{750,000 \text{ games} \times 80 \text{ plies}}{450 \text{ seconds}} \approx 133,333 \text{ moves/second}$$
+            Adding safety margins for tournament spikes, the move ingestion pipeline must comfortably handle <strong>$150,000\text{ moves/sec}$</strong>.</li>
         </ul>
 
         <h3 id="bandwidth-storage">2.2 Network Bandwidth &amp; Memory Footprint</h3>
         <ul>
-          <li><strong>Move Payload Size:</strong> A binary or compact JSON move frame (gameId, ply, from, to, promotion, clockRemaining, clientTimestamp) $pprox 200	ext{ bytes}$.</li>
+          <li><strong>Move Payload Size:</strong> A binary or compact JSON move frame (gameId, ply, from, to, promotion, clockRemaining, clientTimestamp) $\approx 200\text{ bytes}$.</li>
           <li><strong>Network Ingress / Egress:</strong>
-            $$	ext{Bandwidth} = 133,333	ext{ moves/sec} 	imes 200	ext{ bytes} pprox 26.6	ext{ MB/s} pprox 213	ext{ Mbps}$$
+            $$\text{Bandwidth} = 133,333\text{ moves/sec} \times 200\text{ bytes} \approx 26.6\text{ MB/s} \approx 213\text{ Mbps}$$
             Network bandwidth is modest; the true bottleneck lies in maintaining and multiplexing <strong>1.5 Million concurrent open TCP/WebSocket connections</strong>.</li>
-          <li><strong>Connection Memory Footprint:</strong> In Linux, each TCP socket requires socket read/write buffers plus kernel metadata (approximately $10	ext{–}15	ext{ KB}$ per persistent socket).
-            $$	ext{Connection RAM} = 1,500,000 	imes 12	ext{ KB} pprox 18	ext{ GB of RAM}$$
+          <li><strong>Connection Memory Footprint:</strong> In Linux, each TCP socket requires socket read/write buffers plus kernel metadata (approximately $10\text{--}15\text{ KB}$ per persistent socket).
+            $$\text{Connection RAM} = 1,500,000 \times 12\text{ KB} \approx 18\text{ GB of RAM}$$
             Distributed across 30 WebSocket Gateway nodes, each node holds 50,000 connections using under 1 GB of socket RAM.</li>
-          <li><strong>In-Memory Game State Cache:</strong> Each active game requires $4	ext{ KB}$ in memory (current FEN, move log history, clock timers, player IDs).
-            $$	ext{Active Game State RAM} = 750,000 	imes 4	ext{ KB} pprox 3.0	ext{ GB of RAM}$$
+          <li><strong>In-Memory Game State Cache:</strong> Each active game requires $4\text{ KB}$ in memory (current FEN, move log history, clock timers, player IDs).
+            $$\text{Active Game State RAM} = 750,000 \times 4\text{ KB} \approx 3.0\text{ GB of RAM}$$
             Easily cached in a Redis cluster or sharded in-memory state store.</li>
-          <li><strong>Daily Archival Storage:</strong> Assuming $50	ext{ Million games played per day}$. Average PGN size compressed $pprox 2	ext{ KB}$.
-            $$	ext{Daily Storage} = 50,000,000 	imes 2	ext{ KB} = 100	ext{ GB/day} \implies 36.5	ext{ TB/year}$$
+          <li><strong>Daily Archival Storage:</strong> Assuming $50\text{ Million games played per day}$. Average PGN size compressed $\approx 2\text{ KB}$.
+            $$\text{Daily Storage} = 50,000,000 \times 2\text{ KB} = 100\text{ GB/day} \implies 36.5\text{ TB/year}$$
             Easily managed by horizontally partitioned PostgreSQL, Cassandra, and cold S3 archival storage.</li>
         </ul>
 
@@ -253,7 +253,7 @@ flowchart TD
             <em>Limitation:</em> FEN is a single snapshot. It cannot prove a threefold repetition draw on its own, because detecting threefold repetition requires comparing all prior reachable positions throughout the game.</li>
           <li><strong>64-bit Bitboards:</strong> Used internally by high-performance game engines. The board is represented as an array of 12 unsigned 64-bit integers (<code>uint64_t</code>), where each bit corresponds to a square (1 = piece present, 0 = empty) for each piece type and color. Move generation and ray-casting attacks are computed via ultra-fast CPU bitwise operations (<code>AND</code>, <code>OR</code>, <code>XOR</code>, shifts) in nanoseconds.</li>
           <li><strong>Event Sourcing (Move Log / PGN):</strong> Storing only the initial position and the ordered, immutable list of half-moves (<code>e2e4</code>, <code>c7c5</code>, <code>g1f3</code>, etc.). Any game state at ply $N$ is deterministically derived:
-            $$S_N = 	ext{ApplyMoveHistory}(S_0, [m_1, m_2, \dots, m_N])$$
+            $$S_N = \text{ApplyMoveHistory}(S_0, [m_1, m_2, \dots, m_N])$$
             Event sourcing guarantees 100% auditability, perfect replays, seamless anti-cheat analysis, and trivial detection of threefold repetition and 50-move draws.</li>
         </ul>
 
@@ -328,13 +328,13 @@ CREATE INDEX idx_moves_game ON game_moves(game_id, ply_number);</code></pre>
 
         <h3 id="dynamic-window-expansion">5.2 Dynamic Rating Window Expansion Algorithm</h3>
         <p>When a player with rating $R$ enters the queue, we seek an opponent within range $[R - \Delta, R + \Delta]$. To guarantee that players are matched quickly without waiting indefinitely, the rating tolerance $\Delta$ expands as wait time increases:</p>
-        $$\Delta(t) = \min\left(\Delta_{	ext{base}} + lpha 	imes \left\lfloor rac{t - t_{	ext{joined}}}{	au} ightfloor, \Delta_{	ext{max}}ight)$$
+        $\Delta(t) = \min\left(\Delta_{\text{base}} + \alpha \times \left\lfloor \frac{t - t_{\text{joined}}}{\tau} \right\rfloor, \Delta_{\text{max}}\right)$
         <p>Where:</p>
         <ul>
-          <li>$\Delta_{	ext{base}} = 50	ext{ points}$ (initial tight rating tolerance)</li>
-          <li>$lpha = 15	ext{ points}$ (expansion step)</li>
-          <li>$	au = 3	ext{ seconds}$ (expansion frequency)</li>
-          <li>$\Delta_{	ext{max}} = 300	ext{ points}$ (maximum acceptable rating disparity)</li>
+          <li>$\Delta_{\text{base}} = 50\text{ points}$ (initial tight rating tolerance)</li>
+          <li>$\alpha = 15\text{ points}$ (expansion step)</li>
+          <li>$\tau = 3\text{ seconds}$ (expansion frequency)</li>
+          <li>$\Delta_{\text{max}} = 300\text{ points}$ (maximum acceptable rating disparity)</li>
         </ul>
 
         <h3 id="atomic-matching-lua">5.3 Preventing Race Conditions via Lua Scripting</h3>
@@ -382,9 +382,9 @@ return nil</code></pre>
 
         <div class="callout callout-note">
           <div class="callout-title">⚖️ Protocol Comparison for Competitive Gaming</div>
-          <p><strong>HTTP Long Polling:</strong> Excessive overhead. Each request requires HTTP headers (800+ bytes) and TLS renegotiation or connection re-establishment, introducing $150	ext{–}300	ext{ms}$ latency.<br>
+          <p><strong>HTTP Long Polling:</strong> Excessive overhead. Each request requires HTTP headers (800+ bytes) and TLS renegotiation or connection re-establishment, introducing $150\text{--}300\text{ ms}$ latency.<br>
           <strong>Server-Sent Events (SSE):</strong> Unidirectional (server-to-client only). Client moves must still travel over HTTP POST, incurring asymmetrical latencies and duplicate TCP sockets.<br>
-          <strong>WebSockets:</strong> Full-duplex, persistent TCP connection. After the initial HTTP 101 Upgrade handshake, frames carry only a <strong>2-byte framing header</strong>. Latency is limited solely by underlying network physics ($10	ext{–}50	ext{ms}$).</p>
+          <strong>WebSockets:</strong> Full-duplex, persistent TCP connection. After the initial HTTP 101 Upgrade handshake, frames carry only a <strong>2-byte framing header</strong>. Latency is limited solely by underlying network physics ($10\text{--}50\text{ ms}$).</p>
         </div>
 
         <h3 id="stateless-gateway-decoupling">6.1 Decoupled WebSocket Gateway &amp; Game Routing</h3>
@@ -419,7 +419,7 @@ sequenceDiagram
         <ol>
           <li><strong>Authentication &amp; Session Check:</strong> Verify JWT session token. Ensure the sending player is registered as the player whose active turn it is.</li>
           <li><strong>Turn Enforcement:</strong> If it is Black's turn and White transmits a move, reject immediately with error code <code>NOT_YOUR_TURN</code>.</li>
-          <li><strong>Clock &amp; Flag Check:</strong> Check if the player's clock has already flagged ($T_{	ext{remaining}} \le 0$). If so, immediately trigger game termination by timeout.</li>
+          <li><strong>Clock &amp; Flag Check:</strong> Check if the player's clock has already flagged ($T_{\text{remaining}} \le 0$). If so, immediately trigger game termination by timeout.</li>
           <li><strong>Bitboard Legal Move Generation:</strong> Pass current board position and proposed move `(from, to, promotion)` to the engine. Verify that the move exists within the legal move mask. Ensure the King does not pass through or remain in check.</li>
           <li><strong>State Mutation &amp; Special Moves:</strong>
             <ul>
@@ -429,7 +429,7 @@ sequenceDiagram
             </ul>
           </li>
           <li><strong>Clock Decrement &amp; Increment Calculation:</strong> Deduct elapsed turn time, credit network transmission lag, and append Fischer increment:
-            $$T_{	ext{remaining}}^{	ext{new}} = T_{	ext{remaining}}^{	ext{old}} - T_{	ext{elapsed}} + T_{	ext{lag\_credit}} + T_{	ext{increment}}$$
+            $$T_{\text{remaining}}^{\text{new}} = T_{\text{remaining}}^{\text{old}} - T_{\text{elapsed}} + T_{\text{lag\_credit}} + T_{\text{increment}}$$
           </li>
           <li><strong>Draw &amp; Terminal Verification:</strong>
             <ul>
@@ -444,19 +444,19 @@ sequenceDiagram
         </ol>
 
         <h2 id="clock-sync-lag-compensation">8. Clock Synchronization &amp; Lag Compensation</h2>
-        <p>In fast-paced Bullet chess ($1	ext{ minute per player}$), a $200	ext{ms}$ network ping can consume 20% of a player's total time within just a few moves. Without lag compensation, players geographically distant from the server suffer an insurmountable disadvantage.</p>
+        <p>In fast-paced Bullet chess ($1\text{ minute per player}$), a $200\text{ ms}$ network ping can consume 20% of a player's total time within just a few moves. Without lag compensation, players geographically distant from the server suffer an insurmountable disadvantage.</p>
 
         <h3 id="lag-compensation-mechanics">8.1 Lag Compensation Mechanics</h3>
         <p>The system periodically calculates the <strong>Round-Trip Time (RTT)</strong> between client and server using high-frequency WebSocket Ping/Pong heartbeats:</p>
-        $$T_{	ext{one\_way\_lag}} pprox rac{	ext{RTT}}{2}$$
-        <p>When Player A submits a move at client time $t_{	ext{client\_send}}$ and the server receives it at $t_{	ext{server\_recv}}$, the actual time spent thinking was:</p>
-        $$T_{	ext{think\_time}} = (t_{	ext{server\_recv}} - t_{	ext{server\_turn\_start}}) - T_{	ext{one\_way\_lag}}$$
+        $$T_{\text{one\_way\_lag}} \approx \frac{\text{RTT}}{2}$$
+        <p>When Player A submits a move at client time $t_{\text{client\_send}}$ and the server receives it at $t_{\text{server\_recv}}$, the actual time spent thinking was:</p>
+        $$T_{\text{think\_time}} = (t_{\text{server\_recv}} - t_{\text{server\_turn\_start}}) - T_{\text{one\_way\_lag}}$$
 
         <h3 id="lag-switching-prevention">8.2 Preventing Lag-Switch Exploits</h3>
         <p>If the server unconditionally credited all reported network latency, malicious players could artificially choke their network traffic (using software lag switches) to pause their clocks while thinking for 10 seconds.</p>
         <p>To prevent exploits, the server enforces a strict <strong>Lag Credit Cap</strong>:</p>
-        $$T_{	ext{lag\_credit}} = \min\left(T_{	ext{one\_way\_lag}}, T_{	ext{max\_credit}}ight)$$
-        <p>Where $T_{	ext{max\_credit}}$ is hard-capped at <strong>$100	ext{ms}$ for Bullet</strong> and <strong>$200	ext{ms}$ for Blitz/Rapid</strong>. Any network delay exceeding the cap is penalized against the player's clock.</p>
+        $T_{\text{lag\_credit}} = \min\left(T_{\text{one\_way\_lag}}, T_{\text{max\_credit}}\right)$
+        <p>Where $T_{\text{max\_credit}}$ is hard-capped at <strong>$100\text{ ms}$ for Bullet</strong> and <strong>$200\text{ ms}$ for Blitz/Rapid</strong>. Any network delay exceeding the cap is penalized against the player's clock.</p>
 
         <h2 id="spectator-scaling">9. Spectator Fanout Architecture (Magnus vs. Hikaru Scale)</h2>
         <p>When two world champions play in an online final, over <strong>200,000 concurrent spectators</strong> tune into the exact same match. If the Game Server attempted to write move frames to 200,000 WebSocket sockets directly, its network interface and event loop would saturate, starving the players and halting the match.</p>
@@ -491,7 +491,7 @@ flowchart LR
 
         <h3 id="disconnection-state-machine">10.1 Disconnection Lifecycle State Machine</h3>
         <ul>
-          <li><strong>Heartbeat Loss:</strong> If no WebSocket ping is received within $5	ext{ seconds}$, the Gateway marks the player as <code>DISCONNECTED</code>.</li>
+          <li><strong>Heartbeat Loss:</strong> If no WebSocket ping is received within $5\text{ seconds}$, the Gateway marks the player as <code>DISCONNECTED</code>.</li>
           <li><strong>Clock Behavior:</strong> The disconnected player's chess clock <strong>continues to run</strong>. This prevents players from pulling their Ethernet cord to freeze time when facing a lost position.</li>
           <li><strong>Abandonment Grace Period:</strong> The server initiates an <em>Abandonment Countdown Timer</em> (typically 30–60 seconds). If the player does not reconnect before their clock hits zero or the abandonment timer expires, the game is declared a loss by disconnection forfeit.</li>
           <li><strong>Reconnection Handshake:</strong> Upon reconnecting to any gateway node:
@@ -509,14 +509,14 @@ flowchart LR
         <h3 id="kafka-event-consumers">11.1 Dedicated Event Consumers</h3>
         <ol>
           <li><strong>Rating Engine Worker:</strong> Consumes the result and updates players' Glicko-2 ratings. Glicko-2 tracks both skill rating ($R$) and <em>Rating Deviation</em> ($RD$), which quantifies uncertainty based on player inactivity.
-            $$E(s) = rac{1}{1 + 10^{-g(RD) 	imes (R_{	ext{player}} - R_{	ext{opp}})/400}}$$
+            $$E(s) = \frac{1}{1 + 10^{-g(RD) \times (R_{\text{player}} - R_{\text{opp}})/400}}$$
           </li>
           <li><strong>Archival &amp; PGN Generation Worker:</strong> Reads all plies from `game_moves`, serializes the official PGN with metadata headers, writes the final game record into PostgreSQL, and flushes raw JSON moves into cold S3 storage.</li>
           <li><strong>Distributed Anti-Cheat Pipeline:</strong> Queues all moves to a cluster of headless <strong>Stockfish 16+</strong> evaluation workers.
             <ul>
               <li><strong>Centipawn Loss (ACPL):</strong> Computes Average Centipawn Loss across all moves. Human grandmasters typically average 15–25 ACPL; amateur players playing at &lt;5 ACPL over 40 moves raise automated suspicion.</li>
               <li><strong>Engine Move Correlation:</strong> Calculates what percentage of played moves matched Stockfish's top 1, 2, or 3 evaluation lines.</li>
-              <li><strong>Move Time Distribution Variance:</strong> Evaluates timing telemetry. A player taking almost identical time ($2.4	ext{s} \pm 0.3	ext{s}$) on complex tactical sacrifices as on trivial recapture moves indicates automated external assistance.</li>
+              <li><strong>Move Time Distribution Variance:</strong> Evaluates timing telemetry. A player taking almost identical time ($2.4\text{ s} \pm 0.3\text{ s}$) on complex tactical sacrifices as on trivial recapture moves indicates automated external assistance.</li>
             </ul>
           </li>
         </ol>
@@ -577,7 +577,7 @@ flowchart LR
           <br>1. <strong>Statefulness vs. Scalability:</strong> Emphasize that games are stateful sessions. Decouple connection-holding WebSocket gateways from authoritative engine workers using Redis Pub/Sub.
           <br>2. <strong>Matchmaking Data Structures:</strong> Detail why Redis Sorted Sets (<code>ZSET</code>) indexed by Elo rating with dynamic window expansion ($\Delta(t)$) and atomic Lua popping outperform relational databases.
           <br>3. <strong>Authoritative Validation &amp; Event Sourcing:</strong> Explain that clients only emit move intent; server validates via Bitboards, enforces clocks, and logs immutable plies.
-          <br>4. <strong>Lag Compensation Trade-offs:</strong> Detail RTT / 2 deduction with a strict cap ($100	ext{–}200	ext{ms}$) to prevent lag-switch cheating.
+          <br>4. <strong>Lag Compensation Trade-offs:</strong> Detail RTT / 2 deduction with a strict cap ($100\text{--}200\text{ ms}$) to prevent lag-switch cheating.
           <br>5. <strong>Spectator &amp; Post-Game Decoupling:</strong> Use hierarchical pub/sub fanout for viral 200,000-viewer grandmaster matches, and offload ratings/anti-cheat to an asynchronous Kafka pipeline.</p>
         </div>
       </article>
