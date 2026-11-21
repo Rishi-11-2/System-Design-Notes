@@ -2599,6 +2599,33 @@ const ARTICLES_DATA = [
       "Cost Optimization"
     ],
     "featured": true
+  },
+  {
+    "id": "system-design-engineering-playbook-consistency-reliability-tradeoffs",
+    "slug": "system-design-engineering-playbook-consistency-reliability-tradeoffs.html",
+    "title": "The Production System Design Playbook: Consistency, Reliability, Evolution & Engineering Trade-Offs",
+    "category": "Foundations & Scaling",
+    "categorySlug": "foundations-scaling",
+    "topic": "system-design",
+    "readTime": "38 min read",
+    "date": "Nov 21, 2026",
+    "badge": "Master Field Guide",
+    "pdfSource": "Docs/System_Design_Playbook_Consistency_Reliability_Tradeoffs_Technical_Breakdown.pdf",
+    "excerpt": "Exhaustive master engineering field guide answering 42 critical system design questions across distributed consistency (ACID vs CAP, Sagas, OCC), failure modes, zero-downtime evolution, incident response runbooks, cost optimization, and senior architectural trade-offs.",
+    "tags": [
+      "System Design",
+      "ACID vs CAP",
+      "Optimistic Concurrency Control",
+      "Distributed Systems",
+      "Sagas",
+      "Transactional Outbox",
+      "Reliability",
+      "Circuit Breakers",
+      "Zero-Downtime Schema",
+      "Cost Optimization",
+      "Architectural Leadership"
+    ],
+    "featured": true
   }
 ];
 
