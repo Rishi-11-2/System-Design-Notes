@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 9: Design a Web Crawler — System Design Notes</title>
+  <meta name="description" content="Organize crawling around a durable URL frontier, polite per-host scheduling, deduplication, fetch workers, and a pipeline that stores pages and discovers new links.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 09 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 09 / 16</span>
+        <h1 class="article-header-title">Design a Web Crawler</h1>
+        <p class="article-subtitle">Organize crawling around a durable URL frontier, polite per-host scheduling, deduplication, fetch workers, and a pipeline that stores pages and discovers new links.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>6 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>A crawler is a scheduler and data pipeline, not just a loop that downloads pages. Its frontier must balance coverage, politeness, freshness, and robustness.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 9: Design a Web Crawler.</p>
+        <section id="frontier-and-fetch"><h2>Let the frontier schedule work</h2><p>Seed the system with known URLs and add discovered links to a frontier. Fetch workers pull eligible work, resolve hostnames, retrieve pages, and pass responses to parsing and storage. A priority policy can favor useful or fresh pages; per-host queues prevent many workers from overwhelming one site.</p><pre><code>seeds → URL frontier → fetch workers → parse → store
+                         ↑                    ↓
+                         └──── discovered links</code></pre></section>
+<section id="dedupe-and-be-polite"><h2>Deduplicate before expensive work</h2><p>Normalize URLs and check whether they have already been seen before scheduling a fetch. Content fingerprints can catch different URLs that return identical pages. Read robots.txt, observe crawl delays and response codes, and apply backoff when a host is slow or unavailable.</p><ul><li>Cache DNS results to avoid a synchronous resolver bottleneck.</li><li>Use durable queues so worker restarts do not lose frontier state.</li><li>Bound retries and isolate malformed, huge, or hostile responses.</li></ul></section>
+<section id="control-the-crawl"><h2>Optimize for useful coverage</h2><p>Web crawling has traps: cycles, calendar pages with endless URLs, duplicate content, and rapidly changing pages. A crawler should track URL state, retry policy, fetch time, and content hash so it can make deliberate decisions about revisits. Partitioning by host helps enforce politeness even as fetch capacity grows.</p><p>Measure pages fetched, queue age, failure and retry rates, duplicate rate, and host-level request cadence. These signals reveal whether the system is scaling while respecting the sites it visits.</p></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-08-design-a-url-shortener.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-10-design-a-notification-system.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#frontier-and-fetch">Let the frontier schedule work</a></li>
+<li><a href="#dedupe-and-be-polite">Deduplicate before expensive work</a></li>
+<li><a href="#control-the-crawl">Optimize for useful coverage</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

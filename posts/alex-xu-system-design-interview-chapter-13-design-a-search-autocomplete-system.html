@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 13: Design a Search Autocomplete System — System Design Notes</title>
+  <meta name="description" content="Collect query frequency, build a prefix index offline, and serve a small ranked suggestion set from a cache or trie while keeping each keystroke within its latency budget.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 13 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 13 / 16</span>
+        <h1 class="article-header-title">Design a Search Autocomplete System</h1>
+        <p class="article-subtitle">Collect query frequency, build a prefix index offline, and serve a small ranked suggestion set from a cache or trie while keeping each keystroke within its latency budget.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>6 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>Autocomplete spends a small latency budget repeatedly. Precompute useful answers for prefixes so the online query path does not scan all historical searches.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 13: Design a Search Autocomplete System.</p>
+        <section id="requirements-and-data"><h2>Set the interaction and ranking rules</h2><p>Clarify when suggestions appear, how many are returned, how ranking is defined, and what query alphabet or language is supported. A typeahead request happens on each keystroke, so a response that is merely “fast on average” can still make the interface feel broken during tail latency.</p><p>Historical query frequency can be aggregated into candidate phrases and scores. Separate this data-gathering pipeline from the online query service.</p></section>
+<section id="build-the-prefix-index"><h2>Build a prefix-oriented index</h2><p>A trie shares prefixes across terms. Each node can store the top K completions for its prefix, letting the online service follow the typed characters and return a small answer set without searching every query. An offline job can merge query logs, update counts, prune stale terms, and publish a new index snapshot.</p><pre><code>d → dinner, design, ...
+di → dinner, diagram, ...
+din → dinner, dining, ...</code></pre></section>
+<section id="serve-within-the-budget"><h2>Optimize the online path</h2><p>Keep the query service stateless where possible and cache hot prefixes. Shard the index by prefix or another scheme that preserves useful locality. Very common prefixes need special attention because they can become hot partitions; replicas and caches reduce pressure.</p><ul><li>Return a bounded top-K list rather than an open-ended result set.</li><li>Version index snapshots so updates can be rolled out and rolled back safely.</li><li>Filter sensitive or low-quality queries before they reach users.</li></ul><p>Measure end-to-end p95 and p99 latency, not only trie lookup time; network, cache, and ranking costs consume the same user-facing budget.</p></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-12-design-a-chat-system.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-14-design-youtube.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#requirements-and-data">Set the interaction and ranking rules</a></li>
+<li><a href="#build-the-prefix-index">Build a prefix-oriented index</a></li>
+<li><a href="#serve-within-the-budget">Optimize the online path</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

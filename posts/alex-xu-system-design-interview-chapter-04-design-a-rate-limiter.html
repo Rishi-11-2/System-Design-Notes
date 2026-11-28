@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 4: Design a Rate Limiter — System Design Notes</title>
+  <meta name="description" content="Compare token bucket, leaky bucket, fixed-window, sliding-log, and sliding-counter limiters, then place an atomic policy check where it can protect the service.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 04 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 04 / 16</span>
+        <h1 class="article-header-title">Design a Rate Limiter</h1>
+        <p class="article-subtitle">Compare token bucket, leaky bucket, fixed-window, sliding-log, and sliding-counter limiters, then place an atomic policy check where it can protect the service.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>6 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>A rate limiter is a policy check with state. The algorithm defines how bursts behave; the key, storage, and placement define whether the policy survives real traffic.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 4: Design a Rate Limiter.</p>
+        <section id="define-the-policy"><h2>Define the policy and enforcement point</h2><p>Specify who is limited, what is counted, the interval, and the response to excess traffic. A policy might be per user, API key, IP address, or endpoint, with different thresholds for each. Enforcing close to the API can protect application work; a gateway can centralize common policy and filtering.</p><p>The check and counter update must behave atomically under concurrency. A shared in-memory store such as Redis is a common choice, but its latency, availability, and key distribution become part of the request path.</p></section>
+<section id="choose-the-window"><h2>Choose the window behavior</h2><div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Useful property</th><th>Main cost</th></tr></thead><tbody><tr><td>Token bucket</td><td>Allows a configured burst, then refills at a steady rate</td><td>Must update token state safely</td></tr><tr><td>Leaky bucket</td><td>Smooths accepted work into a steady outflow</td><td>Can add queueing delay or drop overflow</td></tr><tr><td>Fixed window</td><td>Simple counter per time bucket</td><td>Boundary bursts can nearly double short-term traffic</td></tr><tr><td>Sliding log</td><td>Accurate rolling-window count</td><td>Stores timestamps and costs more memory</td></tr><tr><td>Sliding counter</td><td>Approximates a rolling window with compact state</td><td>Accuracy depends on interpolation</td></tr></tbody></table></div></section>
+<section id="make-it-operational"><h2>Make rejection useful and robust</h2><p>When a request is denied, return a clear status such as HTTP 429 and, where appropriate, a retry hint. Make limits observable by rule and outcome. In a distributed deployment, decide whether partitions fail open or fail closed; that choice trades protection against availability.</p><ul><li>Test simultaneous requests against the same key.</li><li>Bound key cardinality and expire old state.</li><li>Protect trusted internal traffic separately from anonymous callers.</li></ul></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-03-framework-for-system-design-interviews.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-05-design-consistent-hashing.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#define-the-policy">Define the policy and enforcement point</a></li>
+<li><a href="#choose-the-window">Choose the window behavior</a></li>
+<li><a href="#make-it-operational">Make rejection useful and robust</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 6: Design a Key-Value Store — System Design Notes</title>
+  <meta name="description" content="Build a distributed key-value store from partitioning and replication through quorum reads/writes, conflict handling, gossip, and an LSM-style write path.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 06 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 06 / 16</span>
+        <h1 class="article-header-title">Design a Key-Value Store</h1>
+        <p class="article-subtitle">Build a distributed key-value store from partitioning and replication through quorum reads/writes, conflict handling, gossip, and an LSM-style write path.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>7 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>A distributed key-value store is a set of explicit trade-offs: which replica owns a key, how many copies are required, and what a read means when copies disagree.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 6: Design a Key-Value Store.</p>
+        <section id="requirements-and-consistency"><h2>Start with consistency and failure semantics</h2><p>Clarify whether reads must be strongly consistent or may return a recent value, and what should happen when replicas cannot communicate. CAP is most useful as a partition-time trade-off: a partition-tolerant system cannot guarantee both a single consistent view and successful responses on every side of the split.</p><p>For a replicated key, let N be the replica count, R the read quorum, and W the write quorum. A common rule of thumb is R + W &gt; N so read and write quorums overlap, but quorum size alone is not a complete consistency guarantee; versioning, failure handling, and timing matter.</p></section>
+<section id="partition-and-replicate"><h2>Partition keys and replicate deliberately</h2><p>Consistent hashing assigns keys to nodes and makes membership changes less disruptive. Replicate each partition across failure domains so a single node or rack loss does not erase the only copy. Gossip can spread membership and health information without a central coordinator.</p><ul><li>Choose a key that distributes load while keeping related reads practical.</li><li>Use hinted handoff or repair to recover replicas after temporary outages.</li><li>Use vector clocks or another version scheme when concurrent writes must be reconciled.</li></ul></section>
+<section id="write-path-and-repair"><h2>Make writes durable and repair divergence</h2><p>An LSM-style write path can append to a commit log, update an in-memory table, and later flush sorted files to disk. Bloom filters and indexes reduce unnecessary disk reads; compaction merges files over time. Merkle trees help compare replica ranges and focus anti-entropy repair on data that differs.</p><p>The fast path and repair path are separate responsibilities. A successful write needs a clearly defined durability point, while background repair restores replicas that missed it.</p></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-05-design-consistent-hashing.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-07-unique-id-generator-in-distributed-systems.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#requirements-and-consistency">Start with consistency and failure semantics</a></li>
+<li><a href="#partition-and-replicate">Partition keys and replicate deliberately</a></li>
+<li><a href="#write-path-and-repair">Make writes durable and repair divergence</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

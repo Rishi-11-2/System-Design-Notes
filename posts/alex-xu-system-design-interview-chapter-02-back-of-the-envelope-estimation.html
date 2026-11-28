@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 2: Back-of-the-Envelope Estimation — System Design Notes</title>
+  <meta name="description" content="Turn vague scale into rough QPS, storage, bandwidth, and memory estimates. State assumptions, keep units visible, and use the result to reject designs that cannot meet the workload.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 02 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 02 / 16</span>
+        <h1 class="article-header-title">Back-of-the-Envelope Estimation</h1>
+        <p class="article-subtitle">Turn vague scale into rough QPS, storage, bandwidth, and memory estimates. State assumptions, keep units visible, and use the result to reject designs that cannot meet the workload.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>5 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>Estimation is a design tool, not a prediction contest. A transparent rough number can expose a bottleneck before you commit to an architecture.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 2: Back-of-the-Envelope Estimation.</p>
+        <section id="state-the-inputs"><h2>State assumptions before calculating</h2><p>Start by asking which users, actions, and time window matter. Convert the answer into a small set of explicit assumptions: daily active users, actions per user, average object size, retention period, and peak-to-average ratio. A reviewer can then challenge an assumption without losing the calculation.</p><p>Keep units attached to every quantity. Distinguish bits from bytes and decimal capacity labels from powers of two; a unit mistake can dwarf the architecture choice.</p></section>
+<section id="derive-the-load"><h2>Derive load and data volume</h2><p>For a first pass, divide daily operations by the number of seconds in a day to estimate average QPS, then apply a stated peak factor. For storage, multiply objects created per day by average encoded size and retention. Add replication, indexes, and metadata as separate overheads rather than hiding them in a magic multiplier.</p><div class="table-wrapper"><table><thead><tr><th>Question</th><th>First-pass model</th><th>What it informs</th></tr></thead><tbody><tr><td>Request load</td><td>users × actions ÷ time</td><td>API and worker capacity</td></tr><tr><td>Stored bytes</td><td>objects × average size × retention</td><td>Storage and partitioning</td></tr><tr><td>Transfer rate</td><td>bytes served ÷ time</td><td>Network and CDN needs</td></tr></tbody></table></div></section>
+<section id="use-the-estimate"><h2>Use estimates to compare designs</h2><p>Latency numbers and availability targets turn an abstract diagram into a budget. If a serial path spends most of its time on network round trips, adding another synchronous dependency may violate the target even when each service looks fast in isolation. If the data set outgrows one machine, the storage estimate makes that visible early.</p><ul><li>Round to a useful order of magnitude and show the arithmetic.</li><li>Separate average traffic from peak traffic.</li><li>Recalculate when a design choice changes the workload or data shape.</li></ul></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-01-scale-from-zero-to-millions.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-03-framework-for-system-design-interviews.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#state-the-inputs">State assumptions before calculating</a></li>
+<li><a href="#derive-the-load">Derive load and data volume</a></li>
+<li><a href="#use-the-estimate">Use estimates to compare designs</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

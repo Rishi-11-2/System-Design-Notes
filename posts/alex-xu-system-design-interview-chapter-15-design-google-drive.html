@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 15: Design Google Drive — System Design Notes</title>
+  <meta name="description" content="Model file sync as metadata plus durable file blocks, with resumable uploads, change notifications, revision tracking, and explicit conflict handling across devices.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 15 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 15 / 16</span>
+        <h1 class="article-header-title">Design Google Drive</h1>
+        <p class="article-subtitle">Model file sync as metadata plus durable file blocks, with resumable uploads, change notifications, revision tracking, and explicit conflict handling across devices.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>7 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>A cloud drive is a synchronization protocol as much as a storage system. Devices need a durable way to discover changes, transfer only missing data, and recover from conflicts.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 15: Design Google Drive.</p>
+        <section id="separate-metadata-and-bytes"><h2>Separate file metadata from file bytes</h2><p>Metadata describes ownership, names, folders, versions, and sharing; object storage holds file content. Keep these paths distinct so listing and permission checks do not require reading large files. Clarify size limits, encryption, sharing, revision history, and offline behavior before choosing the data model.</p><p>Large transfers should be resumable. The client can upload chunks or blocks and retry only missing pieces after a network interruption, then commit a completed version.</p></section>
+<section id="sync-incrementally"><h2>Synchronize changes incrementally</h2><p>Clients track a local sync state and ask for changes since a known checkpoint. Notifications can prompt a device to sync sooner, while the server remains authoritative for the actual change log. For large files, chunking and content hashes make it possible to identify unchanged blocks and transfer only deltas.</p><ul><li>Persist a version or change token so reconnects can resume safely.</li><li>Replicate metadata and content across failure domains.</li><li>Encrypt in transit and at rest, with access checks on every operation.</li></ul></section>
+<section id="resolve-concurrent-edits"><h2>Make concurrent edits visible</h2><p>Two devices can update the same file before learning about each other. A last-write-wins policy is simple but may silently discard work; version history and an explicit conflict copy preserve recoverability. The system needs stable revision IDs so clients can detect that their base version is stale.</p><p>Measure sync delay, resumable-upload completion, conflict frequency, and restore success. “Stored” and “synchronized to every device” are different states and should be reported separately.</p></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-14-design-youtube.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-16-the-learning-continues.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#separate-metadata-and-bytes">Separate file metadata from file bytes</a></li>
+<li><a href="#sync-incrementally">Synchronize changes incrementally</a></li>
+<li><a href="#resolve-concurrent-edits">Make concurrent edits visible</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 14: Design YouTube — System Design Notes</title>
+  <meta name="description" content="Separate control APIs from video bytes. Upload directly to storage, process through a durable transcoding pipeline, then serve the right rendition from a nearby CDN.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 14 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 14 / 16</span>
+        <h1 class="article-header-title">Design YouTube</h1>
+        <p class="article-subtitle">Separate control APIs from video bytes. Upload directly to storage, process through a durable transcoding pipeline, then serve the right rendition from a nearby CDN.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>7 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>Video upload and playback have different bottlenecks. Treat metadata and control APIs separately from the large media data path.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 14: Design YouTube.</p>
+        <section id="split-control-and-media"><h2>Keep APIs off the video data path</h2><p>Clients use API servers for identity, metadata, upload authorization, and playback lookup. Large video files should move directly between clients and storage using an authorized upload URL rather than passing through ordinary application servers. This keeps API capacity independent from media transfer volume.</p></section>
+<section id="upload-and-transcode"><h2>Make processing asynchronous</h2><p>After upload, a durable event starts validation, transcoding, thumbnail generation, and metadata updates. The original is retained as the source; workers produce renditions for different codecs, resolutions, and bandwidth conditions. A processing state lets the product distinguish an uploaded video from one ready to play.</p><pre><code>client → object storage → processing queue → transcode workers
+                                      └────→ thumbnails / metadata</code></pre><ul><li>Use resumable or multipart uploads for large files and flaky networks.</li><li>Make jobs retryable and record which renditions have completed.</li><li>Scale worker capacity independently from API traffic.</li></ul></section>
+<section id="stream-from-the-edge"><h2>Deliver playback from the edge</h2><p>Playback resolves metadata and a manifest, then streams segments from a CDN close to the viewer. Adaptive bitrate streaming switches among available renditions as network conditions change. CDN caching absorbs repeated demand for popular videos while origin storage remains the durable source.</p><p>Track upload completion, processing backlog, startup time, rebuffering, and CDN cache effectiveness. A great catalog with slow startup still feels like a broken system.</p></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-13-design-a-search-autocomplete-system.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-15-design-google-drive.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#split-control-and-media">Keep APIs off the video data path</a></li>
+<li><a href="#upload-and-transcode">Make processing asynchronous</a></li>
+<li><a href="#stream-from-the-edge">Deliver playback from the edge</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

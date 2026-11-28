@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 1: Scale from Zero to Millions of Users — System Design Notes</title>
+  <meta name="description" content="A scaling ladder from one server to a multi-tier, multi-region system. Follow the bottleneck as traffic grows, then add load balancing, replicas, caches, queues, CDNs, and partitioning only when the workload calls for them.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 01 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 01 / 16</span>
+        <h1 class="article-header-title">Scale from Zero to Millions of Users</h1>
+        <p class="article-subtitle">A scaling ladder from one server to a multi-tier, multi-region system. Follow the bottleneck as traffic grows, then add load balancing, replicas, caches, queues, CDNs, and partitioning only when the workload calls for them.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>6 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>Scaling is a sequence of bottleneck moves. Keep the request path understandable, then introduce each new tier to address a measured limit or a single point of failure.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 1: Scale from Zero to Millions of Users.</p>
+        <section id="one-request-path"><h2>Begin with one request path</h2><p>A single machine is a useful starting model: the client reaches an application server, which reads or writes a database. It makes the request path visible and gives the design a baseline. The first design question is not “which cloud service?” but “what part of this path becomes unsafe or slow first?”</p><ul><li>Separate static assets and dynamic requests conceptually.</li><li>Track capacity, latency, and failure at each tier.</li><li>Call out single points of failure before adding complexity.</li></ul></section>
+<section id="scale-the-front-door"><h2>Scale the front door and reads</h2><p>A load balancer spreads incoming traffic across web servers. That only works cleanly when any server can handle any request, so session state belongs in a shared store or signed client token rather than one machine’s memory. Database replication then adds read capacity and a recovery path, while a cache can take repeated or expensive reads off the database.</p><ul><li>Read replicas improve read throughput; they do not automatically make writes scale.</li><li>Cache keys need expiration or invalidation rules, especially after writes.</li><li>A CDN serves static and cacheable content from locations closer to users.</li></ul></section>
+<section id="scale-data-and-operations"><h2>Scale data and operations</h2><p>When one database can no longer hold or serve the workload, partitioning distributes records across machines. Relational and non-relational stores make different consistency, query, and operational trade-offs; choose from access patterns rather than fashion. Multiple data centers reduce user distance and regional risk, but add replication and failover complexity.</p><p>Queues decouple work that need not finish during the request. Metrics, logs, and automation help operators see whether the new design is meeting its goals and whether failures are contained.</p><ul><li>Estimate read/write mix and data growth before picking a partition key.</li><li>Plan for replica lag, cache staleness, and regional recovery.</li><li>Revisit the design as the workload changes; scaling is iterative.</li></ul></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-02-back-of-the-envelope-estimation.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#one-request-path">Begin with one request path</a></li>
+<li><a href="#scale-the-front-door">Scale the front door and reads</a></li>
+<li><a href="#scale-data-and-operations">Scale data and operations</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>

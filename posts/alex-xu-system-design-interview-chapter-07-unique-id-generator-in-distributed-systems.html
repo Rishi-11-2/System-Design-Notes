@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design Interview, Chapter 7: Design a Unique ID Generator in Distributed Systems — System Design Notes</title>
+  <meta name="description" content="Compare database counters, UUIDs, ticket services, and Snowflake-style IDs for a generator that produces unique, sortable 64-bit identifiers across machines.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <script>
+    (function() {
+      try {
+        const saved = localStorage.getItem('theme');
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="blog-post">
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <ul class="nav-links">
+          <li><a href="../index.html">All Notes</a></li>
+          <li><a href="../index.html?category=system-design" class="active">System Design</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a><span>/</span>
+      <a href="../index.html?category=system-design">System Design</a><span>/</span>
+      <span>Chapter 07 of 16</span>
+    </div>
+    <header class="article-header">
+      <div class="article-header-inner">
+        <span class="article-header-badge">Book Notes · Chapter 07 / 16</span>
+        <h1 class="article-header-title">Design a Unique ID Generator in Distributed Systems</h1>
+        <p class="article-subtitle">Compare database counters, UUIDs, ticket services, and Snowflake-style IDs for a generator that produces unique, sortable 64-bit identifiers across machines.</p>
+        <div class="article-header-meta">
+          <span>Alex Xu · Second Edition</span>
+          <span>5 min read</span>
+          <span>Nov 28, 2026</span>
+        </div>
+        <div class="article-header-actions">
+          <a href="../index.html?category=system-design" class="btn-secondary"><span>← All System Design Notes</span></a>
+        </div>
+      </div>
+    </header>
+    <div class="article-container">
+      <article class="article-content">
+        <div class="callout callout-note">
+          <div class="callout-title">Chapter takeaway</div>
+          <p>Uniqueness, ordering, bit width, throughput, and coordination are separate requirements. Decide which ones the ID must satisfy before choosing a generator.</p>
+        </div>
+        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 7: Design a Unique ID Generator in Distributed Systems.</p>
+        <section id="make-requirements-explicit"><h2>Make the ID contract explicit</h2><p>A single database auto-increment counter is easy to reason about but can become a coordination bottleneck and a failure dependency. A distributed generator must work across machines while meeting the requested rate. The chapter’s example asks for unique, time-sortable IDs that fit in 64 bits and can be generated at high throughput.</p><ul><li>Does “sortable” mean roughly chronological or strictly ordered everywhere?</li><li>Can gaps occur, and must IDs be unpredictable?</li><li>What is the tolerated behavior during a clock or network failure?</li></ul></section>
+<section id="compare-the-options"><h2>Compare coordination models</h2><div class="table-wrapper"><table><thead><tr><th>Approach</th><th>Strength</th><th>Constraint</th></tr></thead><tbody><tr><td>Database sequence</td><td>Simple and ordered by one authority</td><td>Central coordination and throughput limit</td></tr><tr><td>UUID</td><td>Generated independently at many nodes</td><td>Large identifier and weak time ordering</td></tr><tr><td>Ticket service</td><td>Allocates ranges centrally, then locally</td><td>Service availability and range management</td></tr><tr><td>Snowflake-style ID</td><td>Compact, time-sortable, decentralized per worker</td><td>Worker identity and clock discipline</td></tr></tbody></table></div></section>
+<section id="snowflake-and-clock-safety"><h2>Use time, worker identity, and sequence</h2><p>A Snowflake-style layout combines a timestamp, a data-center or worker identifier, and a per-time-unit sequence. The timestamp supports rough chronological sorting; worker bits allow parallel generators; sequence bits allow bursts within one time unit.</p><p>Clock rollback needs an explicit response: pause until time catches up, reject generation, or use a carefully designed logical adjustment. Sequence exhaustion within one time unit also needs backpressure or waiting. Monitoring clock drift and worker-ID uniqueness is part of correctness, not an optional operational extra.</p></section>
+        <hr>
+        <h2 id="series-navigation">Continue the chapter series</h2>
+        <p><a href="alex-xu-system-design-interview-chapter-06-design-a-key-value-store.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-08-design-a-url-shortener.html">Next chapter →</a></p>
+        <p><a href="../index.html?category=system-design">Browse the System Design notes</a></p>
+      </article>
+      <aside class="toc-sidebar" aria-label="Chapter contents">
+        <h3>In this chapter</h3>
+        <ol class="toc-list"><li><a href="#make-requirements-explicit">Make the ID contract explicit</a></li>
+<li><a href="#compare-the-options">Compare coordination models</a></li>
+<li><a href="#snowflake-and-clock-safety">Use time, worker identity, and sequence</a></li></ol>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <script src="../theme.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.3"></script>
+</body>
+</html>
