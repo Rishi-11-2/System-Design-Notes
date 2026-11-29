@@ -43,15 +43,6 @@
   <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
   <!-- Mermaid for Architecture Diagrams -->
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      mermaid.initialize({
-        startOnLoad: true,
-        theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
-        securityLevel: 'loose'
-      });
-    });
-  </script>
 </head>
 <body>
   <div id="reading-progress"></div>
@@ -76,6 +67,9 @@
           <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
           <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
         </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
       </div>
     </div>
   </nav>
@@ -232,7 +226,7 @@ ON CONFLICT (event_id) DO NOTHING;</code></pre>
         <h3 id="q34-reconcile-divergent-data">34. How do I reconcile divergent data across systems?</h3>
         <p>Divergence occurs when systems process asynchronous events out-of-order, experience split-brain partitions, or miss webhook deliveries. Design a multi-layered reconciliation pipeline:</p>
         <ul>
-          <li><strong>Cryptographic Merkle Trees (Hash Trees):</strong> Structure data hierarchically by ID range and hash values. Comparing root hashes between two replicas instantly verifies parity. If hashes differ, traverse down the tree branches to isolate the exact divergent records in $O(log N)$ time rather than full table scans.</li>
+          <li><strong>Cryptographic Merkle Trees (Hash Trees):</strong> Structure data hierarchically by ID range and hash values. Comparing root hashes between two replicas instantly verifies parity. If hashes differ, traverse down the tree branches to isolate the exact divergent records in $O(\log N)$ time rather than full table scans.</li>
           <li><strong>Automated Nightly Reconciliation Batches:</strong> Schedule asynchronous reconciliation workers that perform two-way outer joins between the source-of-truth service and auxiliary downstream data stores, emitting alerting diffs and automated corrective events.</li>
           <li><strong>Self-Healing Compensations:</strong> When divergence is detected, execute idempotent repair events tagged with <code>is_reconciliation=true</code> so downstream systems do not trigger recursive external notifications.</li>
         </ul>
@@ -307,7 +301,7 @@ flowchart LR
         <ul>
           <li><strong>Partition-Key Routing in Append-Only Logs:</strong> In event systems like Kafka, publish related events using a deterministic partition key (e.g., <code>hash(order_id) % num_partitions</code>). Events within a single partition are guaranteed to be strictly ordered and consumed sequentially.</li>
           <li><strong>The Single Writer Principle:</strong> Funnel mutating operations for an aggregate entity through a single authoritative worker thread or actor (e.g., using Akka, Microsoft Orleans, or distributed locks via Redis Redlock/ZooKeeper) to serialize writes deterministically before publishing.</li>
-          <li><strong>Logical and Vector Clocks:</strong> For peer-to-peer or multi-master replication where centralized sequencers fail, attach Lamport Timestamps or Vector Clocks to establish causal happens-before relationships ($ightarrow$).</li>
+          <li><strong>Logical and Vector Clocks:</strong> For peer-to-peer or multi-master replication where centralized sequencers fail, attach Lamport Timestamps or Vector Clocks to establish causal happens-before relationships ($\rightarrow$).</li>
         </ul>
 
         <div class="callout callout-note">
@@ -336,7 +330,7 @@ WHERE user_id = 'usr_42' AND version = 3 AND balance >= 50;</code></pre>
         <h3 id="q39-graceful-degradation">39. How do I design for graceful degradation instead of hard failure?</h3>
         <p>Graceful degradation ensures that when dependencies fail, the application continues serving core experiences with reduced fidelity:</p>
         <ul>
-          <li><strong>Dynamic Feature Shedding:</strong> Wrap non-essential auxiliary RPCs (recommendations, personalized banners, real-time reviews) in feature flags. Under elevated system load ($>85%$ CPU or elevated p99 latency), automatically toggle flags off to prioritize core checkout/read workflows.</li>
+          <li><strong>Dynamic Feature Shedding:</strong> Wrap non-essential auxiliary RPCs (recommendations, personalized banners, real-time reviews) in feature flags. Under elevated system load ($&gt;85\%$ CPU or elevated p99 latency), automatically toggle flags off to prioritize core checkout/read workflows.</li>
           <li><strong>Static Fallback Caches:</strong> If the dynamic pricing engine times out, fall back to cached base prices or default values stored in a local in-memory LRU cache.</li>
           <li><strong>Tiered Shedding Architecture:</strong> Classify every inbound request into tiers:
             <ul>
@@ -408,7 +402,7 @@ stateDiagram-v2
         <p>Individual Availability Zones (AZs) fail due to physical fiber cuts, power grid trips, or flooding. To survive a complete DC loss:</p>
         <ul>
           <li><strong>3-AZ Quorum Spreading:</strong> Deploy stateless services and stateful datastores across a minimum of three distinct AZs. Distributed consensus databases (Aurora, CockroachDB, Spanner, Kafka) maintain durability via 3-way or 6-way quorum replicas, surviving the sudden destruction of an entire AZ without downtime.</li>
-          <li><strong>Surviving Capacity Cushion:</strong> Never run clusters at $>66%$ aggregate capacity in a 3-AZ configuration. If one AZ vanishes, the remaining two AZs must absorb the orphaned traffic without exceeding $100%$ CPU or memory thresholds.</li>
+          <li><strong>Surviving Capacity Cushion:</strong> Never run clusters at $&gt;66\%$ aggregate capacity in a 3-AZ configuration. If one AZ vanishes, the remaining two AZs must absorb the orphaned traffic without exceeding $100\%$ CPU or memory thresholds.</li>
         </ul>
 
         <h3 id="q44-zero-downtime-schema-changes">44. How do I do schema changes without downtime?</h3>
@@ -447,8 +441,8 @@ curl -s http://localhost:8080/metrics | grep -E "queue_lag|active_threads"</code
           </li>
           <li><strong>Explicit Mitigation Playbooks:</strong> Clear, binary decision trees:
             <ul>
-              <li><em>If queue lag $> 50,000$ and DB CPU $< 60%$: Run scale-out command <code>kubectl scale deployment worker --replicas=40</code>.</em></li>
-              <li><em>If queue lag $> 50,000$ and DB CPU $> 85%$: Flip emergency feature flag <code>ENABLE_ASYNC_INGEST_THROTTLING=true</code> to reject Tier 3 telemetry.</em></li>
+              <li><em>If queue lag $&gt; 50,000$ and DB CPU $&lt; 60\%$: Run scale-out command <code>kubectl scale deployment worker --replicas=40</code>.</em></li>
+              <li><em>If queue lag $&gt; 50,000$ and DB CPU $&gt; 85\%$: Flip emergency feature flag <code>ENABLE_ASYNC_INGEST_THROTTLING=true</code> to reject Tier 3 telemetry.</em></li>
             </ul>
           </li>
           <li><strong>Pre-Authorized Rollback Procedures:</strong> Document explicit rollback triggers so on-call engineers never hesitate or delay action seeking managerial sign-off while customer error rates climb.</li>
@@ -476,28 +470,28 @@ class StorageEngine {
 public:
     virtual ~StorageEngine() = default;
     // Pure virtual functions forming the strict contract
-    virtual bool Put(const std::string& key, const std::string& value) = 0;
-    virtual std::optional<std::string> Get(const std::string& key) = 0;
-    virtual bool Delete(const std::string& key) = 0;
+    virtual bool Put(const std::string&amp; key, const std::string&amp; value) = 0;
+    virtual std::optional&lt;std::string&gt; Get(const std::string&amp; key) = 0;
+    virtual bool Delete(const std::string&amp; key) = 0;
 };
 
 // Derived implementation: In-Memory MVP implementation
 class InMemoryStorageEngine : public StorageEngine {
 public:
-    bool Put(const std::string& key, const std::string& value) override {
+    bool Put(const std::string&amp; key, const std::string&amp; value) override {
         table_[key] = value;
         return true;
     }
-    std::optional<std::string> Get(const std::string& key) override {
+    std::optional&lt;std::string&gt; Get(const std::string&amp; key) override {
         auto it = table_.find(key);
-        if (it != table_.end()) return it->second;
+        if (it != table_.end()) return it-&gt;second;
         return std::nullopt;
     }
-    bool Delete(const std::string& key) override {
-        return table_.erase(key) > 0;
+    bool Delete(const std::string&amp; key) override {
+        return table_.erase(key) &gt; 0;
     }
 private:
-    std::unordered_map<std::string, std::string> table_;
+    std::unordered_map&lt;std::string, std::string&gt; table_;
 };</code></pre>
           <p>By coding exclusively against the abstract interface, your MVP can start with simple SQLite or Redis storage, and later evolve into distributed RocksDB or Cassandra engines with zero changes to business domain logic.</p>
         </div>
