@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Frontier Quality at 1% Cost: Benchmarking Airbnb's GLOWC Production LLM Classifiers — System Design Notes</title>
-  <meta name="description" content="In-depth production benchmark and architectural analysis of Airbnb's GLOWC framework: fine-tuning compact 2B parameter LLMs to match GPT-6.1 Sol and Claude Sonnet 5.5 quality in under 100ms at 1% of the cost.">
+  <meta name="description" content="Complete technical breakdown of Airbnb Engineering's production classifier benchmark: how a fine-tuned Gemma4-E2B model via GLOWC achieved 0.902 Max F1 (matching GPT-6.1 Sol and Claude Opus 5.5) at 35-36ms median latency and roughly 1% of frontier API serving cost.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -43,15 +43,6 @@
   <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
   <!-- Mermaid for Architecture Diagrams -->
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      mermaid.initialize({
-        startOnLoad: true,
-        theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
-        securityLevel: 'loose'
-      });
-    });
-  </script>
 </head>
 <body>
   <div id="reading-progress"></div>
@@ -76,6 +67,9 @@
           <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
           <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
         </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle theme">
+          <span class="theme-icon">☀️</span>
+        </button>
       </div>
     </div>
   </nav>
@@ -84,7 +78,7 @@
     <div class="article-breadcrumb">
       <a href="../index.html">Home</a>
       <span>/</span>
-      <a href="../index.html#ai-systems">ML Infrastructure &amp; LLM Serving</a>
+      <a href="../index.html?category=ai-systems">ML Infrastructure &amp; LLM Serving</a>
       <span>/</span>
       <span>Airbnb GLOWC Production LLM Classifiers</span>
     </div>
@@ -95,13 +89,16 @@
       <div class="article-header-meta">
         <span>📁 Category: ML Infrastructure &amp; LLM Serving</span>
         <span>•</span>
-        <span>⏱️ 20 min read</span>
+        <span>⏱️ 22 min read</span>
         <span>•</span>
-        <span>Source: Airbnb Engineering &amp; Data Science Research</span>
+        <span>Source: Airbnb Engineering &amp; Data Science (Clay Gibson, Adel Elmalaha)</span>
       </div>
       <div class="article-header-actions">
         <a href="../Docs/Airbnb_Production_LLM_Classifiers_Technical_Breakdown.pdf" target="_blank" download class="btn-secondary">
           <span>📥 Download Technical PDF (3 Pages)</span>
+        </a>
+        <a href="../Docs/Airbnb_Frontier_Quality_LLM_Classifiers_Benchmark.pdf" target="_blank" class="btn-secondary">
+          <span>📄 Source Paper PDF (10 Pages)</span>
         </a>
       </div>
     </header>
@@ -109,236 +106,403 @@
     <div class="article-container">
       <article class="article-content prose">
         <div class="callout callout-note">
-          <div class="callout-title">📌 Executive Architectural Synthesis: Escaping the Frontier API Cost &amp; Latency Trap</div>
-          <p>For high-throughput, interactive enterprise workloads—such as real-time content moderation, support ticket routing, or policy compliance gating—calling proprietary frontier LLM APIs (such as GPT-6.1 Sol or Claude Sonnet 5.5) introduces severe operational bottlenecks: high per-token pricing, median latencies of 900ms with multi-second p99s, and rigid binary verdicts that prevent precision-recall tuning. Through its internal <strong>GLOWC</strong> machine learning framework, Airbnb demonstrated that fine-tuning a compact 2-billion parameter model (<strong>Gemma4-E2B</strong>) on hundreds of thousands of in-domain examples lifts classification quality (Max F1) from an off-the-shelf <strong>0.563 to 0.902</strong>—matching frontier models while serving predictions in <strong>35ms median (85ms p99)</strong> at approximately <strong>1% of the cost</strong> on a single NVIDIA RTX Pro 6000 GPU.</p>
+          <div class="callout-title">📌 Core Result: Shifting the Quality-Latency-Cost Frontier</div>
+          <p>At Airbnb, classification models power real-time product workflows including detecting risky user-generated content, identifying customer support contact reasons, and tagging topics in reviews. While frontier models with hundreds of billions of parameters perform well on subtle language understanding, interactive production workloads impose strict latency budgets, unit-cost constraints, and false-positive control. Using <strong>GLOWC</strong>—an internal framework for fine-tuning open-weight language and vision-language models into fast classifiers—Airbnb fine-tuned a 2-billion effective parameter model (<strong>Gemma4-E2B</strong>) on hundreds of thousands of in-domain examples. On a production pricing and payment transparency classifier, fine-tuning raised Max F1 from <strong>0.563 to 0.902</strong> (PR-AUC <strong>0.968</strong>), matching frontier proprietary APIs at <strong>35–36 ms median latency (~85 ms p99)</strong> and roughly <strong>1% of the serving cost</strong> on a single NVIDIA RTX Pro 6000 GPU.</p>
         </div>
 
-        <h2 id="production-problem">1. The Production Classification Problem at Airbnb</h2>
-        <p>Airbnb deploys automated AI classifiers across critical customer touchpoints. A primary case study is the automated policy enforcement engine for <strong>Pricing and Payment Transparency</strong>:</p>
-
-        <h3 id="hard-operational-constraints">1.1 Critical Operational Constraints</h3>
+        <h2 id="production-problem">1. Why Off-the-Shelf LLMs Fail Production Classification Constraints</h2>
+        <p>Public classification benchmarks rarely capture the operational constraints of live consumer marketplaces. Rather than testing synthetic tasks, Airbnb benchmarked models on an active production classifier that screens content for violations of Airbnb's <strong>pricing and payment transparency</strong> policy:</p>
         <ul>
-          <li><strong>Real-Time Publication Gating:</strong> The model evaluates host descriptions and listing updates synchronously before they appear publicly. The strict service-level agreement (SLA) requires scoring to return within <strong>200ms</strong>.</li>
-          <li><strong>High Traffic Volume:</strong> The classifier is evaluated thousands of times per minute (RPM) globally, creating intense throughput demands.</li>
-          <li><strong>Severe Asymmetric False-Positive Penalties:</strong> A false negative allows non-compliant pricing to slip through, but a false positive blocks legitimate hosts from listing properties, directly destroying platform trust and marketplace liquidity.</li>
-          <li><strong>Subtle Language Nuance:</strong> Detecting policy evasion requires understanding colloquial phrasing, implicit fees, currency evasions, and what users intentionally leave unsaid—distinctions off-the-shelf models routinely misclassify.</li>
+          <li><strong>Hard Real-Time Latency SLA (&lt;200 ms):</strong> Because the classifier synchronously gates content publication, a score must return within <strong>200 ms</strong> at the serving gateway while sustaining <strong>thousands of requests per minute (RPM)</strong>.</li>
+          <li><strong>Asymmetric False-Positive Cost:</strong> High precision is mandatory because false positives block legitimate user content from being published.</li>
+          <li><strong>Distribution Mismatch in Small Open Models:</strong> Small open-weight models are pre-trained for broad conversational chat; Airbnb's narrow policy boundary occupies a tiny corner of that distribution, causing off-the-shelf models to miss subtle, unstated implications.</li>
+          <li><strong>Inflexible Binary Verdicts in Proprietary APIs:</strong> Most vendor generative APIs return only a discrete <code>True</code> or <code>False</code> verdict rather than a continuous probability score, preventing operators from tuning the precision-recall operating point without rewriting prompts.</li>
         </ul>
 
-        <h2 id="glowc-framework">2. The GLOWC Framework &amp; Experimental Architecture</h2>
-        <p>To eliminate redundant modeling work across product teams, Airbnb developed <strong>GLOWC</strong>, a standardized internal platform for fine-tuning, evaluating, and serving open-weight language and vision-language models.</p>
+        <h2 id="glowc-architecture">2. GLOWC Serving &amp; Benchmark Methodology</h2>
+        <p><strong>GLOWC</strong> provides shared infrastructure across Airbnb for fine-tuning, batch inference, and serving open-weight language and vision-language classifiers. In this study, models were evaluated under strict parity conditions:</p>
 
         <div class="mermaid">
 flowchart LR
-  subgraph Client_Tier["Client Ingress Tier"]
-    Req["Host Listing Submission<br>(Real-Time Request)"]
+  subgraph Ingress["Production Traffic Gate"]
+    Req["User Content Submission<br>(Thousands of RPM)"]
+    GW["Serving Gateway<br>(200ms Real-Time Budget)"]
   end
 
-  subgraph Gateway_Tier["API Gateway &amp; Auth"]
-    Srv["Serving Gateway<br>(SLA &lt; 200ms)"]
+  subgraph SelfHosted["Self-Hosted Cluster (vLLM 0.28.0 on 1x NVIDIA RTX Pro 6000)"]
+    Models["Open-Weight Checkpoints<br>&le;12B: bfloat16 | Larger: FP8 / NVFP4"]
+    FT["GLOWC Fine-Tuned Gemma4-E2B<br>(35-36ms p50, ~85ms p99)"]
+    Logprobs["Logprob Extraction<br>(Continuous Threshold Score)"]
   end
 
-  subgraph GLOWC_Serving["GLOWC Inference Cluster (Self-Hosted)"]
-    VLLM["vLLM 0.28.0 Serving Runtime<br>(NVIDIA RTX Pro 6000)"]
-    M_E2B["Fine-Tuned Gemma4-E2B<br>(bfloat16, 2B Parameters)"]
-    Logprob["Logprob Extraction Head<br>Continuous Score [0.0, 1.0]"]
+  subgraph Decision["Threshold Gate"]
+    Gate{"Score &ge; Threshold?"}
+    Allow["Publish Content"]
+    Block["Policy Action / Triage"]
   end
 
-  subgraph Decision_Tier["Policy Decision Engine"]
-    Threshold{"Score &gt; Threshold $\\tau$?"}
-    Approve["✅ Publish Listing<br>(35ms Median Latency)"]
-    Flag["🚫 Block / Route to Human Review"]
-  end
-
-  Req --> Srv
-  Srv --> VLLM
-  VLLM --> M_E2B
-  M_E2B --> Logprob
-  Logprob --> Threshold
-  Threshold -->|No| Approve
-  Threshold -->|Yes| Flag
+  Req --> GW --> Models --> FT --> Logprobs --> Gate
+  Gate -->|No| Allow
+  Gate -->|Yes| Block
         </div>
 
-        <h3 id="benchmark-setup">2.1 Experimental Methodology &amp; Benchmarked Models</h3>
-        <p>The Airbnb engineering team evaluated three distinct architectural paradigms across a held-out evaluation dataset of <strong>10,000 weighted production examples</strong> (validated against an extended 184,000-sample test set):</p>
-        <ol>
-          <li><strong>Proprietary Frontier Generative APIs:</strong> GPT-6.1 Sol, Claude Sonnet 5.5, and GPT-6 Luna, invoked over public vendor APIs in low-thinking mode.</li>
-          <li><strong>Specialized Decision APIs:</strong> TypeSafe's Jev (a hosted decision model returning direct probabilities rather than generative tokens).</li>
-          <li><strong>Self-Hosted Open-Weight Models:</strong> Gemma4 (2B to 31B parameters) hosted locally via <strong>vLLM 0.28.0</strong> on a single NVIDIA RTX Pro 6000 GPU in bfloat16 (with larger models evaluated in FP8/NVFP4).</li>
-          <li><strong>Fine-Tuned Classifier (GLOWC Gemma4-E2B):</strong> Gemma4-E2B fine-tuned on hundreds of thousands of de-identified in-domain examples from opted-in platform data.</li>
-        </ol>
+        <h3 id="experimental-setup">2.1 Datasets, Hardware, and Evaluation Metrics</h3>
+        <ul>
+          <li><strong>Evaluation Dataset:</strong> A held-out set of <strong>10,000 weighted examples</strong> (example weights correct for how evaluation data was sampled from live traffic). A subset of models was cross-validated against a larger <strong>184,000-example set</strong>, with Max F1 differing by at most <strong>0.01</strong>.</li>
+          <li><strong>Training Data:</strong> Fine-tuned Gemma4-E2B was trained on hundreds of thousands of de-identified, in-domain examples from users who had not opted out of AI training.</li>
+          <li><strong>Serving Infrastructure:</strong> All open-weight models ran self-hosted via <strong>vLLM 0.28.0</strong> on a single <strong>NVIDIA RTX Pro 6000 GPU</strong>. Models up to 12B parameters ran in <code>bfloat16</code>; larger open-weight models used public <code>FP8</code> or <code>NVFP4</code> checkpoints. Proprietary models were invoked via vendor APIs in low-thinking mode (since higher thinking did not meaningfully improve accuracy).</li>
+          <li><strong>Why Max F1 Instead of PR-AUC Alone:</strong> Although PR-AUC is standard for imbalanced classification, proprietary generative models output binary verdicts with no score curve to integrate. Reporting <strong>Max F1</strong>—sweeping thresholds on scoring models and evaluating verdict F1 on generative APIs—places all architectures on one unified axis. (Where PR-AUC was available, model rankings matched Max F1 almost identically.)</li>
+        </ul>
 
-        <h2 id="quality-vs-latency">3. Quality vs. Latency: Shifting the Frontier</h2>
-        <p>Deploying models in production requires balancing classification accuracy against server handling time. Classification quality was evaluated using <strong>Max F1</strong> (the optimal F1 achieved across threshold sweeps for scoring models, and verdict F1 for binary generative models):</p>
+        <h2 id="quality-vs-latency">3. Quality vs. Latency: Moving the Pareto Frontier</h2>
+        <p>Evaluating server-side gateway latency alongside classification Max F1 reveals four distinct behavioral regimes across the benchmarked models:</p>
 
+        <h3 id="concise-benchmark-table">3.1 Complete Benchmark Results: Concise Prompt (~400 Words)</h3>
         <div class="table-container">
           <table class="comparison-table">
             <thead>
               <tr>
-                <th>Model Architecture</th>
-                <th>Hosting / Serving Tier</th>
-                <th>Classification Quality (Max F1)</th>
-                <th>Median Latency (ms)</th>
-                <th>p99 Latency (ms)</th>
+                <th>Model</th>
+                <th>Serving / Provider</th>
+                <th>Max F1</th>
+                <th>Precision</th>
+                <th>Recall</th>
+                <th>PR-AUC</th>
+                <th>Median Latency (p50 Chart / Prose)</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>Gemma4-E2B (Off-the-Shelf)</strong></td>
-                <td>Self-Hosted (vLLM, 1x RTX Pro 6000)</td>
-                <td>0.563</td>
-                <td><strong>~30 ms</strong></td>
-                <td><strong>~70 ms</strong></td>
-              </tr>
-              <tr>
-                <td><strong>Gemma4-31B (Off-the-Shelf)</strong></td>
-                <td>Self-Hosted (vLLM, 1x RTX Pro 6000)</td>
-                <td>0.748</td>
-                <td>~85 ms</td>
-                <td>~190 ms</td>
-              </tr>
-              <tr>
-                <td><strong>TypeSafe Jev (Decision Model)</strong></td>
-                <td>Vendor API (Decision Endpoint)</td>
-                <td>0.841</td>
-                <td>~75 ms</td>
-                <td>~180 ms</td>
-              </tr>
-              <tr>
-                <td><strong>GPT-6 Luna (Generative)</strong></td>
-                <td>Vendor API (Concise Prompt)</td>
-                <td>0.720</td>
-                <td>~450 ms</td>
-                <td>~1,800 ms</td>
-              </tr>
-              <tr>
-                <td><strong>GPT-6.1 Sol (Generative)</strong></td>
-                <td>Vendor API (Concise Prompt)</td>
-                <td>0.895</td>
-                <td>~900 ms</td>
-                <td>&gt;3,200 ms</td>
-              </tr>
-              <tr>
-                <td><strong>Claude Sonnet 5.5 (Generative)</strong></td>
-                <td>Vendor API (Concise Prompt)</td>
-                <td>0.908</td>
-                <td>~920 ms</td>
-                <td>&gt;3,500 ms</td>
-              </tr>
-              <tr>
-                <td><strong>GLOWC Fine-Tuned Gemma4-E2B</strong></td>
-                <td>Self-Hosted (vLLM, 1x RTX Pro 6000)</td>
+                <td><strong>Fine-Tuned-E2B (GLOWC)</strong></td>
+                <td>Airbnb (1x RTX Pro 6000, bfloat16)</td>
                 <td><strong>0.902</strong></td>
-                <td><strong>35 ms</strong></td>
-                <td><strong>85 ms</strong></td>
+                <td><strong>0.899</strong></td>
+                <td><strong>0.906</strong></td>
+                <td><strong>0.968</strong></td>
+                <td><strong>35–36 ms</strong> (~85 ms p99)</td>
+              </tr>
+              <tr>
+                <td><strong>GPT-6.1 Sol</strong></td>
+                <td>OpenAI API (low-thinking)</td>
+                <td>0.884</td>
+                <td>0.821</td>
+                <td>0.957</td>
+                <td>—</td>
+                <td>~900 ms (p99 multi-sec)</td>
+              </tr>
+              <tr>
+                <td><strong>GPT-5.6 Sol</strong></td>
+                <td>OpenAI API</td>
+                <td>0.872</td>
+                <td>0.809</td>
+                <td>0.945</td>
+                <td>—</td>
+                <td>~1.2 s (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Claude Opus 5.5</strong></td>
+                <td>Anthropic API</td>
+                <td>0.866</td>
+                <td>0.814</td>
+                <td>0.925</td>
+                <td>—</td>
+                <td>~2.5 s (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Claude Sonnet 5.5</strong></td>
+                <td>Anthropic API (low-thinking)</td>
+                <td>0.840</td>
+                <td>0.785</td>
+                <td>0.902</td>
+                <td>—</td>
+                <td>~900 ms (p99 multi-sec)</td>
+              </tr>
+              <tr>
+                <td><strong>Gemma4-31B</strong></td>
+                <td>Gemma (vLLM, 1x GPU)</td>
+                <td>0.826</td>
+                <td>0.825</td>
+                <td>0.827</td>
+                <td>0.865</td>
+                <td>~200 ms (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Jev (Decision Model)</strong></td>
+                <td>TypeSafe API (probability score)</td>
+                <td>0.789</td>
+                <td>0.813</td>
+                <td>0.766</td>
+                <td>0.860</td>
+                <td>~60 ms (&lt;100 ms)</td>
+              </tr>
+              <tr>
+                <td><strong>Gemma4-12B</strong></td>
+                <td>Gemma (vLLM, bfloat16)</td>
+                <td>0.773</td>
+                <td>0.761</td>
+                <td>0.785</td>
+                <td>0.831</td>
+                <td>~140 ms (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Gemma4-26B-A4B</strong></td>
+                <td>Gemma (vLLM, MoE)</td>
+                <td>0.759</td>
+                <td>0.791</td>
+                <td>0.729</td>
+                <td>0.821</td>
+                <td>~85 ms (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Claude Sonnet 4.6</strong></td>
+                <td>Anthropic API</td>
+                <td>0.750</td>
+                <td>0.873</td>
+                <td>0.657</td>
+                <td>—</td>
+                <td>~1.25 s (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Qwen3.5-4B</strong></td>
+                <td>Qwen (vLLM, bfloat16)</td>
+                <td>0.643</td>
+                <td>0.693</td>
+                <td>0.600</td>
+                <td>0.665</td>
+                <td>~80 ms (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Qwen3.5-9B</strong></td>
+                <td>Qwen (vLLM, bfloat16)</td>
+                <td>0.633</td>
+                <td>0.645</td>
+                <td>0.622</td>
+                <td>0.657</td>
+                <td>~95 ms (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Gemma4-E2B (Base)</strong></td>
+                <td>Gemma (vLLM, bfloat16)</td>
+                <td>0.563</td>
+                <td>0.636</td>
+                <td>0.504</td>
+                <td>0.614</td>
+                <td>~35 ms (chart)</td>
+              </tr>
+              <tr>
+                <td><strong>Qwen3.5-2B</strong></td>
+                <td>Qwen (vLLM, bfloat16)</td>
+                <td>0.511</td>
+                <td>0.467</td>
+                <td>0.564</td>
+                <td>0.533</td>
+                <td>~60 ms (chart)</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <h3 id="moving-the-frontier">3.1 Fine-Tuning Shifts the Frontier</h3>
-        <p>Standard architectural selection forces engineering teams to trade off along the quality-latency curve: choosing small models sacrifices accuracy, while choosing frontier models sacrifices latency. Fine-tuning <strong>shifts the entire Pareto frontier</strong>:</p>
+        <h3 id="architecture-insights">3.2 Key Technical Observations from the Quality-Latency Plot</h3>
         <ul>
-          <li>Fine-tuning lifted Gemma4-E2B from an unacceptable <strong>0.563 to 0.902</strong> Max F1, matching the best proprietary models.</li>
-          <li>Median latency remained at a blistering <strong>35ms</strong> (with p99 at <strong>85ms</strong>), easily clearing Airbnb's 200ms real-time publication budget.</li>
-          <li>Frontier models in low-thinking mode took ~900ms median and multiple seconds at p99, making them unusable for interactive publication gating.</li>
+          <li><strong>Why Latency Does Not Track Parameter Count Alone:</strong> Attention implementation dictates vLLM throughput. Footnote 2 highlights that vLLM 0.28.0 kernels are less optimized for <strong>hybrid linear-attention layers</strong> than for standard or sliding-window attention—explaining why models with similar parameter counts (e.g., Qwen3.5 vs. Gemma4-E2B/12B/26B-A4B) exhibit materially different latencies.</li>
+          <li><strong>GPT-6 Luna vs. Gemma4-31B:</strong> GPT-6 Luna was the fastest proprietary generative model tested (~420 ms median, ~0.74 F1 on the concise prompt), yet it was both slower and less accurate than off-the-shelf Gemma4-31B running locally on a single GPU.</li>
+          <li><strong>Decision Models (TypeSafe Jev):</strong> Because Jev outputs probabilities directly rather than generating decoded tokens, it avoids autoregressive token latency and achieves the highest off-the-shelf accuracy under 100 ms (<strong>0.789</strong> concise, <strong>0.816</strong> detailed).</li>
+          <li><strong>Fixed Operating Point Friction:</strong> With the concise prompt, GPT-6.1 Sol scored <strong>0.821 precision</strong> and <strong>0.957 recall</strong>—heavily favoring recall on a task where false positives are costly. Adjusting that ratio requires prompt rewrites rather than threshold adjustments.</li>
         </ul>
 
-        <h2 id="prompt-engineering-limits">4. Why Prompt Engineering Plateaus: The PB&amp;J Paradox</h2>
-        <p>A common engineering assumption is that expanding prompt context with detailed instructions, worked examples, and edge-case definitions can bridge the performance gap of off-the-shelf models without fine-tuning. Airbnb rigorously tested this hypothesis by comparing a <strong>concise ~400-word prompt</strong> against a <strong>detailed 2,700-word prompt</strong>:</p>
+        <h2 id="prompt-engineering-limits">4. Detailed Prompts (~2,700 Words): The "PB&amp;J Instruction" Ceiling</h2>
+        <p>Every model was re-evaluated using a <strong>detailed ~2,700-word prompt</strong> spelling out each policy violation type with worked examples and common false positives. Expanding the prompt reminded the authors of the classic elementary school peanut butter and jelly (PB&amp;J) assignment: no matter how explicitly you write <em>"put the knife in the peanut butter,"</em> someone lacks common sense and stabs through the glass jar or inserts the handle.</p>
+
+        <h3 id="detailed-prompt-results">4.1 Empirical Results: Concise (~400w) vs. Detailed (~2,700w) Prompt</h3>
+        <div class="table-container">
+          <table class="comparison-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Concise Max F1</th>
+                <th>Detailed Max F1</th>
+                <th>Delta</th>
+                <th>Detailed Precision / Recall</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>GPT-5.6 Sol</strong></td>
+                <td>0.872</td>
+                <td><strong>0.901</strong></td>
+                <td>+3.0 pts</td>
+                <td>0.923 P / 0.880 R</td>
+              </tr>
+              <tr>
+                <td><strong>Claude Opus 5.5</strong></td>
+                <td>0.866</td>
+                <td><strong>0.899</strong></td>
+                <td>+3.3 pts</td>
+                <td>0.910 P / 0.889 R</td>
+              </tr>
+              <tr>
+                <td><strong>GPT-6.1 Sol</strong></td>
+                <td>0.884</td>
+                <td><strong>0.898</strong></td>
+                <td>+1.4 pts</td>
+                <td>0.935 P / 0.865 R</td>
+              </tr>
+              <tr>
+                <td><strong>Claude Sonnet 5.5</strong></td>
+                <td>0.840</td>
+                <td><strong>0.869</strong></td>
+                <td>+3.0 pts</td>
+                <td>0.849 P / 0.890 R</td>
+              </tr>
+              <tr>
+                <td><strong>Gemma4-31B</strong></td>
+                <td>0.826</td>
+                <td><strong>0.847</strong></td>
+                <td>+2.1 pts</td>
+                <td>0.836 P / 0.859 R (PR-AUC 0.899)</td>
+              </tr>
+              <tr>
+                <td><strong>Jev (TypeSafe)</strong></td>
+                <td>0.789</td>
+                <td><strong>0.816</strong></td>
+                <td>+2.7 pts</td>
+                <td>0.844 P / 0.790 R (PR-AUC 0.895)</td>
+              </tr>
+              <tr>
+                <td><strong>GPT-6 Luna</strong></td>
+                <td>~0.74</td>
+                <td><strong>0.807</strong></td>
+                <td>—</td>
+                <td>0.764 P / 0.855 R</td>
+              </tr>
+              <tr>
+                <td><strong>Qwen3.8-27B</strong></td>
+                <td>0.736</td>
+                <td><strong>0.785</strong></td>
+                <td>+5.0 pts</td>
+                <td>0.748 P / 0.827 R (PR-AUC 0.846)</td>
+              </tr>
+              <tr>
+                <td><strong>Gemma4-12B</strong></td>
+                <td>0.773</td>
+                <td><strong>0.801</strong></td>
+                <td>+2.8 pts</td>
+                <td>0.771 P / 0.833 R (PR-AUC 0.846)</td>
+              </tr>
+              <tr>
+                <td><strong>Qwen3.5-9B</strong></td>
+                <td>0.633</td>
+                <td><strong>0.710</strong></td>
+                <td>+7.6 pts</td>
+                <td>0.665 P / 0.760 R (PR-AUC 0.771)</td>
+              </tr>
+              <tr>
+                <td><strong>Gemma4-E2B (Base)</strong></td>
+                <td>0.563</td>
+                <td><strong>0.577</strong></td>
+                <td>+1.4 pts</td>
+                <td>0.573 P / 0.581 R (PR-AUC 0.607)</td>
+              </tr>
+              <tr>
+                <td><strong>Fine-Tuned-E2B (Baseline)</strong></td>
+                <td><strong>0.902</strong></td>
+                <td>—</td>
+                <td>—</td>
+                <td><strong>0.899 P / 0.906 R (PR-AUC 0.968)</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Even with a 2,700-word instruction manual, off-the-shelf models fast enough to clear the 200 ms budget remain well behind Fine-Tuned-E2B (0.902), while the longer prompt increases both prefill latency and vendor API cost by <strong>20% to 40%</strong> (and <strong>4x</strong> for Jev, which lacks cached-input discounts).</p>
+
+        <h2 id="logprob-thresholding">5. Threshold Calibration via Logprobs</h2>
+        <p>Unlike generative APIs locked to a fixed prompt-induced operating point, self-hosted open-weight models allow Airbnb's GLOWC pipeline to extract target class log-probabilities (logprobs) in a single forward pass:</p>
+        $$\text{Score} = P(\text{Violation}) = \frac{\exp(\text{logit}_{\text{true}})}{\exp(\text{logit}_{\text{true}}) + \exp(\text{logit}_{\text{false}})}$$
+        <p>Producing a continuous score $\in [0, 1]$ allows product teams to adjust the precision-recall trade-off cleanly via a scalar threshold without retraining weights or rewriting prompts.</p>
+
+        <h2 id="cost-at-scale">6. Cost at Scale: Fixed GPU vs. Linear Token Metering</h2>
+        <p>Self-hosting hardware incurs a constant fixed cost whether busy or idle, whereas API billing scales strictly linearly with token volume. Airbnb priced vendor APIs using October 2026 public list rates assuming an optimistic <strong>71% cached-input token hit rate</strong> (higher than observed in production, intentionally favoring APIs), normalized as multiples ($X$) of a single cloud NVIDIA RTX Pro 6000 rental:</p>
+
+        <div class="table-container">
+          <table class="comparison-table">
+            <thead>
+              <tr>
+                <th>Model / Tier</th>
+                <th>Breakeven vs. 1 GPU</th>
+                <th>Production Volume Cost (Concise Prompt)</th>
+                <th>Impact of 2,700-Word Detailed Prompt</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>In-House Self-Hosted (1 GPU)</strong></td>
+                <td>Baseline ($1X$)</td>
+                <td><strong>$1X$</strong> (Supports thousands of RPM per GPU)</td>
+                <td>Unchanged (fine-tuned model needs no long prompt)</td>
+              </tr>
+              <tr>
+                <td><strong>TypeSafe Jev (Decision API)</strong></td>
+                <td>~500 RPM</td>
+                <td><strong>$4.6X$</strong></td>
+                <td>Quadruples (~4x cost; no cached-input discount)</td>
+              </tr>
+              <tr>
+                <td><strong>GPT-6.1 Sol</strong></td>
+                <td>~30 RPM</td>
+                <td><strong>$77X$</strong></td>
+                <td>Increases an additional 20–40%</td>
+              </tr>
+              <tr>
+                <td><strong>Claude Sonnet 5.5</strong></td>
+                <td>~15 RPM</td>
+                <td><strong>$174X$</strong></td>
+                <td>Increases an additional 20–40%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <div class="callout callout-warning">
-          <div class="callout-title">⚠️ The Peanut Butter &amp; Jelly (PB&amp;J) Instruction Problem</div>
-          <p>Writing instructions for complex real-world policies resembles the classic elementary school exercise of writing instructions for making a peanut butter and jelly sandwich: you write <em>"put the knife in the jar"</em>, and the teacher stabs through the glass or inserts the handle. In production content moderation, human language is rife with colloquial evasions, regional slang, and implicit context that no static set of instructions can completely enumerate. Prompt tuning suffers from diminishing returns.</p>
+          <div class="callout-title">⚠️ Low-Traffic Regime Crossover</div>
+          <p>Proprietary frontier APIs win economically below roughly <strong>15 to 30 RPM</strong>, where keeping a dedicated GPU warm would be wasteful. Once production volume scales to thousands of RPM, self-hosting a fine-tuned E2B classifier cuts inference spend to roughly <strong>1% of frontier API costs</strong> ($1X$ vs. $77X\text{--}174X$).</p>
         </div>
 
-        <h3 id="detailed-prompt-tradeoffs">4.1 Empirical Findings on Detailed Prompting</h3>
-        <ul>
-          <li><strong>Marginal Quality Gains:</strong> For proprietary frontier models, the 2,700-word prompt improved F1 by only 1 to 3 percentage points.</li>
-          <li><strong>No Gap Closure for Fast Models:</strong> For models fast enough to meet the 200ms latency budget, the detailed prompt produced negligible gains and failed to close the quality gap with the fine-tuned classifier.</li>
-          <li><strong>Severe Latency &amp; Cost Inflation:</strong> The 2,700-word prompt increased input token processing latency significantly and raised API billing by <strong>20% to 40%</strong> per request.</li>
-        </ul>
-
-        <h2 id="logprob-thresholding">5. Calibration: Logprob Thresholding vs. Binary Verdicts</h2>
-        <p>A critical architectural drawback of proprietary generative APIs is their output format: they generate textual verdicts (e.g., <code>"True"</code> or <code>"False"</code>):</p>
-
-        <h3 id="fixed-operating-point">5.1 The Fixed Operating Point Problem</h3>
-        <p>A binary text verdict locks the application into a single, immutable precision-recall point. For instance, with the concise prompt, GPT-6.1 Sol produced <strong>0.82 precision and 0.96 recall</strong>. Because Airbnb's pricing policy penalizes false positives heavily, the platform requires higher precision (e.g., &gt;0.92). With proprietary APIs, adjusting that operating point requires laborious prompt re-engineering with unpredictable outcomes.</p>
-
-        <h3 id="continuous-logprobs">5.2 Continuous Thresholding via Model Logprobs</h3>
-        <p>With self-hosted open-weight models, GLOWC extracts the raw output log-probabilities (logprobs) of the classification tokens:</p>
-        $$\text{Score} = P(\text{Violation}) = \frac{\exp(\text{logit}_{\text{true}})}{\exp(\text{logit}_{\text{true}}) + \exp(\text{logit}_{\text{false}})}$$
-        <p>This yields a continuous confidence score $\in [0, 1]$. Platform engineers can sweep operating thresholds $\tau$ to dynamically optimize for high precision or high recall as business policy dictates, without modifying model weights or prompts.</p>
-
-        <h2 id="cost-scaling-economics">6. Cost at Scale: Fixed GPU Infrastructure vs. Linear API Metering</h2>
-        <p>The economics of ML serving depend heavily on request volume. Self-hosting requires dedicated GPU hardware whose cost is fixed regardless of load, whereas proprietary APIs charge linear fees per token consumed:</p>
-
-        <div class="mermaid">
-xychart-beta
-  title "Serving Cost vs. Request Volume (Log-Log Scale)"
-  x-axis [1, 10, 30, 100, 1000, 5000, 10000]
-  y-axis "Relative Cost Multiple (1x = Single Dedicated GPU)" 0.05 --> 200
-  line [0.03, 0.33, 1.0, 3.3, 33.0, 165.0, 330.0]
-  line [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-        </div>
-
-        <h3 id="breakeven-crossover">6.1 Breakeven Analysis &amp; The 30 RPM Crossover</h3>
-        <ul>
-          <li><strong>Low Volume (&lt;15–30 RPM):</strong> When request volume is sparse, paying per-token on vendor APIs is cheaper than keeping an idle GPU running.</li>
-          <li><strong>The 30 RPM Inflection Point:</strong> Above approximately 30 requests per minute, a single self-hosted NVIDIA RTX Pro 6000 GPU becomes cheaper than frontier APIs.</li>
-          <li><strong>Production Volume (Thousands of RPM):</strong> At Airbnb's production traffic of thousands of RPM, frontier APIs cost <strong>two orders of magnitude more (100x cost)</strong> than dedicated self-hosted GPUs. Even discounted prompt caching (assuming an aggressive 71% cache hit rate) leaves frontier models 50x–80x more expensive.</li>
-        </ul>
-
-        <h2 id="decision-framework">7. Engineering Decision Framework: When to Fine-Tune</h2>
-        <p>Based on empirical production results, Airbnb formulated four clear criteria for deciding when to invest in fine-tuning over calling vendor APIs:</p>
-
+        <h2 id="decision-framework">7. Airbnb's 4-Criteria Decision Framework: When to Fine-Tune</h2>
+        <p>For low-volume workflows or policies changing week-to-week, prompting a frontier API remains the pragmatic default. Fine-tuning in-house via GLOWC paid off when all four production signals aligned:</p>
         <div class="grid-2">
           <div class="card">
-            <div class="card-title">1. High Request Volume</div>
-            <p>If traffic exceeds ~30 RPM, self-hosted compact models drastically undercut vendor token billing, saving hundreds of thousands of dollars annually.</p>
+            <div class="card-title">1. Volume Is High (&gt;30 RPM)</div>
+            <p>Above ~30 RPM, one dedicated GPU costs less than frontier APIs; at thousands of RPM, it reduces spend by two orders of magnitude ($77X\text{--}174X$ cheaper).</p>
           </div>
           <div class="card">
-            <div class="card-title">2. Tight Latency Budgets</div>
-            <p>Interactive workflows requiring sub-200ms SLAs cannot rely on cloud generative APIs (median ~900ms, p99 multi-second). Compact models deliver sub-100ms p99s reliably.</p>
+            <div class="card-title">2. Latency Is Tight (&lt;200 ms)</div>
+            <p>Fine-tuned Gemma4-E2B returned scores at ~35–36 ms median and ~85 ms p99, whereas frontier APIs ran ~900 ms median and multiple seconds at p99 (with fast tiers carrying premium pricing).</p>
           </div>
           <div class="card">
-            <div class="card-title">3. Calibrated Thresholding Needs</div>
-            <p>When false positives and false negatives carry asymmetric business costs, you need continuous logprob scores to tune operating thresholds, not fixed binary verdicts.</p>
+            <div class="card-title">3. You Need a Threshold, Not a Verdict</div>
+            <p>Continuous scores extracted via logprobs let product owners balance false positives against false negatives without fragile prompt rewrites.</p>
           </div>
           <div class="card">
-            <div class="card-title">4. Availability of In-Domain Labeled Data</div>
-            <p>When hundreds of thousands of historical domain examples exist, fine-tuning teaches models subtle contextual distinctions that lengthy prompt instructions fail to convey.</p>
+            <div class="card-title">4. You Have Labeled In-Domain Data</div>
+            <p>Hundreds of thousands of real in-domain examples taught nuanced policy edge cases that a 2,700-word prompt could not articulate.</p>
           </div>
-        </div>
-
-        <h2 id="key-takeaways">8. Key Architectural Takeaways for AI Platform Builders</h2>
-        <div class="callout callout-note">
-          <div class="callout-title">Core Principles for Enterprise ML Infrastructure</div>
-          <ul>
-            <li><strong>Specialization Beats Raw Scale:</strong> A 2-billion parameter model fine-tuned on in-domain distribution matches the classification accuracy of 100B+ frontier models while running at 1% of the cost.</li>
-            <li><strong>Prompting Has Hard Limits:</strong> When policies require nuanced common sense, adding thousands of words of instructions increases latency and cost without bridging the error gap.</li>
-            <li><strong>Own the Serving Layer:</strong> Self-hosting via optimized engines like vLLM enables sub-40ms execution, logprob extraction for ROC calibration, and predictable infrastructure budgeting at scale.</li>
-          </ul>
         </div>
       </article>
 
       <aside class="toc-sidebar">
         <div class="toc-title">Table of Contents</div>
         <nav class="toc-nav">
-          <a href="#production-problem" class="toc-link">1. Production Problem at Airbnb</a>
-          <a href="#hard-operational-constraints" class="toc-link toc-sub">1.1 Operational Constraints</a>
-          <a href="#glowc-framework" class="toc-link">2. The GLOWC Framework</a>
-          <a href="#benchmark-setup" class="toc-link toc-sub">2.1 Experimental Methodology</a>
+          <a href="#production-problem" class="toc-link">1. Production Constraints</a>
+          <a href="#glowc-architecture" class="toc-link">2. GLOWC &amp; Methodology</a>
+          <a href="#experimental-setup" class="toc-link toc-sub">2.1 Datasets &amp; Hardware</a>
           <a href="#quality-vs-latency" class="toc-link">3. Quality vs. Latency</a>
-          <a href="#moving-the-frontier" class="toc-link toc-sub">3.1 Shifting the Frontier</a>
-          <a href="#prompt-engineering-limits" class="toc-link">4. Why Prompting Plateaus</a>
-          <a href="#detailed-prompt-tradeoffs" class="toc-link toc-sub">4.1 Detailed Prompting Limits</a>
+          <a href="#concise-benchmark-table" class="toc-link toc-sub">3.1 Concise Prompt Benchmarks</a>
+          <a href="#architecture-insights" class="toc-link toc-sub">3.2 Kernel &amp; Latency Findings</a>
+          <a href="#prompt-engineering-limits" class="toc-link">4. The PB&amp;J Prompt Ceiling</a>
+          <a href="#detailed-prompt-results" class="toc-link toc-sub">4.1 Detailed Prompt Results</a>
           <a href="#logprob-thresholding" class="toc-link">5. Logprob Calibration</a>
-          <a href="#fixed-operating-point" class="toc-link toc-sub">5.1 Fixed Operating Points</a>
-          <a href="#continuous-logprobs" class="toc-link toc-sub">5.2 Continuous Thresholding</a>
-          <a href="#cost-scaling-economics" class="toc-link">6. Cost Scaling Economics</a>
-          <a href="#breakeven-crossover" class="toc-link toc-sub">6.1 Breakeven Analysis</a>
-          <a href="#decision-framework" class="toc-link">7. Decision Framework</a>
-          <a href="#key-takeaways" class="toc-link">8. Key Architectural Takeaways</a>
+          <a href="#cost-at-scale" class="toc-link">6. Cost Scaling Analysis</a>
+          <a href="#decision-framework" class="toc-link">7. When to Fine-Tune</a>
         </nav>
       </aside>
     </div>
@@ -359,17 +523,16 @@ xychart-beta
           <li><a href="airbnb-frontier-quality-llm-classifiers-benchmark.html">Airbnb GLOWC LLM Classifiers</a></li>
           <li><a href="claude-dreaming-dynamic-workflow-memory.html">Claude Dreaming Dynamic Workflow</a></li>
           <li><a href="uber-mcp-gateway-management-platform.html">Uber MCP Gateway Architecture</a></li>
+          <li><a href="system-design-engineering-playbook-consistency-reliability-tradeoffs.html">Production System Design Playbook</a></li>
           <li><a href="chess-com-system-design-multiplayer.html">Chess.com Real-Time Architecture</a></li>
-          <li><a href="storage-compute-separation-aurora.html">Storage-Compute Separation</a></li>
-          <li><a href="kafka-exactly-once-semantics.html">Kafka Exactly-Once (EOS)</a></li>
         </ul>
       </div>
       <div class="footer-col">
         <h5>Repository</h5>
         <ul>
           <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
-          <li><a href="../Docs/System_Design_Notes.pdf" target="_blank">Complete Notes (184 Pages)</a></li>
           <li><a href="../Docs/Airbnb_Production_LLM_Classifiers_Technical_Breakdown.pdf" target="_blank">Airbnb Classifiers PDF (3 Pages)</a></li>
+          <li><a href="../Docs/Airbnb_Frontier_Quality_LLM_Classifiers_Benchmark.pdf" target="_blank">Airbnb Source Paper PDF</a></li>
           <li><a href="../Docs/Claude_Dreaming_Dynamic_Workflow_Technical_Breakdown.pdf" target="_blank">Claude Dreaming PDF (3 Pages)</a></li>
           <li><a href="../Docs/Uber_MCP_Gateway_Architecture_Technical_Breakdown.pdf" target="_blank">Uber MCP Gateway PDF (3 Pages)</a></li>
         </ul>

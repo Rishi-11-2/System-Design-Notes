@@ -233,7 +233,7 @@ sequenceDiagram
         </div>
 
         <h2 id="data-plane-runtime">5. Runtime Data Plane &amp; Protocol Translation</h2>
-        <p>The Proxy Gateway is the runtime execution tier. Rather than maintaining heavy database connections per request, the data plane continuously syncs server and tool metadata from the control plane at a fixed cadence (e.g., every 30 seconds). Changes to schemas, rate limits, or access policies propagate into the gateway's in-memory routing tables in real time without requiring service restarts or rolling pod deployments.</p>
+        <p>The Proxy Gateway is the runtime execution tier. Rather than maintaining heavy database connections per request, the data plane continuously syncs server and tool metadata from the control plane at a fixed cadence. Changes to schemas, rate limits, or access policies propagate into the gateway's in-memory routing tables in real time without requiring service restarts or rolling pod deployments.</p>
 
         <h3 id="protocol-translation-pipeline">5.1 Dynamic Protocol Translation Workflow</h3>
         <p>When an agent issues a standardized JSON-RPC 2.0 tool invocation (e.g., <code>POST /rider-service/mcp</code> with method <code>tools/call</code>):</p>
@@ -259,7 +259,7 @@ sequenceDiagram
         <p>Security policies (termed <em>Charters</em>) are evaluated at the virtual server level with optional granular overrides per tool. For example, a diagnostic read-only tool may permit automated agent execution, whereas a destructive database migration tool requires explicit human approval tokens.</p>
 
         <h3 id="pii-redaction">6.2 Real-Time PII &amp; Sensitive Data Redaction</h3>
-        <p>Tool execution results frequently contain sensitive operational data, including customer telephone numbers, GPS coordinates, or payment identifiers. The Proxy Gateway applies high-throughput, regex and semantic redaction filters at the egress boundary, masking PII before the response payload is returned to the LLM context.</p>
+        <p>Tool execution results frequently contain sensitive operational data, including customer telephone numbers, GPS coordinates, or payment identifiers. The Proxy Gateway applies out-of-the-box redaction filters at the egress boundary, stripping PII and sensitive data before the response payload is returned to the LLM context.</p>
 
         <h2 id="extending-gateway">7. Solving Context Bloat, Token Exhaustion &amp; Cost</h2>
         <p>When Uber reached hundreds of MCP servers and thousands of tools, the platform encountered an unexpected scaling limit: <strong>Context Window Bloat</strong>. In standard MCP, an agent client must receive the schemas of all available tools upfront. Injecting 5,000 JSON schemas consumes millions of tokens, completely overwhelming the model's context window, degrading prompt adherence, and incurring massive inference expenses.</p>
@@ -269,7 +269,7 @@ sequenceDiagram
         <div class="mermaid">
 flowchart LR
     subgraph Problem["The Enterprise Scale Problem"]
-        P1["800+ MCP Servers<br/>5,000+ Tools"] --&gt;|Direct Injection| P2["2,500,000+ Tokens<br/>Context Bloat &amp; High Cost"]
+        P1["800+ MCP Servers<br/>5,000+ Tools"] --&gt;|Direct Injection| P2["Context Window Saturation<br/>Schema Bloat &amp; High Cost"]
     end
 
     subgraph Solutions["Gateway Optimization Tier"]
@@ -279,7 +279,7 @@ flowchart LR
     end
 
     subgraph Result["Production Efficiency"]
-        R1["Sub-5,000 Token Footprint<br/>99% Context Reduction"]
+        R1["Minimal Context Footprint<br/>Lazy Discovery &amp; Trimmed Payloads"]
     end
 
     P1 -.->|Replaced By| Solutions
@@ -304,11 +304,11 @@ flowchart LR
 4. invoke_tool(tool_name, arguments)
    ↳ Dispatches the execution request through the Proxy Gateway.</code></pre>
 
-        <p>By moving from static upfront declaration to <strong>just-in-time incremental tool resolution</strong>, Omni MCP slashes context consumption by over 95%, allowing agents to query a universe of 5,000+ tools while maintaining a minuscule initial context footprint.</p>
+        <p>By moving from static upfront declaration to <strong>just-in-time incremental tool resolution</strong>, Omni MCP dramatically slashes initial context consumption, allowing agents to query a universe of 5,000+ tools while maintaining a minuscule initial context footprint.</p>
 
         <h3 id="response-projection">7.2 Response Projection: GraphQL-Style Runtime Trimming</h3>
         <p>Enterprise microservice APIs typically return massive JSON documents containing hundreds of diagnostic fields. When an LLM only needs two specific attributes (e.g., <code>trip_status</code> and <code>fare_amount</code>), ingesting the entire raw response wastes tokens and dilutes attention.</p>
-        <p>The MCP Gateway solves this by dynamically injecting a <code>_projected_fields</code> parameter into auto-generated tool schemas. The model specifies an array of JSON paths it actually needs:</p>
+        <p>The MCP Gateway solves this by injecting a projection field into tool request schemas. An LLM populates this parameter with an array of nested dot-notated paths representing only the attributes it actually needs, and the Gateway strips unrequested fields at runtime (conceptual payload):</p>
 
         <pre><code class="language-json">{
   "trip_id": "8934f-39d2",
@@ -324,10 +324,13 @@ flowchart LR
         <h3 id="code-mode">7.3 Code Mode &amp; the <code>aifx</code> CLI</h3>
         <p>For autonomous software engineering agents operating within terminal shells, passing large JSON-RPC payloads into conversational context is anti-pattern. Uber introduced <strong>Code Mode</strong> via <code>aifx</code>—Uber's internal agentic CLI tool.</p>
         <p>Agents execute MCP operations directly via shell commands:</p>
-        <pre><code class="language-bash"># Search for tools across the entire enterprise
+        <pre><code class="language-bash"># List available MCP servers
+aifx mcp list
+
+# Search for tools across all MCP servers
 aifx mcp search "query driver location"
 
-# Invoke tool and stream output directly to local disk
+# Invoke tool through MCP Gateway and stream output to disk
 aifx mcp call driver-locator --trip-id="xyz" > /tmp/driver_info.json
 
 # Extract only necessary fields using standard shell utilities
