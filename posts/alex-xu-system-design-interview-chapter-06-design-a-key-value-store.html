@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Build a distributed key-value store from partitioning and replication through quorum reads/writes, conflict handling, gossip, and an LSM-style write path.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>7 min read</span>
+          <span>21 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,12 +96,111 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>A distributed key-value store is a set of explicit trade-offs: which replica owns a key, how many copies are required, and what a read means when copies disagree.</p>
+          <p>An Amazon Dynamo-style distributed KV store fuses consistent hashing, $W + R > N$ quorum tunability, vector clocks for causal conflict resolution, gossip failure detection, hinted handoff for outages, Merkle trees for anti-entropy repair, and LSM storage engines.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 6: Design a Key-Value Store.</p>
-        <section id="requirements-and-consistency"><h2>Start with consistency and failure semantics</h2><p>Clarify whether reads must be strongly consistent or may return a recent value, and what should happen when replicas cannot communicate. CAP is most useful as a partition-time trade-off: a partition-tolerant system cannot guarantee both a single consistent view and successful responses on every side of the split.</p><p>For a replicated key, let N be the replica count, R the read quorum, and W the write quorum. A common rule of thumb is R + W &gt; N so read and write quorums overlap, but quorum size alone is not a complete consistency guarantee; versioning, failure handling, and timing matter.</p></section>
-<section id="partition-and-replicate"><h2>Partition keys and replicate deliberately</h2><p>Consistent hashing assigns keys to nodes and makes membership changes less disruptive. Replicate each partition across failure domains so a single node or rack loss does not erase the only copy. Gossip can spread membership and health information without a central coordinator.</p><ul><li>Choose a key that distributes load while keeping related reads practical.</li><li>Use hinted handoff or repair to recover replicas after temporary outages.</li><li>Use vector clocks or another version scheme when concurrent writes must be reconciled.</li></ul></section>
-<section id="write-path-and-repair"><h2>Make writes durable and repair divergence</h2><p>An LSM-style write path can append to a commit log, update an in-memory table, and later flush sorted files to disk. Bloom filters and indexes reduce unnecessary disk reads; compaction merges files over time. Merkle trees help compare replica ranges and focus anti-entropy repair on data that differs.</p><p>The fast path and repair path are separate responsibilities. A successful write needs a clearly defined durability point, while background repair restores replicas that missed it.</p></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 6: Design a Key-Value Store.</p>
+
+<section id="requirements-and-cap">
+  <h2>1. Requirements &amp; concrete CAP partition analysis</h2>
+  <p>We are designing a distributed key-value store (inspired by Amazon Dynamo, Cassandra, and Bigtable) supporting compact pair size ($\le 10\text{ KB}$ per value), petabyte total storage via automatic horizontal scaling, high availability during partitions, and tunable consistency latency.</p>
+
+  <h3>CAP Theorem in practice</h3>
+  <p>CAP states a distributed store cannot simultaneously provide <strong>Consistency</strong> (all nodes see identical latest data at the same instant), <strong>Availability</strong> (every non-failing node returns a non-error response), and <strong>Partition Tolerance</strong> (cluster continues operating despite dropped network packets between nodes). Since network partitions ($P$) are inevitable in commodity clusters, systems pick between:</p>
+  <ul>
+    <li><strong>CP systems:</strong> Block writes (or return errors) on minority partitions so clients never diverge (e.g., ZooKeeper, Etcd, HBase).</li>
+    <li><strong>AP systems:</strong> Accept writes on partitioned sides and reconcile later so availability holds at the cost of stale reads (e.g., Dynamo, Cassandra).</li>
+  </ul>
+  <p><strong>Concrete 3-Node Walkthrough ($n_1, n_2, n_3$):</strong> Suppose network link breaks isolating $n_3$ from $n_1$ and $n_2$. A client writes to $n_1$ or $n_2$, while another client reads from $n_3$. If we choose <strong>AP</strong>, $n_3$ continues serving reads with stale data until partition heals. If we choose <strong>CP</strong>, $n_1, n_2$ refuse writes (or $n_3$ refuses reads) so inconsistency never enters client visibility.</p>
+</section>
+
+<section id="partitioning-and-replication">
+  <h2>2. Data partitioning &amp; $N$-replica ring placement</h2>
+  <p>Keys route across servers using <strong>Consistent Hashing with virtual nodes</strong> (Chapter 5). For fault tolerance across hardware racks/AZs, every key is replicated asynchronously across $N$ coordinator replicas:</p>
+  <ol>
+    <li>Hash key to ring position $h(k)$.</li>
+    <li>Walk clockwise and store copies on the first <strong>$N$ distinct physical servers</strong> on the ring.</li>
+    <li><strong>Crucial Virtual-Node Rule:</strong> Walk clockwise past duplicate virtual nodes owned by a physical server you already included! Store replicas only on physically independent hosts (and ideally independent racks/power zones) so one physical failure never destroys multiple replicas.</li>
+  </ol>
+</section>
+
+<section id="quorum-consistency-math">
+  <h2>3. Tunable quorum consistency ($N$, $W$, $R$)</h2>
+  <p>A coordinator node acts as proxy between the client and the $N$ replica owners storing that key:</p>
+  <ul>
+    <li><strong>$N$:</strong> Total replication factor (commonly $N = 3$).</li>
+    <li><strong>$W$:</strong> Write quorum — minimum replicas that must commit the write before the coordinator confirms success to the client. (Note: Wait only for $W$ acks even though it asynchronously dispatches to all $N$.)</li>
+    <li><strong>$R$:</strong> Read quorum — minimum replicas the coordinator queries in parallel before merging versions and returning to the client.</li>
+  </ul>
+  $$
+  W + R > N \implies \text{Strong (Overlap) Consistency Guarantee}
+  $$
+  <p>Because the write set ($W$) and read set ($R$) strictly overlap on at least $1$ node ($W + R > N$), at least one node consulted during read holds the highest written version!</p>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Configuration ($N=3$)</th><th>Behavior &amp; Overlap</th><th>Ideal Workload Profile</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>$W = 1,\ R = N$ ($1 + 3 > 3$)</td><td>Ultra-fast writes (1 ack); slow reads checking all $N$</td><td>Write-heavy ingestion (telemetry, logs)</td></tr>
+        <tr><td>$W = N,\ R = 1$ ($3 + 1 > 3$)</td><td>Fast reads from 1 replica; slow strict writes</td><td>Read-heavy catalogs requiring strong freshness</td></tr>
+        <tr><td>$W = 2,\ R = 2$ ($2 + 2 > 3$)</td><td>Balanced majority quorum tolerating 1 down node for R &amp; W</td><td>General production transactions</td></tr>
+        <tr><td>$W = 1,\ R = 1$ ($1 + 1 \le 3$)</td><td>No overlap guarantee — fast, high availability, eventual only</td><td>Transient sessions, click counts tolerating staleness</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="vector-clocks-conflicts">
+  <h2>4. Consistency models &amp; Vector Clocks resolution</h2>
+  <p>Replication introduces three classic consistency tiers: <strong>Strong consistency</strong> (linearizable read returns latest write), <strong>Weak consistency</strong> (no guarantee subsequent reads observe recent writes), and <strong>Eventual consistency</strong> (replicas converge once writes cease).</p>
+  <p>Under concurrent writes to partitioned AP replicas, simple wall-clock Last-Write-Wins (LWW) drops data silently because NTP clocks drift across machines. <strong>Vector Clocks</strong> track causal lineage instead:</p>
+  <p>Every object carries a list of <code>[server_id, version_counter]</code> pairs $D([S_i, v_i], \dots)$:</p>
+  <ol>
+    <li>Client writes $D_1([S_x, 1])$ on coordinator $S_x$.</li>
+    <li>Same client reads &amp; updates via $S_x \implies D_2([S_x, 2])$. Every component in $D_1$ is $\le D_2$, so $D_2$ <strong>strictly supersedes</strong> $D_1$ safely.</li>
+    <li>Now a network split triggers concurrent updates from two writers who both read $D_2$: Worker A reaches $S_y \implies D_3([S_x, 2], [S_y, 1])$; Worker B reaches $S_z \implies D_4([S_x, 2], [S_z, 1])$.</li>
+    <li>Comparing $D_3$ and $D_4$: neither dominates ($S_y: 1 > 0$ in $D_3$, while $S_z: 1 > 0$ in $D_4$). They are <strong>siblings (causal conflict)</strong>! Both versions return to the client on read so application logic merges them (e.g., union of Dynamo shopping cart items) and writes back a merged version superseding both!</li>
+  </ol>
+  <p><strong>Downside:</strong> Requires client conflict handlers and vector arrays grow with coordinator churn—cap vector length (e.g., $\le 10$ entries), evicting oldest server entries when exceeded.</p>
+</section>
+
+<section id="failure-detection-recovery">
+  <h2>5. Gossip protocol, hinted handoff &amp; Merkle trees</h2>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    W["Write hits Coordinator"] --> N1["Replica S1 (Healthy: Ack)"]
+    W -->|"S2 Down!"| S3["Fallback Host (Stores Hint Queue)"]
+    S3 -.->|"S2 Recovers via Gossip"| N2["Replica S2 Replayed!"]
+    N1 <-->|"Background Gossip Heartbeats"| S3
+    N1 <-->|"Periodic Merkle Hash Tree Diff"| N2
+  </div>
+  <div class="diagram-caption">Figure 6.1: Handling temporary outages (Hinted Handoff), failure detection (Gossip), and permanent divergence repair (Merkle Trees).</div>
+</div>
+  <ul>
+    <li><strong>Failure detection via Gossip Protocol:</strong> Avoid naive all-to-all $O(N^2)$ heartbeat broadcasts. Each node maintains a membership table of <code>(node_id, heartbeat_counter, last_seen_ts)</code> and periodically sends its vector to a few random peers every second. If a node's heartbeat stops incrementing past <code>t_fail</code> across multiple independent observers, it is marked down.</li>
+    <li><strong>Temporary failures (Sloppy Quorum &amp; Hinted Handoff):</strong> Instead of rejecting writes to enforce strict $W$ quorum when a replica dies, pick the first $W$ healthy servers further clockwise on the ring. They store writes with a metadata <strong>hint</strong> pointing to the dead home replica and push updates back once gossip signals recovery.</li>
+    <li><strong>Permanent failures (Anti-Entropy + Merkle Trees):</strong> Rebuilding a dead hard drive or silently diverged replica compares data via <strong>Merkle Trees</strong> (hierarchical hash trees where leaves hash individual key-values inside a key range, and parent nodes hash concatenated child digests). Two replicas exchange root hashes ($O(1)$): if equal, zero sync needed; if unequal, walk down <em>only</em> differing child branches in $O(\log K)$ comparisons instead of streaming terabytes across racks!</li>
+    <li><strong>Data center outages:</strong> Replicate across multiple geographic datacenters asynchronously so losing an entire facility's power preserves durable copies globally.</li>
+  </ul>
+</section>
+
+<section id="node-lsm-write-read-path">
+  <h2>6. Single-node write &amp; read paths (LSM-Tree + Bloom Filter)</h2>
+  <p>Each storage node maximizes write throughput by turning random updates into pure sequential appends via a <strong>Log-Structured Merge-tree (LSM-Tree)</strong>:</p>
+  <ol>
+    <li><strong>Write Path:</strong>
+      <ul>
+        <li>Incoming write appends sequentially to an on-disk <strong>Commit Log (WAL)</strong> for crash durability.</li>
+        <li>Write inserts into an in-memory sorted structure (<strong>MemTable</strong>, e.g., skip list or red-black tree).</li>
+        <li>When the MemTable hits capacity (e.g., $64\text{ MB}$), it freezes and flushes asynchronously to disk as an immutable <strong>SSTable (Sorted String Table)</strong> paired with an index and compact bitset <strong>Bloom Filter</strong>.</li>
+      </ul>
+    </li>
+    <li><strong>Read Path:</strong> Check MemTable first $\to$ if missing, probe per-SSTable <strong>Bloom Filters</strong> in reverse chronological order in RAM ($O(1)$ false-positive guarantee: "definitely not in this file" skips 99% of disk seeks immediately!) $\to$ binary search matching SSTables on disk $\to$ return latest version.</li>
+    <li><strong>Background Compaction:</strong> Merges older immutable SSTables sequentially, dropping overwritten updates and deleted tombstone markers to keep read amplification bounded.</li>
+  </ol>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-05-design-consistent-hashing.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-07-unique-id-generator-in-distributed-systems.html">Next chapter →</a></p>
@@ -83,13 +208,19 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#requirements-and-consistency">Start with consistency and failure semantics</a></li>
-<li><a href="#partition-and-replicate">Partition keys and replicate deliberately</a></li>
-<li><a href="#write-path-and-repair">Make writes durable and repair divergence</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#requirements-and-cap">1. Requirements &amp; concrete CAP partition analysis</a></li>
+          <li><a href="#partitioning-and-replication">2. Data partitioning &amp; N-replica ring placement</a></li>
+          <li><a href="#quorum-consistency-math">3. Tunable quorum consistency (N, W, R)</a></li>
+          <li><a href="#vector-clocks-conflicts">4. Consistency models &amp; Vector Clocks resolution</a></li>
+          <li><a href="#failure-detection-recovery">5. Gossip protocol, hinted handoff &amp; Merkle trees</a></li>
+          <li><a href="#node-lsm-write-read-path">6. Single-node write &amp; read paths (LSM-Tree + Bloom Filter)</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

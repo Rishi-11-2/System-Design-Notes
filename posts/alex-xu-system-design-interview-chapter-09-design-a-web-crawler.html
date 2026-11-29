@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Organize crawling around a durable URL frontier, polite per-host scheduling, deduplication, fetch workers, and a pipeline that stores pages and discovers new links.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>6 min read</span>
+          <span>20 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,14 +96,109 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>A crawler is a scheduler and data pipeline, not just a loop that downloads pages. Its frontier must balance coverage, politeness, freshness, and robustness.</p>
+          <p>A production crawler is a polite, prioritized scheduling pipeline rather than a recursive BFS loop. Its dual-tier URL Frontier separates priority scheduling from strict per-host serialization, while Bloom filters and DNS caching eliminate network and deduplication bottlenecks.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 9: Design a Web Crawler.</p>
-        <section id="frontier-and-fetch"><h2>Let the frontier schedule work</h2><p>Seed the system with known URLs and add discovered links to a frontier. Fetch workers pull eligible work, resolve hostnames, retrieve pages, and pass responses to parsing and storage. A priority policy can favor useful or fresh pages; per-host queues prevent many workers from overwhelming one site.</p><pre><code>seeds → URL frontier → fetch workers → parse → store
-                         ↑                    ↓
-                         └──── discovered links</code></pre></section>
-<section id="dedupe-and-be-polite"><h2>Deduplicate before expensive work</h2><p>Normalize URLs and check whether they have already been seen before scheduling a fetch. Content fingerprints can catch different URLs that return identical pages. Read robots.txt, observe crawl delays and response codes, and apply backoff when a host is slow or unavailable.</p><ul><li>Cache DNS results to avoid a synchronous resolver bottleneck.</li><li>Use durable queues so worker restarts do not lose frontier state.</li><li>Bound retries and isolate malformed, huge, or hostile responses.</li></ul></section>
-<section id="control-the-crawl"><h2>Optimize for useful coverage</h2><p>Web crawling has traps: cycles, calendar pages with endless URLs, duplicate content, and rapidly changing pages. A crawler should track URL state, retry policy, fetch time, and content hash so it can make deliberate decisions about revisits. Partitioning by host helps enforce politeness even as fetch capacity grows.</p><p>Measure pages fetched, queue age, failure and retry rates, duplicate rate, and host-level request cadence. These signals reveal whether the system is scaling while respecting the sites it visits.</p></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 9: Design a Web Crawler.</p>
+
+<section id="scope-and-estimation">
+  <h2>1. Scale &amp; back-of-the-envelope capacity</h2>
+  <p>Assume a search-engine indexing crawler supporting $1\text{ billion web pages/month}$, tolerant of HTML parsing, polite delays, temporary duplicates, and multi-day freshness windows:</p>
+  <ul>
+    <li><strong>Seconds per month:</strong> $30\text{ days} \times 86,400\text{ s/day} \approx 2.59 \times 10^6\text{ s} \approx 2.5 \times 10^6\text{ s}$.</li>
+    <li><strong>Average Fetch QPS:</strong> $\frac{10^9\text{ pages}}{2.59 \times 10^6\text{ s}} \approx 400\text{ pages/sec}$.</li>
+    <li><strong>Peak Fetch QPS ($2\times$):</strong> $\approx 800\text{ pages/sec}$.</li>
+    <li><strong>Storage per month:</strong> Average web page uncompressed size $\approx 500\text{ KB} \implies 10^9 \times 500\text{ KB} = 500\text{ TB/month}$.</li>
+    <li><strong>5-Year total storage:</strong> $500\text{ TB/month} \times 12 \times 5 = 30\text{ PB}$ of compressed/deduplicated HTML blobs on object storage/HDFS.</li>
+  </ul>
+</section>
+
+<section id="crawler-architecture-pipeline">
+  <h2>2. End-to-end crawling pipeline</h2>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    Seeds["Seed URLs"] --> Frontier["URL Frontier (Priority + Politeness Queues)"]
+    Frontier --> DL["HTML Downloader Fleet"]
+    DNS["Local / Distributed DNS Resolver Cache"] -.->|"Resolve Host IP"| DL
+    DL --> Parser["Content Parser & Malformed Check"]
+    Parser --> ContentSeen{"Content Seen? (Fingerprint Hash)"}
+    ContentSeen -->|"Yes (Duplicate Page)"| DropC["Discard Duplicate Content"]
+    ContentSeen -->|"No (Unique)"| Store["Content Storage (Disk + Object Store)"]
+    ContentSeen --> Ext["Link Extractor (Anchor Hrefs)"]
+    Ext --> Filter["URL Filter (Blacklist / Extensions)"]
+    Filter --> UrlSeen{"URL Seen? (Bloom Filter / Hash Set)"}
+    UrlSeen -->|"No (New URL)"| Frontier
+  </div>
+  <div class="diagram-caption">Figure 9.1: Modular distributed web crawler pipeline separating fetch, dedupe, storage, and re-enqueuing.</div>
+</div>
+  <ol>
+    <li><strong>Seed URLs:</strong> Partitioned geographically or by topic category (<code>news</code>, <code>edu</code>, <code>gov</code>) to reach diverse subgraphs rapidly.</li>
+    <li><strong>HTML Downloader &amp; DNS Resolver:</strong> Fetches raw HTML; resolves hostnames against cached DNS entries so standard recursive DNS queries never block threads.</li>
+    <li><strong>Content Parser &amp; Content Seen?:</strong> Validates HTML structure asynchronously. Computes content digests (<code>SHA-1</code> / SimHash) against stored hashes—skipping storage and re-extraction for the ~$29\%$ of web pages cloned identically across mirror URLs!</li>
+    <li><strong>Link Extractor &amp; URL Filter:</strong> Normalizes relative paths to canonical URLs (<code>/about</code> $\to$ <code>https://host/about</code>), drops blacklisted TLDs, huge binaries (<code>.zip</code>, <code>.mp4</code>), and tracking parameters.</li>
+    <li><strong>URL Seen? Storage:</strong> Tracks billions of visited URLs via a compact <strong>Bloom Filter</strong> in RAM backed by an on-disk hash set. (Storing 1B URLs as raw strings wastes $\sim 100\text{ GB}$+; Bloom filters pack billions of memberships inside gigabytes with bounded configurable false-positive rate.)</li>
+  </ol>
+</section>
+
+<section id="dfs-vs-bfs-and-frontier">
+  <h2>3. BFS vs. DFS &amp; dual-stage URL Frontier</h2>
+  <p>Wait: treat the web as a massive directed graph. Should traversal explore depth-first (DFS) or breadth-first (BFS)?</p>
+  <ul>
+    <li><strong>DFS is unsuitable:</strong> A single deep site path or infinite directory symlink sends workers spiralling indefinitely into one host without broad domain coverage.</li>
+    <li><strong>BFS with a smart Frontier is standard:</strong> Explores shallow high-authority links evenly. Standard FIFO BFS still fails two constraints: (1) all links from <code>wikipedia.org</code> cluster together in FIFO order, causing thousands of parallel workers to DoS one host concurrently; (2) low-value links crowd out breaking news or high-PageRank pages.</li>
+  </ul>
+</section>
+
+<section id="politeness-priority-freshness">
+  <h2>4. Politeness, priority &amp; freshness internals</h2>
+  <p>The URL Frontier splits into two sequential sub-pipelines: <strong>Front Queues (Priority)</strong> and <strong>Back Queues (Politeness)</strong>:</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    In["New Discovered URLs"] --> Prio["Prioritizer (PageRank / Traffic / Update Freq)"]
+    Prio --> F1["Front Queue 1 (Highest Priority)"]
+    Prio --> F2["Front Queue 2 (Medium Priority)"]
+    Prio --> Fn["Front Queue N (Low Priority)"]
+    F1 --> BSel["Biased Front Queue Selector"]
+    F2 --> BSel
+    Fn --> BSel
+    BSel --> Router["Queue Router + Host-to-Queue Mapping Table"]
+    Router -->|"example.com"| B1["Back Queue 1 (Strictly example.com)"]
+    Router -->|"news.org"| B2["Back Queue 2 (Strictly news.org)"]
+    Router -->|"wiki.org"| Bm["Back Queue M (Strictly wiki.org)"]
+    B1 --> Heap["Min-Heap by Next Allowed Fetch Timestamp"]
+    B2 --> Heap
+    Bm --> Heap
+    Heap -->|"Pull Top Ready Host + Enforce Cooldown Delay"| Workers["Fetch Worker Threads (1:1 per Back Queue)"]
+  </div>
+  <div class="diagram-caption">Figure 9.2: Mercator dual-stage URL Frontier decoupling priority selection (front queues) from single-host serialization (back queues).</div>
+</div>
+  <ul>
+    <li><strong>Priority Scheduling (Front Queues):</strong> A Prioritizer scores incoming URLs (<code>1..K</code>) using PageRank, web traffic, and update cadence. A <em>Biased Selector</em> drains higher-priority front queues proportionally more frequently than low-priority queues.</li>
+    <li><strong>Politeness Guarantee (Back Queues):</strong> The <em>Queue Router</em> consults a Host-to-Queue table so every URL for host $H$ lands in the exact same Back Queue $b_i$. A single worker thread drains each active queue—checking the <em>Min-Heap</em> for <code>next_fetch_time</code> so sequential requests to the same domain obey explicit sleep intervals ($1\text{–}5\text{ seconds}$ or explicit <code>Crawl-delay</code>).</li>
+    <li><strong>Freshness Optimization:</strong> Track <code>last_crawled_at</code> and content checksum change intervals (<code>TTL</code>) so dynamic news sites re-enter Front Queues every hour while static docs re-crawl monthly.</li>
+  </ul>
+</section>
+
+<section id="dns-robots-and-dedupe">
+  <h2>5. Distributed DNS cache, robots.txt &amp; Bloom filters</h2>
+  <ul>
+    <li><strong>DNS bottleneck:</strong> Synchronous OS <code>gethostbyname()</code> takes $10\text{–}200\text{ ms}$ because standard stubs do serialized blocking calls across ISP/root resolvers. Run a dedicated local asynchronous caching DNS resolver cluster synced by periodic background TTL refreshes.</li>
+    <li><strong>Robots Exclusion Protocol (<code>robots.txt</code>):</strong> Before fetching any path on a host, fetch and cache <code>/robots.txt</code> per host (respecting <code>Disallow:</code> prefixes and <code>Crawl-delay</code> directives) to avoid parsing rules redundantly on every link.</li>
+    <li><strong>Durable disk-backed Frontier:</strong> Memory alone loses crawl checkpoints on crash; keep hot working head pages in RAM while spilling long-tail URL frontier queues sequentially to disk (<code>RocksDB</code> / disk segment logs).</li>
+    <li><strong>Performance &amp; Resilience:</strong> Distribute crawl tasks consistently by domain hash across worker zones; isolate giant/malformed pages with strict socket read timeouts (<code>5–10s</code>) and max body sizes (<code>10 MB</code>).</li>
+  </ul>
+</section>
+
+<section id="crawler-traps-extensibility">
+  <h2>6. Spider traps, noise filtering &amp; extensibility</h2>
+  <ul>
+    <li><strong>Spider / Crawler Traps:</strong> Infinite dynamically generated URLs (e.g., infinite next-month calendar links <code>/cal/2099/05/01</code>, cyclic directory symlinks, unbounded session query params <code>?a=1&amp;a=1...</code>). Mitigate via hard URL max-length caps ($&lt; 2,000\text{ chars}$), max directory depth ceilings, regex loop detection, and manual domain blocklists.</li>
+    <li><strong>Data Noise Filtering:</strong> Exclude ad networks, malware hosts, and boilerplates (<code>&lt;script&gt;</code>, navigation menus) via content heuristics before indexing.</li>
+    <li><strong>Modular Extensibility:</strong> Plug post-download modules (PNG Downloader, Web Monitor checking page diffs, Phishing/Copyright Scanner) cleanly onto the Content Parser / Content Storage stage without changing Frontier scheduling.</li>
+  </ul>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-08-design-a-url-shortener.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-10-design-a-notification-system.html">Next chapter →</a></p>
@@ -85,13 +206,19 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#frontier-and-fetch">Let the frontier schedule work</a></li>
-<li><a href="#dedupe-and-be-polite">Deduplicate before expensive work</a></li>
-<li><a href="#control-the-crawl">Optimize for useful coverage</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#scope-and-estimation">1. Scale &amp; back-of-the-envelope capacity</a></li>
+          <li><a href="#crawler-architecture-pipeline">2. End-to-end crawling pipeline</a></li>
+          <li><a href="#dfs-vs-bfs-and-frontier">3. BFS vs DFS &amp; dual-stage URL Frontier</a></li>
+          <li><a href="#politeness-priority-freshness">4. Politeness, priority &amp; freshness internals</a></li>
+          <li><a href="#dns-robots-and-dedupe">5. Distributed DNS cache, robots.txt &amp; Bloom filters</a></li>
+          <li><a href="#crawler-traps-extensibility">6. Spider traps, noise filtering &amp; extensibility</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

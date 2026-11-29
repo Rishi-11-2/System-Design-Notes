@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Replace modulo-based remapping with a ring that moves only neighboring key ranges when membership changes, then use virtual nodes to smooth uneven partitions.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>5 min read</span>
+          <span>15 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,12 +96,126 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>A partitioning scheme must make ownership predictable while keeping rebalancing bounded. Consistent hashing limits movement to the ranges affected by a membership change.</p>
+          <p>Modulo hashing remaps almost every key whenever cluster size changes, triggering cache-miss storms. Consistent hashing maps both servers and keys onto a circular $[0, 2^{32}-1]$ ring and splits physical hosts across virtual nodes so scaling moves only $\sim 1/N$ of data while variance collapses.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 5: Design Consistent Hashing.</p>
-        <section id="the-remapping-problem"><h2>Why modulo hashing becomes expensive</h2><p>With serverIndex = hash(key) mod N, adding or removing a server changes the modulus for nearly every key. The result is widespread cache misses or data movement at exactly the moment the cluster is changing. Consistent hashing instead maps both keys and servers into the same circular hash space.</p></section>
-<section id="route-on-the-ring"><h2>Route clockwise on a hash ring</h2><p>Hash each key to a point on the ring and assign it to the first server encountered clockwise. When a server is added, only keys in the interval between that server and its predecessor move. When a server disappears, its interval is taken over by the next server.</p><pre><code>key hash → next server clockwise → owner</code></pre><p>The amount of remapping is proportional to the changed server’s share of the ring rather than the whole key space. This is useful for caches, sharded stores, and other systems that need incremental membership changes.</p></section>
-<section id="smooth-the-partitions"><h2>Use virtual nodes to smooth ownership</h2><p>A small number of physical servers can land unevenly on a ring. Virtual nodes place multiple positions for each physical machine, spreading its ownership across the space and making rebalancing finer-grained. The routing layer maps each virtual position back to its host.</p><ul><li>More virtual nodes usually improve balance but consume more metadata and movement work.</li><li>Weights can give larger machines more positions.</li><li>Consistent hashing limits remapping; it does not remove hot keys or guarantee perfect balance.</li></ul></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 5: Design Consistent Hashing.</p>
+
+<section id="rehashing-problem">
+  <h2>1. The modulo rehashing catastrophe</h2>
+  <p>Horizontal partitioning distributes cached objects or DB shards evenly across $N$ machines. The naive textbook mapping computes:
+  $$\text{serverIndex} = \text{hash}(\text{key}) \bmod N$$</p>
+  <p>Wait until server count changes by just <strong>one node</strong> ($N = 4 \to 3$ when Server 1 crashes). Nearly every single key changes its remainder modulo $3$ vs. modulo $4$:</p>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Key</th><th><code>hash(key)</code></th><th><code>hash % 4</code> ($N=4$)</th><th><code>hash % 3</code> ($N=3$)</th><th>Moved?</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>k0</code></td><td><code>18358617</code></td><td>$1$</td><td>$0$</td><td>Yes (miss)</td></tr>
+        <tr><td><code>k1</code></td><td><code>26143584</code></td><td>$0$</td><td>$0$</td><td>No</td></tr>
+        <tr><td><code>k2</code></td><td><code>18131146</code></td><td>$2$</td><td>$2$</td><td>No</td></tr>
+        <tr><td><code>k3</code></td><td><code>35863496</code></td><td>$0$</td><td>$2$</td><td>Yes (miss)</td></tr>
+        <tr><td><code>k4</code></td><td><code>34085809</code></td><td>$1$</td><td>$1$</td><td>No</td></tr>
+        <tr><td><code>k5</code></td><td><code>27581703</code></td><td>$3$</td><td>$0$</td><td>Yes (miss)</td></tr>
+        <tr><td><code>k6</code></td><td><code>38164978</code></td><td>$2$</td><td>$1$</td><td>Yes (miss)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Out of 8 typical keys, $\frac{N-1}{N} \approx 75\%$–$90\%$ suddenly route to empty cache nodes simultaneously. At precisely the instant one server died, clients overwhelm the origin database with a catastrophic <strong>cache-miss thundering herd</strong>.</p>
+</section>
+
+<section id="hash-space-and-ring">
+  <h2>2. Hash space, ring construction &amp; lookup</h2>
+  <p><strong>Consistent hashing</strong> (Karger et al., 1997) defines a uniform hash function (typically SHA-1 or MurmurHash3, <em>never</em> cryptographic-only when speed is paramount) projecting onto a fixed output space $[0, 2^{32} - 1]$ (or $2^{160}-1$ for SHA-1), bent cleanly into a continuous circle—the <strong>Hash Ring</strong>.</p>
+  <ol>
+    <li><strong>Map Servers:</strong> Hash each server identifier (IP address or immutable hostname, e.g., <code>10.0.1.12</code>) using $h(\text{server}) \in [0, 2^{32}-1]$ and place it on the ring.</li>
+    <li><strong>Map Keys:</strong> Hash each object key $h(\text{key}) \in [0, 2^{32}-1]$ without taking modulo $N$!</li>
+    <li><strong>Server Lookup:</strong> Starting at $h(\text{key})$ on the ring, walk <strong>clockwise</strong> until encountering the first server node. That node owns the key. (If walking passes $2^{32}-1$, wrap past $0$.)</li>
+  </ol>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+    Key["h(key_0) = 140M"] -->|"Walk Clockwise"| S1["First Node Clockwise: Server B (310M)"]
+    S0["Server A (50M)"] -.-> Key
+    S1 --> S2["Server C (1.8B)"] --> S3["Server D (3.4B)"] -->|"Wrap Past 2^32 - 1"| S0
+  </div>
+  <div class="diagram-caption">Figure 5.1: Hash ring lookup walks clockwise from h(key) using binary search on a sorted array of node positions in O(log V) time.</div>
+</div>
+</section>
+
+<section id="node-add-remove-mechanics">
+  <h2>3. Adding &amp; removing nodes incrementally</h2>
+  <p>When cluster membership mutates, consistent hashing alters ownership strictly along one local arc between adjacent servers on the ring:</p>
+  <ul>
+    <li><strong>Adding a new server ($S_4$ inserted clockwise after $S_3$ and before $S_0$):</strong> Only keys lying in arc $(S_3, S_4]$ migrate—previously owned by $S_0$, now routed to $S_4$. Every key in $(S_0, S_1]$, $(S_1, S_2]$, $(S_2, S_3]$ stays untouched on its existing server!</li>
+    <li><strong>Removing a server ($S_1$ goes down):</strong> Only keys in arc $(S_0, S_1]$ fail over clockwise to $S_2$. Keys owned by $S_0$, $S_2$, and $S_3$ keep 100% cache hit continuity.</li>
+  </ul>
+  <p>Expected key movement across any single server addition or removal converges cleanly to $\approx \frac{K}{N}$ out of $K$ total keys across $N$ nodes.</p>
+</section>
+
+<section id="flaws-and-virtual-nodes">
+  <h2>4. Two ring flaws &amp; virtual node math</h2>
+  <p>Placing only $1$ point per physical machine on a $[0, 2^{32}-1]$ ring creates two severe practical pathologies:</p>
+  <ol>
+    <li><strong>Uneven partition intervals:</strong> Suppose you have 4 servers, and one dies or hashes awkwardly. Arc sizes vary wildly—say Server A covers $60\%$ of the circle while Server C holds $5\%$. Even with an empty node removed, its entire neighboring arc dumps onto a single surviving successor ($2\times$ spike!).</li>
+    <li><strong>Non-uniform key clustering:</strong> Keys themselves may cluster on a narrower band of hashes than uniform spread guarantees if few ring landmarks exist.</li>
+  </ol>
+
+  <h3>Virtual Nodes (Vnodes)</h3>
+  <p>Instead of one ring position per server, each physical node spawns $v$ distinct <strong>virtual nodes</strong> (<code>s0#0, s0#1, ..., s0#199</code>). Now every key still walks clockwise to the nearest <em>virtual</em> node and resolves upward to the owning physical machine:</p>
+  <div class="code-wrapper">
+  <div class="code-header"><span>Consistent Hash Ring Lookup with Virtual Nodes (Python)</span></div>
+  <pre><code class="language-python">import bisect, hashlib
+
+class ConsistentHashRing:
+    def __init__(self, nodes=None, vnodes_per_node=150):
+        self.vnodes = vnodes_per_node
+        self.ring = {}        # hash_pos -&gt; physical_node
+        self.sorted_keys = [] # sorted ring positions for O(log N*V) binary search
+        for node in (nodes or []):
+            self.add_node(node)
+
+    def _hash(self, key: str) -&gt; int:
+        # Take 32-bit slice from MD5/SHA-1; production systems often use 64-bit xxHash/Murmur3
+        return int(hashlib.md5(key.encode('utf-8')).hexdigest()[:8], 16)
+
+    def add_node(self, node: str, weight: int = 1):
+        for i in range(self.vnodes * weight):
+            pos = self._hash(f"{node}#{i}")
+            if pos not in self.ring:
+                self.ring[pos] = node
+                bisect.insort(self.sorted_keys, pos)
+
+    def get_node(self, key: str) -&gt; str:
+        if not self.sorted_keys:
+            raise RuntimeError("Empty hash ring")
+        h = self._hash(key)
+        idx = bisect.bisect_left(self.sorted_keys, h)
+        if idx == len(self.sorted_keys):
+            idx = 0  # Wrap clockwise around 2^32 - 1 back to index 0
+        return self.ring[self.sorted_keys[idx]]</code></pre>
+</div>
+  <div class="callout callout-tip">
+    <div class="callout-title">Law of Large Numbers &amp; Empirical Standard Deviation</div>
+    <p>As virtual node count $v$ per physical server increases, key ownership standard deviation drops sharply:
+    $$\sigma_{\text{load}} \propto \frac{1}{\sqrt{v}}$$</p>
+    <ul>
+      <li>With $v = 100$ virtual nodes/server: partition skew standard deviation shrinks to roughly <strong>$\sim 10\%$</strong> of the mean.</li>
+      <li>With $v = 200$ virtual nodes/server: standard deviation shrinks further to <strong>$\sim 5\%$</strong> of the mean.</li>
+      <li><strong>Memory vs. Balance trade-off:</strong> Storing sorted ring tables costs memory proportional to $N \times v$ ($1,000\text{ servers} \times 200\text{ vnodes} \times 16\text{ B} \approx 3.2\text{ MB}$—trivial in RAM, though cross-node gossip propagation grows with $N \times v$). Also, virtual nodes allow <strong>heterogeneous weighting</strong>: assign $2\times$ vnodes to a $64\text{-core}$ box vs. a $32\text{-core}$ box.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="rebalancing-and-production">
+  <h2>5. Rebalancing cost, hot keys &amp; real deployments</h2>
+  <ul>
+    <li><strong>Range impact when a node leaves:</strong> With vnodes interleaved uniformly around the ring, a dead machine’s keys fail over <em>evenly across all surviving physical servers</em> rather than overloading one single neighbor ($1/(N-1)$ incremental load each instead of $+100\%$ on one unlucky neighbor).</li>
+    <li><strong>Hot-key blind spot:</strong> Consistent hashing balances <em>key count</em>, NOT request skew! If key <code>celebrity:breaking_news</code> receives $500,000\text{ QPS}$, consistent hashing pins it to one owner node (plus its replicas). Mitigate hot keys via explicit client-side local caching or key salting (<code>breaking_news#0..7</code>).</li>
+    <li><strong>Production systems:</strong> Amazon Dynamo (partitioning layer), Apache Cassandra (ring token ranges), Akamai CDN edge routing, Discord (guild routing), Google Maglev (consistent connection load balancing).</li>
+  </ul>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-04-design-a-rate-limiter.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-06-design-a-key-value-store.html">Next chapter →</a></p>
@@ -83,13 +223,18 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#the-remapping-problem">Why modulo hashing becomes expensive</a></li>
-<li><a href="#route-on-the-ring">Route clockwise on a hash ring</a></li>
-<li><a href="#smooth-the-partitions">Use virtual nodes to smooth ownership</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#rehashing-problem">1. The modulo rehashing catastrophe</a></li>
+          <li><a href="#hash-space-and-ring">2. Hash space, ring construction &amp; lookup</a></li>
+          <li><a href="#node-add-remove-mechanics">3. Adding &amp; removing nodes incrementally</a></li>
+          <li><a href="#flaws-and-virtual-nodes">4. Two ring flaws &amp; virtual node math</a></li>
+          <li><a href="#rebalancing-and-production">5. Rebalancing cost, hot keys &amp; real deployments</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

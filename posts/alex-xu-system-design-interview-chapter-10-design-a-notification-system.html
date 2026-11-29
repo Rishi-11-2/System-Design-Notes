@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Route notification events through durable queues, preference checks, channel-specific workers, and external providers, with retries and delivery state built into the design.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>6 min read</span>
+          <span>17 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,12 +96,114 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>A notification service coordinates intent, user preferences, delivery channels, and unreliable providers. Queueing and idempotency make that work recoverable under retries.</p>
+          <p>Never dispatch external push, SMS, or email calls synchronously inside product services. Decouple ingestion behind persistent channel queues, verify user opt-in settings and templates early, persist states in a Notification Log to survive outages, and embrace at-least-once delivery backed by idempotent dedupe.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 10: Design a Notification System.</p>
-        <section id="pipeline"><h2>Separate event intake from delivery</h2><p>An upstream service submits a notification request with recipient, type, content or template data, and an idempotency key. The system checks preferences, renders a channel-specific message, and enqueues work for push, SMS, or email workers. Provider adapters keep APNS, FCM, and mail or SMS vendors behind a stable internal interface.</p><pre><code>event → preference/template → channel queue → worker → provider</code></pre></section>
-<section id="delivery-semantics"><h2>Design for retries and duplicates</h2><p>Providers can time out after accepting a message, so a retry may produce a duplicate. Exactly-once delivery across an external provider boundary is not a safe assumption. Use stable message IDs, idempotent state transitions where possible, bounded exponential retries, and a dead-letter path for items that need inspection.</p><ul><li>Record accepted, attempted, delivered, bounced, or failed states as available.</li><li>Refresh invalid device tokens and stop retrying permanent failures.</li><li>Keep provider callbacks correlated with the original notification.</li></ul></section>
-<section id="protect-the-recipient"><h2>Protect user trust and service health</h2><p>Check opt-outs and channel preferences before dispatch, and apply rate caps so the system does not overwhelm a recipient. Separate urgent and bulk traffic when they have different latency goals. Queue depth, age of the oldest item, provider errors, and delivery latency reveal backlogs before they become user-visible.</p><p>Notifications are a product surface: a technically delivered message can still be wrong if it is stale, duplicated, or sent to a disabled channel.</p></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 10: Design a Notification System.</p>
+
+<section id="channel-mechanics">
+  <h2>1. Channel protocols: APNS, FCM, SMS &amp; Email</h2>
+  <p>A notification platform coordinates multi-million-daily dispatches across four physically distinct third-party ecosystems, supporting real-time transactional alerts (OTP, fraud, order updates) and soft marketing campaigns:</p>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Channel</th><th>Provider Chain</th><th>Addressing &amp; Payload Notes</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>iOS Push</strong></td><td>Provider (our worker) $\to$ Apple Push Notification Service (<strong>APNS</strong>) $\to$ iOS Device</td><td>Requires registered <code>device_token</code> + JSON APNS payload (<code>aps.alert</code>, <code>badge</code>, <code>sound</code>).</td></tr>
+        <tr><td><strong>Android Push</strong></td><td>Provider $\to$ Firebase Cloud Messaging (<strong>FCM</strong>) $\to$ Android Device</td><td>Uses <code>device_token</code> + HTTP/2 payload.</td></tr>
+        <tr><td><strong>SMS</strong></td><td>Provider $\to$ Third-party Aggregators (Twilio, Nexmo, AWS SNS) $\to$ Telecom Carrier $\to$ Phone</td><td>Expensive per-message billing (~$0.01–$0.05/SMS); high delivery reliability; requires valid E.164 phone number.</td></tr>
+        <tr><td><strong>Email</strong></td><td>Provider $\to$ Third-party ESPs (SendGrid, Mailchimp, Amazon SES) or Owned SMTP $\to$ Inbox</td><td>SPAM reputation/DKIM/SPF compliance requires isolation between transactional receipts and bulk marketing IPs.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Build abstract provider adapters per channel so swapping out SendGrid for SES or Twilio for Nexmo in an outage takes a feature-flag toggle without touching application pipelines.</p>
+</section>
+
+<section id="contact-gathering-schema">
+  <h2>2. Contact info gathering &amp; DB schemas</h2>
+  <p>When a user installs the mobile app or creates an account, API servers capture email, E.164 phone, and push <code>device_token</code>s. Crucially, a single user owns multiple physical devices (phone + tablet + desktop), requiring a clean 1-to-many schema split:</p>
+  <div class="code-wrapper">
+  <div class="code-header"><span>Relational User &amp; Multi-Device Contact Schema</span></div>
+  <pre><code class="language-sql">CREATE TABLE users (
+  user_id      BIGINT PRIMARY KEY,
+  email        VARCHAR(255) NOT NULL,
+  country_code VARCHAR(8),
+  phone_number VARCHAR(32),
+  created_at   TIMESTAMP NOT NULL
+);
+
+CREATE TABLE devices (
+  device_id    BIGINT PRIMARY KEY,
+  user_id      BIGINT NOT NULL REFERENCES users(user_id),
+  device_token VARCHAR(512) UNIQUE NOT NULL,  -- Rotates on OS reinstall/token refresh
+  platform     VARCHAR(16) NOT NULL,          -- 'ios' | 'android'
+  last_active  TIMESTAMP NOT NULL
+);
+
+CREATE TABLE notification_settings (
+  user_id      BIGINT PRIMARY KEY,
+  channel      VARCHAR(16) NOT NULL,          -- 'push' | 'sms' | 'email'
+  opt_in       BOOLEAN NOT NULL DEFAULT TRUE
+);</code></pre>
+</div>
+</section>
+
+<section id="async-delivery-architecture">
+  <h2>3. High-level decoupled delivery architecture</h2>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    Services["Upstream Microservices 1..N (Auth, Billing, Orders)"] --> API["Notification Service Fleet"]
+    API -->|"Fetch Contact / Opt-In"| Cache["Redis Metadata Cache"]
+    Cache -.-> DB["User & Settings DB"]
+    API -->|"Write Pending Audit Record"| LogDB["Notification Log DB"]
+    API -->|"Partitioned Topic per Channel"| Q1["iOS Push Queue (Kafka / RabbitMQ)"]
+    API --> Q2["Android Push Queue"]
+    API --> Q3["SMS Queue"]
+    API --> Q4["Email Queue"]
+    Q1 --> W1["Workers (Read Template + Rate Limit + Call Provider)"] --> APNS["APNS"]
+    Q2 --> W2["Workers"] --> FCM["FCM"]
+    Q3 --> W3["Workers"] --> Twilio["Twilio / SMS"]
+    Q4 --> W4["Workers"] --> SendGrid["SendGrid / SES"]
+    APNS & FCM & Twilio & SendGrid -.->|"Status Callbacks"| Tracker["Notification Tracking Service"]
+  </div>
+  <div class="diagram-caption">Figure 10.1: Isolated per-channel Kafka queues prevent slow/down providers (e.g. SMS carrier outage) from stalling push or email workers.</div>
+</div>
+  <p>Notice the isolation: if Twilio experiences a 20-second timeout spike, only the SMS Worker pool backs up—APNS iOS alerts and SES emails continue draining inside milliseconds.</p>
+</section>
+
+<section id="reliability-dedupe-retries">
+  <h2>4. Reliability: preventing loss, idempotency &amp; retries</h2>
+  <h3>How to prevent data loss</h3>
+  <p>A critical requirement in alerts (e.g., 2FA OTPs, fraud warnings): <strong>no notification may silently disappear</strong> if a worker crashes mid-dispatch. Persist every notification payload and state transition (<code>PENDING</code>, <code>SENT</code>, <code>DELIVERED</code>, <code>FAILED</code>) into a durable <strong>Notification Log DB</strong> alongside a durable message queue commit log before calling third-party APIs.</p>
+
+  <h3>Exactly-once delivery vs. Deduplication (<code>event_id</code>)</h3>
+  <p>True <em>exactly-once delivery</em> across independent external third-party HTTP providers is impossible: Twilio may accept an SMS, enqueue it to a carrier, and crash or lose the TCP ACK packet before confirming to your worker! Your worker will retry, causing duplicate delivery.</p>
+  <ul>
+    <li><strong>Best defense (Client/Worker Deduplication):</strong> Attach a deterministic unique <code>event_id</code> to every upstream request. Before dispatching, the worker runs a fast check in Redis / Notification Log DB (<code>SETNX dedup:{event_id} 1 EX 86400</code>). If already recorded, drop the duplicate cleanly; if unseen, deliver and update status.</li>
+    <li><strong>Bounded Exponential Retries + Dead-Letter Queue (DLQ):</strong> When a provider returns 5xx/timeout, re-enqueue with exponential backoff (<code>10s, 30s, 2m, 10m</code>). On permanent failures (<code>400 Bad Device Token</code>, email hard bounce), invalidate the stale device token in the DB immediately rather than hammering APNS. Exhausted messages route to a DLQ for operator alerting.</li>
+  </ul>
+</section>
+
+<section id="templates-rate-limit-security">
+  <h2>5. Templates, user settings, rate limits &amp; security</h2>
+  <ul>
+    <li><strong>Reusable Notification Templates:</strong> Never hardcode notification copy across upstream services. Send structured JSON parameters (<code>template_id: "order_shipped", params: {"order": "#481", "eta": "Thu"}</code>)—reducing typos, unifying localized copy (<code>en-US</code>, <code>ja-JP</code>), and keeping styling centralized.</li>
+    <li><strong>Preference Checking:</strong> Before pushing to any channel queue, verify <code>notification_settings.opt_in == TRUE</code> for non-mandatory notifications (note: security alerts like password changes bypass marketing opt-outs).</li>
+    <li><strong>Per-User Rate Limiting:</strong> Enforce daily/hourly promotional caps per <code>user_id</code> (<code>max 3 marketing pushes/day</code>) so multi-team blasts do not annoy users into disabling OS app notifications completely.</li>
+    <li><strong>Security &amp; Authentication:</strong> Require authenticated <code>appKey</code> / <code>appSecret</code> tokens from internal calling services so compromised or unauthorized callers cannot inject spoofed alerts.</li>
+  </ul>
+</section>
+
+<section id="monitoring-and-analytics">
+  <h2>6. Queue lag metrics &amp; delivery event analytics</h2>
+  <p>A sent notification is only half the observability loop; build closed-loop telemetry capturing both operational health and user engagement:</p>
+  <ul>
+    <li><strong>Infrastructure SLIs:</strong> Queue consumer lag (<code>queued_count</code> — rising lag signals worker starvation or slow provider), provider error rates (<code>4xx/5xx</code>), end-to-end queuing-to-provider latency (<code>P99</code>).</li>
+    <li><strong>Analytics Lifecycle Events:</strong> Ingestion $\to$ <code>Sent</code> $\to$ <code>Delivered</code> (provider webhook) $\to$ <code>Opened</code> (tracking pixel / mobile deep-link SDK) $\to$ <code>Clicked</code> $\to$ <code>Unsubscribed</code>. Feeding bounce and open ratios back into marketing tools tunes volume automatically.</li>
+  </ul>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-09-design-a-web-crawler.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-11-design-a-news-feed-system.html">Next chapter →</a></p>
@@ -83,13 +211,19 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#pipeline">Separate event intake from delivery</a></li>
-<li><a href="#delivery-semantics">Design for retries and duplicates</a></li>
-<li><a href="#protect-the-recipient">Protect user trust and service health</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#channel-mechanics">1. Channel protocols: APNS, FCM, SMS &amp; Email</a></li>
+          <li><a href="#contact-gathering-schema">2. Contact info gathering &amp; DB schemas</a></li>
+          <li><a href="#async-delivery-architecture">3. High-level decoupled delivery architecture</a></li>
+          <li><a href="#reliability-dedupe-retries">4. Reliability: preventing loss, idempotency &amp; retries</a></li>
+          <li><a href="#templates-rate-limit-security">5. Templates, user settings, rate limits &amp; security</a></li>
+          <li><a href="#monitoring-and-analytics">6. Queue lag metrics &amp; delivery event analytics</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

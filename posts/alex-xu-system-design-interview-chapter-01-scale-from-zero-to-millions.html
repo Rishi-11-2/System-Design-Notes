@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">A scaling ladder from one server to a multi-tier, multi-region system. Follow the bottleneck as traffic grows, then add load balancing, replicas, caches, queues, CDNs, and partitioning only when the workload calls for them.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>6 min read</span>
+          <span>18 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,12 +96,187 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>Scaling is a sequence of bottleneck moves. Keep the request path understandable, then introduce each new tier to address a measured limit or a single point of failure.</p>
+          <p>Never introduce distributed complexity ahead of the constraint it removes. Every scaling primitive—load balancers, read replicas, caches, CDNs, stateless tiers, queues, and sharding—solves one specific saturation point while creating a new operational trade-off.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 1: Scale from Zero to Millions of Users.</p>
-        <section id="one-request-path"><h2>Begin with one request path</h2><p>A single machine is a useful starting model: the client reaches an application server, which reads or writes a database. It makes the request path visible and gives the design a baseline. The first design question is not “which cloud service?” but “what part of this path becomes unsafe or slow first?”</p><ul><li>Separate static assets and dynamic requests conceptually.</li><li>Track capacity, latency, and failure at each tier.</li><li>Call out single points of failure before adding complexity.</li></ul></section>
-<section id="scale-the-front-door"><h2>Scale the front door and reads</h2><p>A load balancer spreads incoming traffic across web servers. That only works cleanly when any server can handle any request, so session state belongs in a shared store or signed client token rather than one machine’s memory. Database replication then adds read capacity and a recovery path, while a cache can take repeated or expensive reads off the database.</p><ul><li>Read replicas improve read throughput; they do not automatically make writes scale.</li><li>Cache keys need expiration or invalidation rules, especially after writes.</li><li>A CDN serves static and cacheable content from locations closer to users.</li></ul></section>
-<section id="scale-data-and-operations"><h2>Scale data and operations</h2><p>When one database can no longer hold or serve the workload, partitioning distributes records across machines. Relational and non-relational stores make different consistency, query, and operational trade-offs; choose from access patterns rather than fashion. Multiple data centers reduce user distance and regional risk, but add replication and failover complexity.</p><p>Queues decouple work that need not finish during the request. Metrics, logs, and automation help operators see whether the new design is meeting its goals and whether failures are contained.</p><ul><li>Estimate read/write mix and data growth before picking a partition key.</li><li>Plan for replica lag, cache staleness, and regional recovery.</li><li>Revisit the design as the workload changes; scaling is iterative.</li></ul></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 1: Scale from Zero to Millions of Users.</p>
+
+<section id="single-server-baseline">
+  <h2>1. Single-server baseline &amp; DNS resolution</h2>
+  <p>Every architecture starts on a single host combining web application, database, cache, and static assets. Understanding the request path on day one clarifies what each subsequent layer isolates:</p>
+  <ol>
+    <li><strong>DNS Lookup:</strong> The browser resolves <code>api.mysite.com</code> through a third-party DNS provider (e.g., Route 53, Cloudflare) to obtain a routable IP address (<code>15.125.23.214</code>). DNS responses are cached via TTL at browser, OS, and recursive resolver layers.</li>
+    <li><strong>Direct HTTP/TLS Request:</strong> The client opens a TCP connection + TLS handshake directly to the single web server IP and sends HTTP verbs (<code>GET</code>, <code>POST</code>) over port 443.</li>
+    <li><strong>Server Response:</strong> The monolith queries local storage or embedded database processes and returns HTML or JSON payloads directly.</li>
+  </ol>
+  <p>This baseline fails along two independent axes: <strong>compute saturation</strong> (CPU/RAM exhausted by concurrent request threads) and <strong>storage contention</strong> (buffer pool thrashing between OS page cache, app runtime heap, and database B-trees).</p>
+</section>
+
+<section id="database-separation-scaling">
+  <h2>2. Database split: SQL vs NoSQL &amp; replication</h2>
+  <p>Separating the web/mobile traffic tier from the database server immediately stops memory/CPU interference and lets each tier scale along different hardware profiles (compute-optimized web nodes vs. high-IOPS NVMe + high-RAM DB hosts).</p>
+  <h3>Choosing the data store</h3>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Store Type</th><th>Data Model &amp; Guarantees</th><th>When to Choose</th><th>Canonical Systems</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Relational (RDBMS)</strong></td><td>Normalized tables, rows, columns, joins, ACID transactions</td><td>Financial ledgers, structured relationships, well-understood schemas with join queries</td><td>PostgreSQL, MySQL, Oracle</td></tr>
+        <tr><td><strong>Key-Value Store</strong></td><td>Opaque value per hash key; $O(1)$ lookup</td><td>Session stores, feature flags, ultra-low-latency lookups</td><td>Redis, Memcached, DynamoDB</td></tr>
+        <tr><td><strong>Graph Database</strong></td><td>Adjacency lists / nodes + edges</td><td>Multi-hop social graphs, fraud rings, recommendation traversal</td><td>Neo4j, Amazon Neptune</td></tr>
+        <tr><td><strong>Column / Wide-Column</strong></td><td>Row key + sorted column families</td><td>Write-heavy time-series, telemetry, distributed sparse matrices</td><td>Cassandra, HBase</td></tr>
+        <tr><td><strong>Document Store</strong></td><td>JSON/BSON trees with flexible schemas</td><td>Catalog items, variable user profiles, non-relational aggregates</td><td>MongoDB, Couchbase</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Use NoSQL explicitly when one of four drivers applies: super-low read/write latency at extreme scale, unstructured or rapidly mutating schemas, massive data volumes beyond vertical RDBMS limits, or serialization/deserialization simplicity without relational joins.</p>
+
+  <h3>Vertical vs. horizontal database scaling</h3>
+  <ul>
+    <li><strong>Vertical scaling (scale-up):</strong> Adding CPU cores, RAM, and NVMe IOPS to one box. Zero application code changes, strong ACID locality, but hits hard physical hardware ceilings, exponential pricing curves, and leaves a single point of failure (SPOF).</li>
+    <li><strong>Primary-replica replication:</strong> Because typical web workloads have $10\times$–$100\times$ more reads than writes (e.g., feed browsing vs. posting), route all mutations (<code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>) to the <strong>Primary (Master)</strong> DB and stream binlogs/WAL asynchronously to multiple <strong>Read Replicas (Slaves)</strong>.</li>
+    <li><strong>Replication failure recovery:</strong> If a replica crashes, traffic shifts seamlessly to surviving replicas and a replacement node replays the WAL stream. If the primary dies cleanly, a synchronous or most-caught-up replica is promoted via consensus/orchestrator—potentially losing unshipped async writes or requiring manual reconciliation.</li>
+  </ul>
+</section>
+
+<section id="load-balancing-and-failover">
+  <h2>3. Load balancing &amp; tier redundancy</h2>
+  <p>Users never hit web servers directly once multiple application instances exist; they resolve DNS to the <strong>public IP of a Load Balancer (LB)</strong>. Web servers listen only on private VPC IPs (<code>10.0.0.x</code>), hardening the attack surface.</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+    C["Users (Web / Mobile)"] -->|"DNS -> Public IP"| LB["Load Balancer (TLS Termination)"]
+    LB -->|"Private Subnet"| W1["Web Server 1"]
+    LB -->|"Private Subnet"| W2["Web Server 2"]
+    W1 -->|"Writes"| M["DB Primary"]
+    W2 -->|"Writes"| M
+    M -->|"WAL Stream"| R1["Read Replica 1"]
+    M -->|"WAL Stream"| R2["Read Replica 2"]
+    W1 -->|"Reads"| R1
+    W2 -->|"Reads"| R2
+  </div>
+  <div class="diagram-caption">Figure 1.1: Redundant web tier behind a load balancer paired with primary-replica database split.</div>
+</div>
+  <ul>
+    <li><strong>Health checks &amp; failover:</strong> LBs probe <code>/healthz</code> endpoints continuously. Unresponsive servers are pulled out of rotation immediately.</li>
+    <li><strong>Automatic scaling:</strong> When server 1 goes down, remaining healthy capacity absorbs traffic automatically; horizontal autoscaling provisions replacement instances behind the LB target group.</li>
+    <li><strong>Eliminating LB SPOF:</strong> Deploy LBs in active-active or active-passive pairs backed by DNS round-robin / BGP Anycast VIPs.</li>
+  </ul>
+</section>
+
+<section id="caching-and-cdn-mechanics">
+  <h2>4. Caching tiers &amp; CDN delivery</h2>
+  <h3>In-memory cache tier (Redis / Memcached)</h3>
+  <p>A temporary in-memory cache layer sits between web servers and the database, eliminating repeated expensive DB joins or disk seeks. A common read-through / cache-aside flow checks cache first, falling back to DB on miss and populating cache before returning.</p>
+  <div class="code-wrapper">
+  <div class="code-header"><span>Cache-Aside Read Pattern (Pseudocode)</span></div>
+  <pre><code class="language-python">def get_user_profile(user_id: str):
+    key = f"user:profile:{user_id}"
+    cached = redis.get(key)
+    if cached is not None:
+        return json.loads(cached)          # Fast path: ~0.5 ms RAM hit
+
+    record = db.query("SELECT * FROM users WHERE id = %s", user_id)
+    if record:
+        # Bounded TTL prevents permanent staleness; jitter avoids thundering herd
+        ttl = 3600 + random.randint(0, 300)
+        redis.setex(key, ttl, json.dumps(record))
+    return record</code></pre>
+</div>
+  <div class="callout callout-warning">
+    <div class="callout-title">Five cache operational pitfalls to design for</div>
+    <ul>
+      <li><strong>When to use:</strong> Data is read frequently and mutated infrequently; transient data loss across restarts is acceptable (not the system of record).</li>
+      <li><strong>Expiration (TTL) policy:</strong> Too short causes cache stampedes against the DB; too long serves stale business state. Add randomized jitter to prevent simultaneous expirations.</li>
+      <li><strong>Consistency:</strong> Mutations update DB and cache asynchronously (not a distributed transaction). Invalidate on write or accept bounded staleness.</li>
+      <li><strong>Single Point of Failure (SPOF):</strong> Deploy replicated cache nodes across Availability Zones (Redis Sentinel/Cluster).</li>
+      <li><strong>Eviction policy:</strong> When RAM fills, evict using <strong>LRU</strong> (Least Recently Used — default general choice), <strong>LFU</strong> (Least Frequently Used), or <strong>FIFO</strong>. Set memory ceilings explicitly (<code>maxmemory</code>).</li>
+    </ul>
+  </div>
+
+  <h3>Content Delivery Network (CDN)</h3>
+  <p>A CDN is a geographically distributed network of edge proxy servers caching static content (images, video chunks, JS/CSS bundles) close to end users. Request workflow: client asks CDN URL $\to$ if the nearest edge PoP misses, the edge fetches from the origin server (S3 bucket or web origin), respects <code>Cache-Control: max-age=...</code> headers, caches the object at the edge, and serves subsequent regional requests at single-digit millisecond RTT.</p>
+  <p><strong>Key trade-offs:</strong> Cost scales with egress bandwidth (avoid caching rarely accessed long-tail blobs), invalidations via explicit API purges or versioned asset filenames (<code>app.9f3a2.js</code>) beat waiting out stale TTLs, and fallback logic must allow clients to bypass CDN if a CDN provider suffers an edge outage.</p>
+</section>
+
+<section id="stateless-tier-and-multidc">
+  <h2>5. Stateless web tier &amp; multi-data-center routing</h2>
+  <p>Stateful web servers bind a user’s session blob in local process memory. Even with LB sticky sessions (routing via cookies), autoscaling becomes brittle—removing or crashing a node drops active logins and prevents balanced traffic distribution.</p>
+  <p>Move session/auth state out of web tier memory into a centralized <strong>shared persistent store</strong> (Redis cluster, Memcached, or NoSQL DynamoDB). Now every web container is completely interchangeable and autoscaling responds purely to CPU/RPS demand.</p>
+
+  <h3>Scaling across multiple data centers (Multi-DC)</h3>
+  <p>Once single-region availability hits disaster-recovery or latency ceilings, run active-active web/cache/DB deployments across distinct regions (e.g., <code>us-east</code> and <code>eu-west</code>):</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    Geo["GeoDNS Traffic Routing"] -->|"Americas IP"| DC1["US-East Data Center"]
+    Geo -->|"Europe IP"| DC2["EU-West Data Center"]
+    subgraph US["US-East Stack"]
+      LB1["LB"] --> Web1["Stateless Web Fleet"]
+      Web1 --> DB1["DB + Cache Replicas"]
+    end
+    subgraph EU["EU-West Stack"]
+      LB2["LB"] --> Web2["Stateless Web Fleet"]
+      Web2 --> DB2["DB + Cache Replicas"]
+    end
+    DC1 --- LB1
+    DC2 --- LB2
+    DB1 <-->|"Cross-Region Async Replication"| DB2
+  </div>
+  <div class="diagram-caption">Figure 1.2: GeoDNS active-active multi-region deployment with asynchronous cross-region data replication.</div>
+</div>
+  <ul>
+    <li><strong>Traffic redirection:</strong> GeoDNS resolves domain queries to the closest healthy regional DC IP. If US-East goes dark, health-checked GeoDNS steers 100% of queries to EU-West.</li>
+    <li><strong>Multi-DC synchronization challenges:</strong> Data must replicate asynchronously across WANs without corrupting conflicting writes; local session caches cannot assume instant cross-continent coherence; automated deployments and config management must treat regions identically via IaC.</li>
+  </ul>
+</section>
+
+<section id="async-queues-and-observability">
+  <h2>6. Message queues, logging &amp; automation</h2>
+  <p>A <strong>message queue</strong> (Kafka, RabbitMQ, SQS) is a durable in-memory/disk buffer supporting asynchronous decoupling:</p>
+  <ul>
+    <li><strong>Producers / Publishers</strong> enqueue work units (e.g., photo resize jobs, webhook dispatches, billing emails) and immediately return HTTP <code>202 Accepted</code> to the client.</li>
+    <li><strong>Consumers / Workers</strong> pull jobs at their sustainable throughput ceiling. If downstream image transcoding spikes or crashes, messages remain safely buffered in the queue while web servers and workers scale independently.</li>
+  </ul>
+  <p><strong>Operational visibility:</strong> At millions of users, per-server SSH debugging breaks down. Aggregate structured logs into a centralized pipeline (ELK / OpenSearch / Loki) and track three metric classes:</p>
+  <ul>
+    <li><strong>Host metrics:</strong> CPU utilization, memory pressure, disk IOPS, NIC saturation.</li>
+    <li><strong>Aggregated service metrics:</strong> Total DB QPS, cache tier hit ratio, queue lag, P95/P99 latency.</li>
+    <li><strong>Key business metrics:</strong> Daily active users (DAU), retention curves, checkout conversion, revenue per minute.</li>
+  </ul>
+  <p>Pair metrics with CI/CD pipelines (canary deploys, unit/integration/load testing gates) so bad releases roll back before global impact.</p>
+</section>
+
+<section id="sharding-and-database-scale">
+  <h2>7. Sharding strategies, joins &amp; hot keys</h2>
+  <p>When write QPS or total dataset size outgrows one Primary DB even after caching and read replicas, split the database horizontally into smaller, schema-identical <strong>shards</strong>.</p>
+  <div class="code-wrapper">
+  <div class="code-header"><span>Deterministic Hash Sharding Function</span></div>
+  <pre><code class="language-sql">-- Example: Sharding key = user_id (even modulus partitioning)
+-- shard_id = CRC32(user_id) % 4
+-- All rows for a specific user co-locate on the same physical shard
+-- keeping single-user queries local!
+
+-- Shard 0 -&gt; users with hash % 4 == 0
+-- Shard 1 -&gt; users with hash % 4 == 1
+-- Shard 2 -&gt; users with hash % 4 == 2
+-- Shard 3 -&gt; users with hash % 4 == 3</code></pre>
+</div>
+  <div class="callout callout-note">
+    <div class="callout-title">Choosing a shard key &amp; surviving four hard sharding problems</div>
+    <p>Always choose a shard key that distributes load evenly (high cardinality) and keeps common access patterns local to one shard (e.g., partitioning multi-tenant SaaS data by <code>tenant_id</code> or social data by <code>user_id</code>). Four operational hazards follow sharding:</p>
+    <ul>
+      <li><strong>Resharding data:</strong> Fixed modulo ($\text{hash}(k) \bmod N$) requires massive data migration when a shard fills. Switch to <strong>Consistent Hashing</strong> (Chapter 5) to bound key movement.</li>
+      <li><strong>Celebrity (Hotkey) problem:</strong> Excessive allocation of famous accounts (e.g., Justin Bieber, Lady Gaga) on one shard melts its CPU/NIC. Mitigate by assigning dedicated isolated shards to whales or subdividing them with salted sub-keys (<code>celebrity_id#salt_0..9</code>).</li>
+      <li><strong>Join and de-normalization:</strong> SQL <code>JOIN</code>s across physically separated shards incur catastrophic scatter-gather latency. De-normalize tables aggressively so hot queries read from one row/shard.</li>
+      <li><strong>Referential integrity:</strong> Foreign-key constraints cannot span nodes; enforce application-level validation or async compensating checks.</li>
+    </ul>
+  </div>
+
+  <h3>The complete million-user scaling progression</h3>
+  <p>Putting all milestones together: DNS $\to$ CDN + Load Balancer $\to$ Stateless Auto-scaled Web Fleet $\to$ Distributed Cache Tier $\to$ Sharded Primary + Multi-Replica DBs $\to$ Async Message Queue + Worker Pools $\to$ Centralized Metrics, Logs &amp; CI/CD.</p>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-02-back-of-the-envelope-estimation.html">Next chapter →</a></p>
@@ -83,13 +284,20 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#one-request-path">Begin with one request path</a></li>
-<li><a href="#scale-the-front-door">Scale the front door and reads</a></li>
-<li><a href="#scale-data-and-operations">Scale data and operations</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#single-server-baseline">1. Single-server baseline &amp; DNS resolution</a></li>
+          <li><a href="#database-separation-scaling">2. Database split: SQL vs NoSQL &amp; replication</a></li>
+          <li><a href="#load-balancing-and-failover">3. Load balancing &amp; tier redundancy</a></li>
+          <li><a href="#caching-and-cdn-mechanics">4. Caching tiers &amp; CDN delivery</a></li>
+          <li><a href="#stateless-tier-and-multidc">5. Stateless web tier &amp; multi-data-center routing</a></li>
+          <li><a href="#async-queues-and-observability">6. Message queues, logging &amp; automation</a></li>
+          <li><a href="#sharding-and-database-scale">7. Sharding strategies, joins &amp; hot keys</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

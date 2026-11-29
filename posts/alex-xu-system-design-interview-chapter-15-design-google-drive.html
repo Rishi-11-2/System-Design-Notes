@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Model file sync as metadata plus durable file blocks, with resumable uploads, change notifications, revision tracking, and explicit conflict handling across devices.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>7 min read</span>
+          <span>20 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,12 +96,103 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>A cloud drive is a synchronization protocol as much as a storage system. Devices need a durable way to discover changes, transfer only missing data, and recover from conflicts.</p>
+          <p>Google Drive saves 90%+ of network bandwidth and cloud storage by slicing files into 4 MB SHA-256 content-addressed blocks (<code>Delta Sync</code> + cross-version <code>Deduplication</code> + <code>LZ4/gzip</code> compression), separating cold Glacier blocks from hot metadata, and pushing file change alerts efficiently via HTTP Long Polling.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 15: Design Google Drive.</p>
-        <section id="separate-metadata-and-bytes"><h2>Separate file metadata from file bytes</h2><p>Metadata describes ownership, names, folders, versions, and sharing; object storage holds file content. Keep these paths distinct so listing and permission checks do not require reading large files. Clarify size limits, encryption, sharing, revision history, and offline behavior before choosing the data model.</p><p>Large transfers should be resumable. The client can upload chunks or blocks and retry only missing pieces after a network interruption, then commit a completed version.</p></section>
-<section id="sync-incrementally"><h2>Synchronize changes incrementally</h2><p>Clients track a local sync state and ask for changes since a known checkpoint. Notifications can prompt a device to sync sooner, while the server remains authoritative for the actual change log. For large files, chunking and content hashes make it possible to identify unchanged blocks and transfer only deltas.</p><ul><li>Persist a version or change token so reconnects can resume safely.</li><li>Replicate metadata and content across failure domains.</li><li>Encrypt in transit and at rest, with access checks on every operation.</li></ul></section>
-<section id="resolve-concurrent-edits"><h2>Make concurrent edits visible</h2><p>Two devices can update the same file before learning about each other. A last-write-wins policy is simple but may silently discard work; version history and an explicit conflict copy preserve recoverability. The system needs stable revision IDs so clients can detect that their base version is stale.</p><p>Measure sync delay, resumable-upload completion, conflict frequency, and restore success. “Stored” and “synchronized to every device” are different states and should be reported separately.</p></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 15: Design Google Drive.</p>
+
+<section id="scope-and-capacity-math">
+  <h2>1. Scope, QPS &amp; storage estimation</h2>
+  <p>Design a multi-device cloud synchronization and file storage engine supporting upload/download, real-time cross-device folder sync, file revision history, sharing, and notifications (10 GB max file size, 99.99%+ durability):</p>
+  <ul>
+    <li><strong>Total Registered Users:</strong> $50\text{ million}$; <strong>DAU:</strong> $10\text{ million}$.</li>
+    <li><strong>Quota Provisioning:</strong> $10\text{ GB}$ free tier $\implies 50\text{M} \times 10\text{ GB} = 500\text{ PB}$ theoretical ceiling (much smaller active working footprint after deduplication &amp; compression).</li>
+    <li><strong>Traffic Profile:</strong> Average active user creates/updates $2\text{ files/day}$ at avg $500\text{ KB}$, $1:1$ read/write ratio across synced devices:
+    $$\text{Upload QPS} = \frac{10\text{M} \times 2}{86,400} \approx 240\text{ QPS}\quad (\text{Peak } \approx 480\text{ QPS})$$</li>
+  </ul>
+</section>
+
+<section id="block-servers-architecture">
+  <h2>2. High-level architecture: Block Servers vs. API &amp; Metadata</h2>
+  <p>Never upload an entire 2 GB file back to S3 when a user changes one slide or edits a typo in paragraph 3. Split file state strictly into lightweight relational metadata vs. immutable fixed-size binary blocks:</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+    Client["Sync Client (Local Watcher + Block Chunker + Internal SQLite DB)"] -->|"Delta Block Upload"| LB["Load Balancer"]
+    LB -->|"Binary Blocks (4 MB)"| BlockSvr["Block Servers (Split, Compress, Encrypt, Hash)"] --> S3["Cloud Object Storage (S3 + Cross-Region Replica)"]
+    Client <-->|"Metadata / Revision Commits"| APISvr["API Servers"] <--> MetaCache["Redis Metadata Cache"]
+    APISvr <--> MetaDB["Metadata DB (ACID Primary + Replicas)"]
+    Client <-->|"Idle Change Check (HTTP Long Poll)"| Notif["Notification Service"]
+    OffQ["Offline Backup Queue"] --> BlockSvr
+  </div>
+  <div class="diagram-caption">Figure 15.1: Cloud Drive separating encrypted 4MB Block Servers from ACID Metadata DB and Long-Polling Notification nodes.</div>
+</div>
+  <ul>
+    <li><strong>API Servers:</strong> Manage authentication, permissions, folder trees, file version commits, and returning pre-signed download/upload routes.</li>
+    <li><strong>Block Servers:</strong> Receive compressed encrypted byte chunks, validate hashes, and commit unique chunks into durable S3 Cloud Storage.</li>
+    <li><strong>Metadata DB:</strong> Stores files, block sequences, version lineage, workspaces, and devices—requiring strict <strong>ACID transactions</strong> (RDBMS preferred over eventual-only NoSQL!) so concurrent edits never corrupt file revision pointers.</li>
+  </ul>
+</section>
+
+<section id="delta-sync-dedupe-compression">
+  <h2>3. Block-level delta sync, SHA-256 dedupe &amp; compression</h2>
+  <p>Suppose a user edits a $50\text{ MB}$ file locally. How do we transfer minimal bytes?</p>
+  <ol>
+    <li><strong>Split into fixed-size blocks ($4\text{ MB}$ / $8\text{ MB}$):</strong> The client slices the file cleanly into $N$ ordered chunks ($4\text{ MB}$ optimal balance: tiny enough to minimize delta upload waste, large enough to avoid billions of tiny metadata rows).</li>
+    <li><strong>Content-hash each chunk (<code>SHA-256</code>):</strong> Compute cryptographic hashes locally. Ask Metadata/Block Server which hashes already exist in cloud storage.</li>
+    <li><strong>Delta Sync:</strong> Upload <em>strictly the modified blocks</em>! If only Byte offset <code>12 MB–16 MB</code> changed, upload **1 block (4 MB)** instead of 50 MB—saving $92\%$ upload bandwidth!</li>
+    <li><strong>Global / Account Deduplication:</strong> If two users (or two file versions) contain identical 4 MB chunks (<code>hash_A == hash_A</code>), S3 stores that binary block <strong>once</strong> and increments metadata references!</li>
+    <li><strong>Compression &amp; Encryption before storage:</strong> Compress text/doc chunks via <code>gzip</code> / <code>bzip2</code> / <code>LZ4</code> (skip already-compressed media like JPEG/MP4) and encrypt cleanly before saving to S3.</li>
+  </ol>
+</section>
+
+<section id="metadata-db-sync-conflicts">
+  <h2>4. Metadata schema, ACID reliability &amp; conflict resolution</h2>
+  <div class="code-wrapper">
+  <div class="code-header"><span>Core Revision &amp; Content-Addressed Block Schema</span></div>
+  <pre><code class="language-sql">CREATE TABLE files (
+  id              BIGINT PRIMARY KEY,
+  workspace_id    BIGINT NOT NULL,
+  file_name       VARCHAR(255) NOT NULL,
+  latest_version  INT NOT NULL,
+  is_directory    BOOLEAN NOT NULL
+);
+
+CREATE TABLE file_versions (
+  id              BIGINT PRIMARY KEY,
+  file_id         BIGINT NOT NULL REFERENCES files(id),
+  device_id       BIGINT NOT NULL,
+  version_number  INT NOT NULL,
+  last_modified   TIMESTAMP NOT NULL
+);
+
+CREATE TABLE block (
+  block_id        BIGINT PRIMARY KEY,
+  file_version_id BIGINT NOT NULL REFERENCES file_versions(id),
+  block_order     INT NOT NULL,          -- Reconstructs original file sequentially!
+  block_hash      CHAR(64) NOT NULL      -- SHA-256 pointer into S3 object key
+);</code></pre>
+</div>
+
+  <h3>Handling Sync Conflicts Deterministically</h3>
+  <p>User A edits <code>budget.xlsx</code> (version $v_4$) offline on a plane while User B concurrently commits edits from the office (<code>v4 -> v5</code>). When User A reconnects and attempts <code>commit(base_version = 4)</code>:</p>
+  <ul>
+    <li><strong>First-writer-wins commit verification:</strong> Metadata DB compares submitted <code>base_version (4) != latest_version (5)</code> inside an atomic transaction!</li>
+    <li>User B's committed <code>v5</code> stands cleanly; User A receives HTTP <code>409 Conflict</code>.</li>
+    <li>User A's client downloads <code>v5</code> and preserves <strong>both local and remote versions visibly</strong> in the local folder (<code>budget.xlsx</code> + <code>budget (User A's conflicted copy).xlsx</code>), letting the human explicitly merge or discard without silent data loss!</li>
+  </ul>
+</section>
+
+<section id="notifications-long-polling-cold">
+  <h2>5. Long polling notifications, offline edits &amp; cold storage</h2>
+  <h3>Why HTTP Long Polling beats WebSockets here</h3>
+  <p>Unlike real-time chat (Chapter 12), Drive clients do <em>not</em> fire sub-second continuous messages back and forth—file-change notifications are <strong>infrequent</strong> and strictly <strong>unidirectional (server $\to$ client)</strong>:</p>
+  <ul>
+    <li>Connected sync daemons hold a lightweight HTTP Long Polling connection (<code>GET /v1/sync/poll</code>). When a shared teammate commits a change, the Notification Server completes that HTTP response immediately, prompting the client to call <code>GET /v1/files/changes?since_version=...</code> and pull the changed 4 MB blocks from Block Servers.</li>
+    <li><strong>Offline Editing:</strong> Local desktop watchers record pending diffs inside an internal local queue (<code>SQLite</code>) while offline, transmitting deltas automatically via resumable uploads as soon as network connectivity resumes.</li>
+    <li><strong>Cold Storage Tiering:</strong> Old deleted revisions or untouched files ($&gt; 180\text{ days}$ inactive) transition automatically via lifecycle policies from hot S3 Standard into <strong>Amazon S3 Glacier / Coldline Storage</strong>, slashing multi-petabyte storage bills by $70\%\text{–}85\%$.</li>
+  </ul>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-14-design-youtube.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-16-the-learning-continues.html">Next chapter →</a></p>
@@ -83,13 +200,18 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#separate-metadata-and-bytes">Separate file metadata from file bytes</a></li>
-<li><a href="#sync-incrementally">Synchronize changes incrementally</a></li>
-<li><a href="#resolve-concurrent-edits">Make concurrent edits visible</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#scope-and-capacity-math">1. Scope, QPS &amp; storage estimation</a></li>
+          <li><a href="#block-servers-architecture">2. High-level architecture: Block Servers vs. API &amp; Metadata</a></li>
+          <li><a href="#delta-sync-dedupe-compression">3. Block-level delta sync, SHA-256 dedupe &amp; compression</a></li>
+          <li><a href="#metadata-db-sync-conflicts">4. Metadata schema, ACID reliability &amp; conflict resolution</a></li>
+          <li><a href="#notifications-long-polling-cold">5. Long polling notifications, offline edits &amp; cold storage</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

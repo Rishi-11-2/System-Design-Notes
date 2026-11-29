@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Design a short-link service around key creation, durable URL mapping, redirect behavior, and read-heavy caching, while keeping collision handling and analytics explicit.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>5 min read</span>
+          <span>17 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,13 +96,119 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>The short code is the key that joins a fast redirect path to a durable mapping. Its generation strategy determines collision behavior, ordering, and operational complexity.</p>
+          <p>Designing TinyURL boils down to computing short-URL length mathematically ($62^7 \approx 3.52\text{ trillion}$), eliminating collision-check overhead via distributed ID generation + Base62 encoding, choosing HTTP 301 vs. 302 intentionally, and shielding the database with aggressive read caching.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 8: Design a URL Shortener.</p>
-        <section id="scope-and-apis"><h2>Separate creation from redirection</h2><p>Clarify whether links expire, whether users choose aliases, and what analytics are required. The core API creates a short link from a long URL; the redirect endpoint resolves a code to its destination. This split makes the workload clear: creation is write-oriented, while redirects are read-heavy and latency-sensitive.</p><pre><code>POST /api/urls       { long_url } → { short_url }
-GET  /{short_code}   → redirect to long_url</code></pre></section>
-<section id="generate-a-short-key"><h2>Choose a key-generation strategy</h2><p>A hash of the long URL can produce a repeatable candidate, but collisions need detection and resolution. A unique numeric ID encoded with Base62 avoids hash collisions when the ID allocator is correct, though it exposes sequence patterns unless the value is transformed. A random key spreads requests but still needs a uniqueness check.</p><ul><li>Store a unique short code and the original URL in a durable mapping store.</li><li>Make creation idempotent if clients may retry after a timeout.</li><li>Keep alias, expiry, owner, and creation metadata as explicit requirements.</li></ul></section>
-<section id="serve-redirects"><h2>Keep the redirect path fast</h2><p>Cache popular code-to-URL mappings near the redirect service and use a database lookup on misses. A permanent 301 can be cached aggressively by clients and intermediaries; a temporary 302 preserves more control over later destination changes and click measurement. The right status depends on product semantics.</p><p>Analytics can be emitted asynchronously so counting clicks does not sit on the critical redirect path. Protect the service against abusive destinations, hot links, and cache stampedes.</p></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 8: Design a URL Shortener.</p>
+
+<section id="scope-and-capacity-math">
+  <h2>1. Scope &amp; back-of-the-envelope capacity</h2>
+  <p>Assume a classic Bitly/TinyURL scope: shorten long URLs, redirect short URLs rapidly, optionally support custom aliases/expiration, with characters limited to <code>[0-9, a-z, A-Z]</code> ($10 + 26 + 26 = 62$ characters) and no forced edits/deletes of generated URLs.</p>
+  <ul>
+    <li><strong>Write traffic:</strong> $100\text{ million new URLs/day} \implies \frac{10^8}{86,400} \approx 1,160\text{ write QPS}$.</li>
+    <li><strong>Read/Write ratio ($10:1$):</strong> $\approx 11,600\text{ read redirect QPS}$ (peak $\sim 23,200\text{ QPS}$).</li>
+    <li><strong>10-year record count:</strong> $10^8 \times 365 \times 10 = 365\text{ billion records}$ ($3.65 \times 10^{11}$).</li>
+    <li><strong>10-year raw storage:</strong> Assuming average row size (<code>shortURL + longURL + metadata</code>) $\approx 100\text{ bytes/record} \implies 365 \times 10^9 \times 100\text{ B} = 36.5\text{ TB}$ (fits cleanly in modern partitioned DBs + SSD clusters, with hot 20% cached in Redis).</li>
+  </ul>
+</section>
+
+<section id="api-and-data-model">
+  <h2>2. REST API design, schema &amp; 301 vs 302 redirects</h2>
+  <div class="code-wrapper">
+  <div class="code-header"><span>REST API Endpoints &amp; DB Data Model</span></div>
+  <pre><code class="language-bash"># 1. URL Shortening (Create)
+POST /api/v1/data/shorten
+Content-Type: application/json
+{ "longUrl": "https://engineering.example.com/articles/very/long/path?utm_source=feed" }
+# Response -&gt; 200/201 OK: { "shortUrl": "https://tinyurl.com/zn9edcu" }
+
+# 2. URL Redirecting (Read)
+GET /{shortUrl}
+# Response -&gt; HTTP 301 or 302 with header:
+# Location: https://engineering.example.com/articles/very/long/path?utm_source=feed
+
+# Relational Schema:
+# TABLE url_mapping (
+#   id          BIGINT PRIMARY KEY,      -- Snowflake 64-bit ID
+#   short_url   VARCHAR(10) UNIQUE,      -- Indexed Base62 token ("zn9edcu")
+#   long_url    VARCHAR(2048) NOT NULL   -- Optional reverse index for deduplication
+# );</code></pre>
+</div>
+
+  <h3>HTTP 301 Permanently Moved vs. HTTP 302 Found (Temporary)</h3>
+  <p>This single HTTP status code choice alters caching architecture and analytics accuracy completely:</p>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Status Code</th><th>Browser Caching Behavior</th><th>Server Load &amp; Latency</th><th>Analytics Accuracy</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>301 Moved Permanently</strong></td><td>Browser caches mapping locally; subsequent clicks skip TinyURL servers completely and jump straight to <code>longUrl</code></td><td><strong>Lowest server load;</strong> slashes backend redirect QPS</td><td><strong>Breaks click tracking</strong> (you lose visibility after the first visit per user browser)</td></tr>
+        <tr><td><strong>302 Found (Temporary)</strong></td><td>Browser does NOT cache redirect; every single click hits TinyURL API/edge servers first</td><td>Higher server/cache QPS (solvable via CDN/Redis)</td><td><strong>Full analytics</strong> (accurate click counts, referrer tracking, geo metrics, target URL updates)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="short-key-length-base62">
+  <h2>3. URL length calculation &amp; character space</h2>
+  <p>With $62$ characters (<code>0-9, a-z, A-Z</code>), find the minimum key length $n$ supporting $365\text{ billion}$ distinct short URLs over 10 years:</p>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Length $n$</th><th>Total Keyspace ($62^n$)</th><th>Sufficient for 365 Billion ($3.65 \times 10^{11}$)?</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>$n = 1$</td><td>$62^1 = 62$</td><td>No</td></tr>
+        <tr><td>$n = 5$</td><td>$62^5 \approx 916\text{ Million}$</td><td>No (exhausted in 9 days)</td></tr>
+        <tr><td>$n = 6$</td><td>$62^6 \approx 56.8\text{ Billion}$</td><td>No (exhausted in ~1.5 years)</td></tr>
+        <tr><td><strong>$n = 7$</strong></td><td><strong>$62^7 \approx 3.52\text{ Trillion}$</strong></td><td><strong>Yes (~10$\times$ headroom over 365B)</strong></td></tr>
+        <tr><td>$n = 8$</td><td>$62^8 \approx 218\text{ Trillion}$</td><td>Excessively long links</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Result:</strong> Pick $n = 7$ characters ($62^7 = 3,521,614,606,208$ combinations).</p>
+</section>
+
+<section id="hash-vs-base62-id">
+  <h2>4. Hash + collision checks vs. Base62 ID conversion</h2>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    Req["POST /shorten (longUrl)"] --> ID["Distributed Unique ID Generator (Snowflake / Range)"]
+    ID -->|"11157 (Base10)"| B62["Base62 Encoder (11157 -> 2TX)"]
+    B62 --> DB["Write (id, short_url, long_url) to Sharded DB"]
+    DB --> Resp["Return https://t.co/2TX"]
+  </div>
+  <div class="diagram-caption">Figure 8.1: Zero-collision Base62 encoding pipeline powered by a distributed unique ID generator.</div>
+</div>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Strategy</th><th>Hash + Truncate + Collision Check</th><th>Base62 Conversion on Unique ID</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Mechanics</strong></td><td>Compute <code>CRC32</code>, <code>MD5</code>, or <code>SHA-1</code> of <code>longUrl</code>; truncate to first 7 chars; query DB to verify uniqueness. If collision, append pre-defined salt string and re-hash iteratively.</td><td>Mint unique numeric ID via Snowflake (Chapter 7) or range allocator; convert integer directly from Base-10 to Base-62 (<code>2009215674938 -> zn9edcu</code>).</td></tr>
+        <tr><td><strong>URL Length</strong></td><td>Fixed exactly 7 characters always.</td><td>Short keys at startup, growing gradually up to 7+ chars (can zero-pad if desired).</td></tr>
+        <tr><td><strong>Write Cost</strong></td><td>High DB overhead (requires checking collision before commit; mitigated with an in-memory <strong>Bloom Filter</strong>).</td><td><strong>Zero collision checks</strong> — guaranteed unique mathematically by ID allocator.</td></tr>
+        <tr><td><strong>Security / Dedupe</strong></td><td>Deterministic hash maps identical <code>longUrl</code> to same short link naturally.</td><td>Sequential IDs leak total URL count / next key prediction (use randomized/encrypted bits or Snowflake DC/machine noise to break guessability).</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Worked Base62 conversion:</strong> Convert integer $11,157_{10}$ into Base62 (<code>0..9, a..z, A..Z</code>):
+  $$11157 = 2 \times 62^2 + 55 \times 62^1 + 59 \times 62^0 \implies [2, 55, 59] \equiv \text{"2TX"}$$
+  Even <code>long_url</code> deduplication works if you check an indexed <code>long_url</code> hash (with acceptable occasional duplicate links on race conditions) or explicitly allow separate short links per user for isolated campaign analytics.</p>
+</section>
+
+<section id="caching-cleanup-scaling">
+  <h2>5. Read caching, rate limiting &amp; operational hardening</h2>
+  <ul>
+    <li><strong>Read-through Cache Pipeline:</strong> On <code>GET /{shortUrl}</code>, check Redis (<code>shortUrl -> longUrl</code>) first. Cache hit (~0.5 ms) immediately serves 301/302 without touching disk DB. On miss, fetch DB, hydrate cache (with TTL), and issue redirect. Storing the top $20\%$ hottest links covering $80\%$ of $11,600\text{ QPS}$ easily fits in tens of gigabytes of Redis memory.</li>
+    <li><strong>Rate Limiter Protection:</strong> Put a Token Bucket limiter on <code>POST /shorten</code> by IP/API key so malicious scripts cannot exhaust your ID keyspace or spam links.</li>
+    <li><strong>Web tier scaling &amp; DB partitioning:</strong> Web servers hold zero state and scale horizontally behind L7 Load Balancers. Partition the DB by <code>short_url</code> hash using consistent hashing when storage exceeds single-instance SSDs.</li>
+    <li><strong>Expiration &amp; Purging:</strong> Instead of running heavy continuous <code>DELETE WHERE expires_at &lt; NOW()</code> queries, execute <strong>lazy deletion</strong> (reject expired rows at read time and purge asynchronously via low-priority batch vacuuming).</li>
+  </ul>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-07-unique-id-generator-in-distributed-systems.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-09-design-a-web-crawler.html">Next chapter →</a></p>
@@ -84,13 +216,18 @@ GET  /{short_code}   → redirect to long_url</code></pre></section>
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#scope-and-apis">Separate creation from redirection</a></li>
-<li><a href="#generate-a-short-key">Choose a key-generation strategy</a></li>
-<li><a href="#serve-redirects">Keep the redirect path fast</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#scope-and-capacity-math">1. Scope &amp; back-of-the-envelope capacity</a></li>
+          <li><a href="#api-and-data-model">2. REST API design, schema &amp; 301 vs 302 redirects</a></li>
+          <li><a href="#short-key-length-base62">3. URL length calculation &amp; character space</a></li>
+          <li><a href="#hash-vs-base62-id">4. Hash + collision checks vs. Base62 ID conversion</a></li>
+          <li><a href="#caching-cleanup-scaling">5. Read caching, rate limiting &amp; operational hardening</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Compare token bucket, leaky bucket, fixed-window, sliding-log, and sliding-counter limiters, then place an atomic policy check where it can protect the service.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>6 min read</span>
+          <span>19 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,12 +96,152 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>A rate limiter is a policy check with state. The algorithm defines how bursts behave; the key, storage, and placement define whether the policy survives real traffic.</p>
+          <p>Effective rate limiting demands matching the traffic shape (burst-tolerant vs. steady outflow), eliminating race conditions with single-threaded atomic Lua scripts in Redis, and pairing HTTP 429 headers with dynamic rule reloads.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 4: Design a Rate Limiter.</p>
-        <section id="define-the-policy"><h2>Define the policy and enforcement point</h2><p>Specify who is limited, what is counted, the interval, and the response to excess traffic. A policy might be per user, API key, IP address, or endpoint, with different thresholds for each. Enforcing close to the API can protect application work; a gateway can centralize common policy and filtering.</p><p>The check and counter update must behave atomically under concurrency. A shared in-memory store such as Redis is a common choice, but its latency, availability, and key distribution become part of the request path.</p></section>
-<section id="choose-the-window"><h2>Choose the window behavior</h2><div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Useful property</th><th>Main cost</th></tr></thead><tbody><tr><td>Token bucket</td><td>Allows a configured burst, then refills at a steady rate</td><td>Must update token state safely</td></tr><tr><td>Leaky bucket</td><td>Smooths accepted work into a steady outflow</td><td>Can add queueing delay or drop overflow</td></tr><tr><td>Fixed window</td><td>Simple counter per time bucket</td><td>Boundary bursts can nearly double short-term traffic</td></tr><tr><td>Sliding log</td><td>Accurate rolling-window count</td><td>Stores timestamps and costs more memory</td></tr><tr><td>Sliding counter</td><td>Approximates a rolling window with compact state</td><td>Accuracy depends on interpolation</td></tr></tbody></table></div></section>
-<section id="make-it-operational"><h2>Make rejection useful and robust</h2><p>When a request is denied, return a clear status such as HTTP 429 and, where appropriate, a retry hint. Make limits observable by rule and outcome. In a distributed deployment, decide whether partitions fail open or fail closed; that choice trades protection against availability.</p><ul><li>Test simultaneous requests against the same key.</li><li>Bound key cardinality and expire old state.</li><li>Protect trusted internal traffic separately from anonymous callers.</li></ul></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 4: Design a Rate Limiter.</p>
+
+<section id="requirements-and-placement">
+  <h2>1. Requirements &amp; where to place the limiter</h2>
+  <p>A rate limiter prevents resource starvation caused by Denial of Service (DoS) attacks, runaway client loops, and scraping bots while capping metered third-party API spend. Core non-functional requirements:</p>
+  <ul>
+    <li><strong>Low latency:</strong> Limit checks sit synchronously in the critical request path and must add &lt; 1–2 ms overhead.</li>
+    <li><strong>Minimal memory footprint:</strong> Per-user/IP/key state across millions of callers must stay compact in RAM.</li>
+    <li><strong>Distributed sharing &amp; exception handling:</strong> Counters must synchronize across stateless gateway nodes, and blocked callers must receive clear HTTP <code>429 Too Many Requests</code> telemetry without crashing legitimate traffic when the limiter store degrades.</li>
+  </ul>
+
+  <h3>Placement: Client vs. Server vs. API Gateway Middleware</h3>
+  <ul>
+    <li><strong>Client-side:</strong> Unreliable—clients can forge requests, ignore throttle logic, or belong to malicious actors you do not control.</li>
+    <li><strong>Application server-side:</strong> Tightly couples rate rules to business service code and wastes app threads parsing abusive payloads before dropping them.</li>
+    <li><strong>Middleware / API Gateway (Recommended):</strong> Placed in front of microservice pools at the edge/gateway layer (Envoy, Kong, AWS API Gateway, Cloudflare). It intercepts illegitimate traffic before backend compute wakes up—though check whether your gateway already handles TLS termination, auth, and IP extraction natively.</li>
+  </ul>
+</section>
+
+<section id="five-core-algorithms">
+  <h2>2. Five rate-limiting algorithms &amp; edge cases</h2>
+
+  <h3>1) Token Bucket (AWS, Stripe)</h3>
+  <p>A conceptual bucket of fixed capacity $B$ holds tokens, refilled at a steady constant rate $r$ tokens/sec. Every incoming request consumes 1 token; if tokens $= 0$, the request is dropped (HTTP 429). If the bucket fills to $B$, newly arriving refill tokens overflow and are discarded.</p>
+  <ul>
+    <li><strong>Parameters:</strong> Bucket size $B$ (maximum short-term burst allowed) and Refill rate $r$ (sustained long-term throughput). Need per-rule buckets (e.g., separate IP bucket vs. <code>POST /post</code> bucket vs. global cap).</li>
+    <li><strong>Strengths:</strong> Tiny state (2 fields: <code>tokens</code>, <code>last_refill_ts</code>), naturally allows short healthy bursts without starving steady traffic.</li>
+    <li><strong>Weakness:</strong> Tuning $B$ and $r$ properly across endpoints requires empirical load observation.</li>
+  </ul>
+
+  <h3>2) Leaking Bucket (Shopify)</h3>
+  <p>Modeled as a bounded FIFO queue of capacity $Q$ that leaks (processes) requests at a strictly constant rate $R_{\text{out}}$. When a request arrives, if the queue is full, it is dropped immediately.</p>
+  <ul>
+    <li><strong>Strengths:</strong> Memory is strictly bounded to queue capacity $Q$, and downstream dependencies receive a mathematically smooth, fixed-rate traffic stream.</li>
+    <li><strong>Weakness:</strong> A burst of requests fills the queue with older jobs; newly arriving real-time requests sit behind them or get dropped, violating low-latency interactive UX.</li>
+  </ul>
+
+  <h3>3) Fixed Window Counter</h3>
+  <p>Time is partitioned into discrete fixed windows (e.g., <code>00:00–01:00</code>, <code>01:00–02:00</code>) with an atomic counter initialized to 0 per window. If $\text{count} \ge L$, excess requests are dropped until the next boundary resets the counter.</p>
+  <p><strong>Critical Edge Bug (Boundary Burst):</strong> Suppose the limit is $5\text{ req/min}$. A caller sends 5 requests at <code>00:59</code> and another 5 requests at <code>01:01</code>. Within a 2-second rolling span crossing the minute boundary, <strong>10 requests ($2\times$ the allowed quota!)</strong> bypass enforcement.</p>
+
+  <h3>4) Sliding Window Log</h3>
+  <p>Maintains a sorted timestamp log (e.g., Redis <code>ZSET</code>) for every user. On a request at time $t_{\text{now}}$:</p>
+  <ol>
+    <li>Evict all timestamps $\le t_{\text{now}} - W$ (outside the rolling window $W$).</li>
+    <li>Append $t_{\text{now}}$ to the log (note: storing rejected timestamps counts against limit or checking length before adding determines strictness).</li>
+    <li>If log cardinality $\le L$, accept; else reject.</li>
+  </ol>
+  <p>Eliminates boundary bursts completely, at the cost of high memory: $1\text{ million users} \times 500\text{ timestamps/hr} \times 8\text{ B} = 4\text{ GB}$ just for one rule.</p>
+
+  <h3>5) Sliding Window Counter (Cloudflare Hybrid)</h3>
+  <p>Combines Fixed Window's $O(1)$ memory with Sliding Window smoothing by weighting the previous window's count based on exact overlap into the current window:</p>
+  $$
+  \text{Estimated Count} = C_{\text{curr}} + C_{\text{prev}} \times \left(1 - \frac{t_{\text{elapsed}}}{W}\right)
+  $$
+  <p><strong>Worked calculation:</strong> Suppose limit $= 7\text{ req/min}$, previous minute (<code>00:00–01:00</code>) saw $C_{\text{prev}} = 5$ requests, and current minute has $C_{\text{curr}} = 3$ requests so far at $t = 18\text{ s}$ ($30\%$ into the window, leaving $70\%$ overlap with the previous window):
+  $$5 \times 0.70 + 3 = 3.5 + 3 = 6.5 \le 7 \implies \text{Allowed (or rounded per policy)}$$
+  Cloudflare verified over 400M requests that only $0.003\%$ misclassify compared to an exact sliding log while storing just 2 integers per key!</p>
+</section>
+
+<section id="algorithm-comparison-matrix">
+  <h2>3. Algorithm comparison &amp; memory trade-offs</h2>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Algorithm</th><th>Memory Footprint</th><th>Burst Tolerance</th><th>Accuracy</th><th>Primary Production Fit</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Token Bucket</strong></td><td>Very Low ($O(1)$: 2 numbers/key)</td><td>High (allows bursts up to $B$)</td><td>Exact token accounting</td><td>General API gateways (AWS, Stripe)</td></tr>
+        <tr><td><strong>Leaking Bucket</strong></td><td>Low ($O(Q)$ bounded queue)</td><td>None (smooths strictly to constant rate)</td><td>Exact outflow pacing</td><td>Downstream DB/partner protection (Shopify)</td></tr>
+        <tr><td><strong>Fixed Window</strong></td><td>Very Low ($O(1)$ counter/key)</td><td>Allows $2\times$ bursts across window boundary</td><td>Low at edges</td><td>Rough abuse shields where occasional $2\times$ spike is fine</td></tr>
+        <tr><td><strong>Sliding Window Log</strong></td><td>High ($O(L)$ timestamps/key)</td><td>Zero boundary burst leakage</td><td>$100\%$ exact</td><td>Strict low-limit endpoints (OTP, password reset)</td></tr>
+        <tr><td><strong>Sliding Window Counter</strong></td><td>Very Low ($O(1)$: 2 ints/key)</td><td>Near-zero leakage</td><td>$\sim 99.997\%$ accurate</td><td>High-scale edge CDNs (Cloudflare)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="high-level-redis-architecture">
+  <h2>4. High-level architecture &amp; dynamic rules</h2>
+  <p>Never store rate counters on local disk (disk seek $\sim 10\text{ ms}$ breaks SLA). Store all counters in an in-memory Redis cluster supporting fast atomic operations (<code>INCR</code>, <code>EXPIRE</code>, <code>EVAL</code>) and automatic TTL eviction:</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    Client["Client Request"] --> MW["API Gateway / Rate Limiter Middleware"]
+    Workers["Background Rule Sync Workers"] -->|"Poll / Watch Config Changes"| RulesDB["Rules Disk Store (YAML / S3 / Etcd)"]
+    Workers -->|"Refresh Hot Cache"| RuleCache["Local In-Memory Rule Cache"]
+    RuleCache -.->|"Read Rules (Sub-ms)"| MW
+    MW <-->|"Atomic Lua Check + Increment"| Redis["Distributed Redis Cluster (Counters + TTL)"]
+    MW -->|"Allowed (200)"| API["Upstream API Services"]
+    MW -->|"Limit Exceeded (429 + Headers) or Enqueue"| Reject["Drop / Retry-After / Kafka Dead-Letter"]
+  </div>
+  <div class="diagram-caption">Figure 4.1: Distributed API Gateway rate limiter with asynchronously synced policy rules and centralized Redis state.</div>
+</div>
+  <p>Policy rules live in declarative configs reloaded periodically by background workers into each middleware instance’s RAM, isolating request paths from config store hiccups.</p>
+</section>
+
+<section id="distributed-race-conditions">
+  <h2>5. Concurrency races, sync &amp; atomic Redis Lua</h2>
+  <p>Two distributed concurrency hazards arise when scaling gateways across multiple nodes:</p>
+  <ol>
+    <li><strong>Read-Modify-Write Race Condition:</strong> Suppose Redis <code>counter == 2</code> (limit 3). Request A and Request B arrive simultaneously at Gateway 1 and Gateway 2. Both execute <code>GET counter</code> (both read <code>2</code>), both decide <code>2 + 1 &le; 3</code>, and both write <code>SET counter 3</code>—admitting two requests when only one slot remained! Naive optimistic locks suffer retry storms under hot keys.</li>
+    <li><strong>Synchronization across Redis Clusters:</strong> Polling cross-node gossip or sticky sessions fails when a cluster resizes. Centralize per-key routing via consistent hashing over a sharded Redis fleet so all requests for <code>user:42</code> hit the exact same Redis primary.</li>
+  </ol>
+  <p>Because Redis executes <strong>Lua scripts atomically in a single-threaded event loop</strong>, bundle the entire check-and-increment step inside one server-side script—zero locks, zero race windows, one network RTT:</p>
+  <div class="code-wrapper">
+  <div class="code-header"><span>Atomic Redis Sliding Window Counter Lua Script</span></div>
+  <pre><code class="language-lua">-- KEYS[1] = current window key, KEYS[2] = previous window key
+-- ARGV[1] = limit, ARGV[2] = window_sec, ARGV[3] = weight_prev (0.0..1.0)
+local curr = tonumber(redis.call("GET", KEYS[1]) or "0")
+local prev = tonumber(redis.call("GET", KEYS[2]) or "0")
+local limit = tonumber(ARGV[1])
+local weight = tonumber(ARGV[3])
+
+local estimated = curr + (prev * weight)
+if estimated &gt;= limit then
+  return {0, math.max(0, limit - math.floor(estimated))}
+end
+
+local new_curr = redis.call("INCR", KEYS[1])
+if new_curr == 1 then
+  redis.call("EXPIRE", KEYS[1], tonumber(ARGV[2]) * 2)
+end
+return {1, math.max(0, limit - math.floor(estimated + 1))}</code></pre>
+</div>
+</section>
+
+<section id="client-headers-and-ops">
+  <h2>6. HTTP 429 headers, optimization &amp; monitoring</h2>
+  <p>Clients discover throttle thresholds through standardized HTTP response headers rather than guesswork:</p>
+  <ul>
+    <li><code>X-Ratelimit-Remaining</code>: Quota left in the active window.</li>
+    <li><code>X-Ratelimit-Limit</code>: Total request allowance per window.</li>
+    <li><code>X-Ratelimit-Retry-After</code>: Seconds remaining before the caller should retry (sent on HTTP <code>429</code>).</li>
+  </ul>
+  <p><strong>Production hardening:</strong></p>
+  <ul>
+    <li><strong>Hard vs. Soft throttling:</strong> <em>Hard</em> immediately returns <code>429</code>; <em>Soft</em> briefly allows bursts above the soft threshold (or logs/queues low-priority work) before hitting a hard ceiling.</li>
+    <li><strong>Multi-layer enforcement:</strong> Rate limit L7 HTTP paths in middleware <em>and</em> L3/L4 SYN/packet floods at edge firewalls (e.g., iptables/eBPF/XDP) so volumetric attacks never exhaust user-space sockets.</li>
+    <li><strong>Fail-open vs. Fail-closed:</strong> If the Redis limiter cluster goes unreachable, most consumer APIs <strong>fail open</strong> (allow traffic temporarily while firing high-severity alerts) rather than self-inflicting a 100% outage; security/login endpoints may fail closed.</li>
+    <li><strong>Multi-DC latency:</strong> Use local regional Redis clusters per datacenter for sub-millisecond checks rather than paying $150\text{ ms}$ WAN round-trips across oceans, tolerating brief cross-region quota drift via eventual sync.</li>
+  </ul>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-03-framework-for-system-design-interviews.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-05-design-consistent-hashing.html">Next chapter →</a></p>
@@ -83,13 +249,19 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#define-the-policy">Define the policy and enforcement point</a></li>
-<li><a href="#choose-the-window">Choose the window behavior</a></li>
-<li><a href="#make-it-operational">Make rejection useful and robust</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#requirements-and-placement">1. Requirements &amp; where to place the limiter</a></li>
+          <li><a href="#five-core-algorithms">2. Five rate-limiting algorithms &amp; edge cases</a></li>
+          <li><a href="#algorithm-comparison-matrix">3. Algorithm comparison &amp; memory trade-offs</a></li>
+          <li><a href="#high-level-redis-architecture">4. High-level architecture &amp; dynamic rules</a></li>
+          <li><a href="#distributed-race-conditions">5. Concurrency races, sync &amp; atomic Redis Lua</a></li>
+          <li><a href="#client-headers-and-ops">6. HTTP 429 headers, optimization &amp; monitoring</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

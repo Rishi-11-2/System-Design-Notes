@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">A four-step interview process: clarify scope, propose a high-level design, deep dive into the hard parts, then wrap up with trade-offs and operational concerns.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>5 min read</span>
+          <span>14 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,13 +96,100 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>The interview is a collaborative problem-solving session. Make uncertainty explicit, get agreement on scope, and narrate why each design choice follows from the requirements.</p>
+          <p>System design interviews test engineering judgment under ambiguity, not memorized trivia. Use a four-stage time-boxed dialogue to align on scope, validate a simple end-to-end skeleton early, spend half the clock on the real bottleneck, and close with failure recovery.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 3: A Framework for System Design Interviews.</p>
-        <section id="clarify-scope"><h2>1. Understand the problem and scope</h2><p>Broad prompts hide product decisions. Before drawing boxes, ask who uses the system, what they can do, which actions are in scope, and what scale or latency matters. Turn the answers into functional and non-functional requirements, then state any remaining assumptions.</p><ul><li>Define the core user journeys and data.</li><li>Agree on scale, consistency, availability, and latency targets.</li><li>Defer features that do not affect the core design.</li></ul></section>
-<section id="high-level"><h2>2. Propose a high-level design</h2><p>Show the main clients, services, storage, and data flow. Identify the key APIs or entities, and explain how a normal request travels through the system. Pause for interviewer feedback before adding detailed components; this is the point to discover whether the design is aimed at the right problem.</p></section>
-<section id="deep-dive"><h2>3. Deep dive into the hard part</h2><p>Use estimates and the agreed requirements to choose the component that deserves detail: a hot partition, consistency boundary, fanout path, or slow external dependency. Explain the normal path first, then show how the design handles the failure or scale condition that matters most.</p><ul><li>Keep the discussion tied to a stated requirement.</li><li>Compare a viable alternative and name its cost.</li><li>Invite feedback while there is still time to adapt.</li></ul></section>
-<section id="wrap-up"><h2>4. Wrap up the design</h2><p>Use the last few minutes to summarize the design, its main bottleneck, and how it behaves during failure. Mention monitoring and the next scaling step so the interviewer can see how the design evolves.</p><p>A 45-minute conversation might allocate roughly 3–10 minutes to scope, 10–15 to the high-level design, 10–25 to the deep dive, and 3–5 to the wrap-up. Treat those as flexible guidance, not a stopwatch script.</p><ul><li>Prefer a simple design that can be extended over speculative machinery.</li><li>Close by naming what the design optimizes for and what it gives up.</li></ul></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 3: A Framework for System Design Interviews.</p>
+
+<section id="what-interviewers-evaluate">
+  <h2>1. What the interviewer is actually evaluating</h2>
+  <p>Prompts like <em>"Design News Feed"</em> or <em>"Design a URL Shortener"</em> are intentionally underspecified. Nobody builds a global distributed platform in 45 minutes; the conversation simulates a senior architecture review where your job is to demonstrate:</p>
+  <ul>
+    <li><strong>Ambiguity resolution:</strong> Translating vague product ideas into crisp engineering constraints.</li>
+    <li><strong>System decomposition:</strong> Separating control plane vs. data plane, read paths vs. write paths, stateless compute vs. stateful storage.</li>
+    <li><strong>Trade-off articulation:</strong> Naming what a choice buys <em>and</em> what cost it introduces—without claiming any component is universally optimal.</li>
+    <li><strong>Collaboration:</strong> Checking in regularly so the interviewer steers you toward the subsystem they want tested rather than you monologuing for 20 minutes on the wrong component.</li>
+  </ul>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+    S1["Step 1: Scope & Estimation (3-10m)"] --> S2["Step 2: High-Level Design (10-15m)"]
+    S2 --> S3["Step 3: Deep Dive Bottlenecks (10-25m)"]
+    S3 --> S4["Step 4: Wrap Up & Failures (3-5m)"]
+  </div>
+  <div class="diagram-caption">Figure 3.1: Recommended time allocation across a standard 45-to-60 minute design session.</div>
+</div>
+</section>
+
+<section id="step1-understand-scope">
+  <h2>2. Step 1: Understand the problem &amp; scope (3–10 min)</h2>
+  <p>Jumping immediately into drawing Kafka and Kubernetes is a top red flag. Ask targeted clarifying questions until both functional and non-functional boundaries are pinned down:</p>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Question Category</th><th>Specific Clarification Prompts to Ask</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Core Features</strong></td><td>"Which exact user journeys are in scope (e.g., feed reading + text/image posting only, or ads, search, and DMs too)?"</td></tr>
+        <tr><td><strong>Scale &amp; Users</strong></td><td>"How many Daily Active Users (DAU), requests per user, and growth trajectory over 3–5 years?"</td></tr>
+        <tr><td><strong>Latency &amp; SLA</strong></td><td>"What is our P99 latency target (50 ms typeahead vs. 5 s async video notification)? Is eventual consistency acceptable?"</td></tr>
+        <tr><td><strong>Platform &amp; Tech Constraints</strong></td><td>"Mobile + Web clients? Are there compliance/data-residency rules or strict budget constraints?"</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Immediately following scope agreement, run quick <strong>Back-of-the-Envelope Estimations</strong> (Chapter 2): compute read QPS, write QPS, peak QPS, and 5-year storage on the whiteboard. Keep units visible and verify whether the workload is read-heavy, write-heavy, compute-bound, or storage-bound.</p>
+</section>
+
+<section id="step2-high-level-design">
+  <h2>3. Step 2: Propose high-level design &amp; get buy-in (10–15 min)</h2>
+  <p>Treat the interviewer as a teammate. Build a clean, concrete blueprint and ask <em>"Does this high-level flow align with what we want to explore?"</em> before zooming in.</p>
+  <ol>
+    <li><strong>Draw core box diagrams:</strong> Clients $\to$ DNS/CDN $\to$ API Gateway / Load Balancer $\to$ Core Microservices $\to$ Caches / Queues / Databases. Avoid naming every vendor unless warranted.</li>
+    <li><strong>Walk through primary data flows end-to-end:</strong> Trace at least one write path and one read path step by step across every box you drew. Verify API contracts (<code>POST /v1/...</code>, <code>GET /v1/...</code>, request parameters, HTTP response codes).</li>
+    <li><strong>Draft core storage schemas:</strong> Specify SQL tables or NoSQL key-value layouts with primary keys, partition keys, and secondary indexes needed by those queries. Avoid generic "DB box" hand-waving.</li>
+  </ol>
+</section>
+
+<section id="step3-design-deep-dive">
+  <h2>4. Step 3: Design deep dive (10–25 min)</h2>
+  <p>Together with the interviewer, select the 1–3 components that hold the real architectural complexity. Different problems have completely different centers of gravity:</p>
+  <ul>
+    <li><strong>URL Shortener:</strong> Key collision elimination (hash + check vs. Base62 auto-increment / Snowflake) and 301 vs. 302 redirect caching.</li>
+    <li><strong>Chat System:</strong> Online presence heartbeats, WebSocket stateful fleet service discovery, per-conversation monotonic sequence ordering.</li>
+    <li><strong>News Feed:</strong> Celebrity hotkey mitigation via hybrid push/pull fanout.</li>
+    <li><strong>Key-Value Store:</strong> Quorum $(W, R, N)$ math, Vector Clock causal conflict detection, Merkle-tree anti-entropy repair.</li>
+  </ul>
+  <p>For each chosen bottleneck: describe the failure condition or scale limit first, propose 2 concrete options, compare their complexity/latency/consistency trade-offs quantitatively, select one backed by Step 1 requirements, and walk through concurrency/edge cases.</p>
+</section>
+
+<section id="step4-wrap-up">
+  <h2>5. Step 4: Wrap up &amp; operational hardening (3–5 min)</h2>
+  <p>Never end abruptly saying "I'm done." Use the remaining minutes to prove production maturity:</p>
+  <ul>
+    <li><strong>Identify remaining bottlenecks:</strong> Name the next component likely to saturate at $10\times$ today's traffic (e.g., shard key skew or regional egress bandwidth).</li>
+    <li><strong>Single points of failure &amp; failure modes:</strong> Trace what degrades when the Redis cluster crashes, a Kafka broker partitions, or an AZ loses power.</li>
+    <li><strong>Observability &amp; alerting:</strong> Name key SLIs (P99 latency, 5xx error budget burn rate, consumer lag, cache hit rate).</li>
+    <li><strong>Operational lifecycle:</strong> Touch on zero-downtime schema migrations, multi-region disaster failover, and next scaling steps if scale jumps $100\times$.</li>
+  </ul>
+</section>
+
+<section id="dos-and-donts-matrix">
+  <h2>6. Execution checklist: Do’s &amp; Don’ts</h2>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr><th>Do (Strong Senior Signal)</th><th>Don’t (Common Failure Mode)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Ask clarifying questions before touching the whiteboard.</td><td>Assume requirements silently or solve the wrong product.</td></tr>
+        <tr><td>Propose multiple options with explicit pros/cons tied to SLAs.</td><td>Dogmatically declare "use Kafka" or "use MongoDB" without justification.</td></tr>
+        <tr><td>Keep the clock visible and pause for interviewer redirects.</td><td>Burn 25 minutes detailing authentication/OAuth when asked to design YouTube.</td></tr>
+        <tr><td>Think out loud while deriving QPS, RAM, and payload sizes.</td><td>Guess capacity numbers or skip units ($\text{KB}$ vs. $\text{Mbps}$ vs. $\text{PB}$).</td></tr>
+        <tr><td>Show concrete APIs, schemas, and partition keys.</td><td>Over-engineer obscure edge features before finishing core happy paths.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-02-back-of-the-envelope-estimation.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-04-design-a-rate-limiter.html">Next chapter →</a></p>
@@ -84,14 +197,19 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#clarify-scope">1. Understand the problem and scope</a></li>
-<li><a href="#high-level">2. Propose a high-level design</a></li>
-<li><a href="#deep-dive">3. Deep dive into the hard part</a></li>
-<li><a href="#wrap-up">4. Wrap up the design</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#what-interviewers-evaluate">1. What the interviewer is actually evaluating</a></li>
+          <li><a href="#step1-understand-scope">2. Step 1: Understand the problem &amp; scope (3–10m)</a></li>
+          <li><a href="#step2-high-level-design">3. Step 2: Propose high-level design &amp; get buy-in (10–15m)</a></li>
+          <li><a href="#step3-design-deep-dive">4. Step 3: Design deep dive (10–25m)</a></li>
+          <li><a href="#step4-wrap-up">5. Step 4: Wrap up &amp; operational hardening (3–5m)</a></li>
+          <li><a href="#dos-and-donts-matrix">6. Execution checklist: Do’s &amp; Don’ts</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Collect query frequency, build a prefix index offline, and serve a small ranked suggestion set from a cache or trie while keeping each keystroke within its latency budget.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>6 min read</span>
+          <span>20 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,14 +96,101 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>Autocomplete spends a small latency budget repeatedly. Precompute useful answers for prefixes so the online query path does not scan all historical searches.</p>
+          <p>Never query SQL <code>LIKE &quot;prefix%&quot;</code> at 48,000 QPS, and never walk an entire Trie subtree on every keystroke. Cache pre-sorted top-$k$ query lists directly at every Trie node, decouple offline MapReduce aggregation from versioned RAM snapshots, and shard by prefix frequency.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 13: Design a Search Autocomplete System.</p>
-        <section id="requirements-and-data"><h2>Set the interaction and ranking rules</h2><p>Clarify when suggestions appear, how many are returned, how ranking is defined, and what query alphabet or language is supported. A typeahead request happens on each keystroke, so a response that is merely “fast on average” can still make the interface feel broken during tail latency.</p><p>Historical query frequency can be aggregated into candidate phrases and scores. Separate this data-gathering pipeline from the online query service.</p></section>
-<section id="build-the-prefix-index"><h2>Build a prefix-oriented index</h2><p>A trie shares prefixes across terms. Each node can store the top K completions for its prefix, letting the online service follow the typed characters and return a small answer set without searching every query. An offline job can merge query logs, update counts, prune stale terms, and publish a new index snapshot.</p><pre><code>d → dinner, design, ...
-di → dinner, diagram, ...
-din → dinner, dining, ...</code></pre></section>
-<section id="serve-within-the-budget"><h2>Optimize the online path</h2><p>Keep the query service stateless where possible and cache hot prefixes. Shard the index by prefix or another scheme that preserves useful locality. Very common prefixes need special attention because they can become hot partitions; replicas and caches reduce pressure.</p><ul><li>Return a bounded top-K list rather than an open-ended result set.</li><li>Version index snapshots so updates can be rolled out and rolled back safely.</li><li>Filter sensitive or low-quality queries before they reach users.</li></ul><p>Measure end-to-end p95 and p99 latency, not only trie lookup time; network, cache, and ranking costs consume the same user-facing budget.</p></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 13: Design a Search Autocomplete System.</p>
+
+<section id="scope-and-estimation">
+  <h2>1. Scope, QPS &amp; daily index growth math</h2>
+  <p>Assume a Google Search-style typeahead system returning the <strong>top 5 most frequently searched matching prefixes</strong> (prefix-matched from start of string, lowercase English alphabet, excluding spell-correction/ML personalization initially) with end-to-end SLA <strong>$&lt; 100\text{ ms}$</strong>:</p>
+  <ul>
+    <li><strong>DAU:</strong> $10\text{ million users}$.</li>
+    <li><strong>Searches per user per day:</strong> $10\text{ queries}$, averaging $4\text{ words}$ ($5\text{ chars/word} \implies 20\text{ keystrokes/query}$ firing 20 typeahead requests!).</li>
+    <li><strong>Daily Typeahead Requests:</strong> $10^7 \times 10 \times 20 = 2 \times 10^9\text{ requests/day}$.</li>
+    <li><strong>Average Read QPS:</strong> $\frac{2 \times 10^9}{86,400} \approx 24,000\text{ QPS}$.</li>
+    <li><strong>Peak Read QPS ($2\times$):</strong> $\approx 48,000\text{ QPS}$.</li>
+    <li><strong>Daily New Query Storage:</strong> Assume $20\%$ of queries are previously unseen strings at $20\text{ bytes}$ each $\implies 2 \times 10^8\text{ unique queries} \times 20\% \times 20\text{ B} \approx 400\text{ MB/day}$ of net new storage.</li>
+  </ul>
+  <p>At $48,000\text{ QPS}$ peak, running relational <code>SELECT ... WHERE query LIKE 'prefix%' ORDER BY frequency DESC LIMIT 5</code> against disk-backed SQL crashes instantly under full table/index scan saturation.</p>
+</section>
+
+<section id="trie-and-topk-optimization">
+  <h2>2. Trie internals &amp; $O(1)$ top-$k$ node caching</h2>
+  <p>A <strong>Trie (Prefix Tree)</strong> compresses shared prefixes: the root represents empty string <code>""</code>, each node stores one character (<code>26</code> lowercase children + optional space), and leaf/terminal paths track query frequencies (<code>"twitter": 35</code>, <code>"tree": 10</code>).</p>
+  <h3>Naive Trie bottleneck</h3>
+  <p>Walking down a prefix of length $p$ takes $O(p)$, <em>but</em> finding all matching descendant nodes in the subtree (<code>O(c)</code> children $\to$ sorting <code>O(c \log c)</code>) when typing single letter <code>"a"</code> would traverse tens of millions of strings per keystroke!</p>
+
+  <h3>Two Decisive Optimizations</h3>
+  <ol>
+    <li><strong>Bound maximum prefix length ($p \le 50$):</strong> Nobody searches 300-character prefixes expecting instant dropdown autocomplete; capping indexed prefix depth to 50 reduces prefix lookup strictly to $O(1)$ constant pointer hops ($p \le 50$).</li>
+    <li><strong>Cache top-$k$ completed queries at EVERY node:</strong> Store the pre-sorted array of top $k=5$ <code>(query, score)</code> pairs right inside every intermediate node along a word’s path! Now lookup complexity collapses to pure $O(1)$ tree-descent (<code>O(p)</code> bounded to 50 steps + zero subtree traversal, zero runtime sorting)!</li>
+  </ol>
+  <div class="code-wrapper">
+  <div class="code-header"><span>Optimized Trie Node Structure with Cached Top-K Suggestions</span></div>
+  <pre><code class="language-python">class TrieNode:
+    def __init__(self):
+        self.children = {}      # char -&gt; TrieNode (max 27 keys)
+        self.is_end = False
+        self.top_k = []         # Pre-sorted list of max 5 tuples: [(freq, query_str), ...]
+
+# Query Path Latency Analysis:
+# Step 1: Traverse prefix length p (capped p &lt;= 50)        -&gt; O(1) bounded hops
+# Step 2: Read node.top_k directly (already pre-sorted)   -&gt; O(1) memory copy
+# Total online lookup cost per keystroke: O(1) microseconds!</code></pre>
+</div>
+  <p><strong>Trade-off acknowledged:</strong> Caching <code>top_k</code> inside every intermediate character node increases Trie RAM consumption—acceptable because storage scales only across the offline workers building RAM snapshots, which serialize cleanly onto lean read replicas.</p>
+</section>
+
+<section id="data-gathering-pipeline">
+  <h2>3. Offline pipeline: logs, aggregators &amp; Trie snapshots</h2>
+  <p>Updating the live in-memory Trie synchronously on every search keystroke would introduce lock contention across $48,000\text{ QPS}$ and corrupt read pointers. Since autocomplete popularity shifts gradually over hours/days (except real-time breaking news), decouple writes into an offline batch pipeline:</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+    Logs["Raw Analytics Query Logs (Append-Only)"] -->|"Batch / MapReduce"| Agg["Aggregators (Compute Query Frequency Tables)"]
+    Agg --> Workers["Background Trie Builders (Weekly / Hourly Snapshot)"]
+    Workers -->|"Serialize Snapshot"| TrieDB["Trie DB (Document DB Snapshot + Key-Value Top-K Store)"]
+    TrieDB -->|"Atomic Warm Swap"| Cache["In-Memory Trie Cache Fleet"]
+    User["User Types 'din'"] --> LB["Load Balancer"] --> QAPI["Query Servers"] -->|"Sub-ms Lookup"| Cache
+  </div>
+  <div class="diagram-caption">Figure 13.1: Offline aggregation pipeline building serialized Trie DB snapshots swapped atomically into RAM caches.</div>
+</div>
+  <ul>
+    <li><strong>Step 1 — Analytics Logs:</strong> Append-only streaming log capturing <code>(query, timestamp)</code> on finalized search submissions.</li>
+    <li><strong>Step 2 — Aggregators:</strong> Aggregate logs over sliding time windows (e.g., weekly MapReduce jobs, or Flink micro-batches for real-time news) generating clean <code>(query, frequency)</code> rollup tables.</li>
+    <li><strong>Step 3 — Workers &amp; Trie DB:</strong> Build a fresh Trie cleanly in isolated worker RAM, compute <code>top_k</code> on every node bottom-up, and persist into two storage formats:
+      <ul>
+        <li><em>Document Store Snapshot:</em> Serialized weekly Trie archive enabling point-in-time rollback.</li>
+        <li><em>Key-Value Store (Preferred):</em> Every prefix string mapped directly as key <code>prefix -> top_k_json</code> (e.g., Cassandra/Redis) letting Query Servers fetch any prefix via one hash-map lookup without even loading pointer trees!</li>
+      </ul>
+    </li>
+    <li><strong>Step 4 — Atomic Cache Swap:</strong> Replicated Trie Cache servers pull the new snapshot seamlessly and flip pointers atomically with zero downtime.</li>
+  </ul>
+</section>
+
+<section id="query-service-browser-opts">
+  <h2>4. Query service, browser debounce &amp; Cache-Control</h2>
+  <p>Cut network QPS in half before requests ever touch backend load balancers:</p>
+  <ul>
+    <li><strong>AJAX non-blocking requests:</strong> Send background XHR/fetch requests so fast typing never blocks UI rendering or triggers full page reloads.</li>
+    <li><strong>Input Debouncing:</strong> Wait e.g. $100\text{–}150\text{ ms}$ after pause (or cancel obsolete inflight requests via <code>AbortController</code>) instead of firing 20 sequential network calls for fast typists.</li>
+    <li><strong>Browser Caching (<code>Cache-Control</code>):</strong> Autocomplete results change slowly over hours. Returning <code>Cache-Control: private, max-age=3600</code> lets browser/edge caches serve repeated prefix keystrokes (pressing Backspace from <code>&quot;twit&quot;</code> $\to$ <code>&quot;twi&quot;</code>) directly from client RAM with <strong>0 ms network latency!</strong></li>
+    <li><strong>Data Sampling on Logging:</strong> Logging 100% of $24,000\text{ QPS}$ bloats analytics pipelines unnecessarily; log $1\text{ in } N$ requests (<code>5–10%</code> statistical sample) to capture true global popularity accurately.</li>
+  </ul>
+</section>
+
+<section id="sharding-trending-filtering">
+  <h2>5. Frequency-balanced sharding, trending &amp; safety filters</h2>
+  <h3>Avoiding naive alphabetical shard skew</h3>
+  <p>If one Trie no longer fits inside a single node's RAM ($&gt; 100\text{ GB}$ across dozens of languages), naively sharding by first letter (<code>Shard 1: a-m</code>, <code>Shard 2: n-z</code>) fails disastrously: <code>'s'</code> and <code>'c'</code> have $20\times$ more English words and searches than <code>'x'</code> or <code>'z'</code>!</p>
+  <p><strong>Smart Prefix Sharding:</strong> Maintain a historical <strong>Shard Map / Frequency Lookup Table</strong> analyzing actual prefix sizes (<code>Shard 1: a-ag</code>, <code>Shard 2: ah-an</code>, ..., <code>Shard 26: u-z</code>). Query Servers resolve the shard in $O(1)$ local map lookup and balance RAM + QPS uniformly across servers.</p>
+  <ul>
+    <li><strong>Filtering Offensive / Illegal Suggestions:</strong> Place a dedicated lightweight <strong>Filter Layer</strong> between Trie Cache and API response (fast in-memory regex/blocklist) to strip hate speech, PII, or banned queries instantaneously <em>without</em> waiting hours for an offline Trie rebuild! Delete offending entries physically during the next nightly Worker compaction.</li>
+    <li><strong>Multi-language / Unicode support:</strong> Store UTF-8 codepoints instead of 26 ASCII array slots inside child maps.</li>
+    <li><strong>Trending / Breaking News Queries:</strong> Supplement static weekly MapReduce pipelines with a parallel high-velocity streaming layer (Kafka + Flink/Spark Streaming) injecting fresh 5-minute trending scores into cache merges.</li>
+  </ul>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-12-design-a-chat-system.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-14-design-youtube.html">Next chapter →</a></p>
@@ -85,13 +198,18 @@ din → dinner, dining, ...</code></pre></section>
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#requirements-and-data">Set the interaction and ranking rules</a></li>
-<li><a href="#build-the-prefix-index">Build a prefix-oriented index</a></li>
-<li><a href="#serve-within-the-budget">Optimize the online path</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#scope-and-estimation">1. Scope, QPS &amp; daily index growth math</a></li>
+          <li><a href="#trie-and-topk-optimization">2. Trie internals &amp; O(1) top-k node caching</a></li>
+          <li><a href="#data-gathering-pipeline">3. Offline pipeline: logs, aggregators &amp; Trie snapshots</a></li>
+          <li><a href="#query-service-browser-opts">4. Query service, browser debounce &amp; Cache-Control</a></li>
+          <li><a href="#sharding-trending-filtering">5. Frequency-balanced sharding, trending &amp; safety filters</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>

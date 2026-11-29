@@ -19,6 +19,32 @@
       } catch (e) {}
     })();
   </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 </head>
 <body class="blog-post">
   <div id="reading-progress"></div>
@@ -58,7 +84,7 @@
         <p class="article-subtitle">Separate control APIs from video bytes. Upload directly to storage, process through a durable transcoding pipeline, then serve the right rendition from a nearby CDN.</p>
         <div class="article-header-meta">
           <span>Alex Xu · Second Edition</span>
-          <span>7 min read</span>
+          <span>21 min read</span>
           <span>Nov 28, 2026</span>
         </div>
         <div class="article-header-actions">
@@ -70,13 +96,100 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>Video upload and playback have different bottlenecks. Treat metadata and control APIs separately from the large media data path.</p>
+          <p>Keep application APIs strictly off the media data path: clients upload directly to regional Blob Storage via pre-signed URLs and stream adaptive HLS/MPEG-DASH segments from edge CDNs, while a DAG-orchestrated transcoding fleet splits raw GOP chunks across parallel workers and slashes costs via on-demand encoding for long-tail videos.</p>
         </div>
-        <p class="source-note">Reading notes based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 14: Design YouTube.</p>
-        <section id="split-control-and-media"><h2>Keep APIs off the video data path</h2><p>Clients use API servers for identity, metadata, upload authorization, and playback lookup. Large video files should move directly between clients and storage using an authorized upload URL rather than passing through ordinary application servers. This keeps API capacity independent from media transfer volume.</p></section>
-<section id="upload-and-transcode"><h2>Make processing asynchronous</h2><p>After upload, a durable event starts validation, transcoding, thumbnail generation, and metadata updates. The original is retained as the source; workers produce renditions for different codecs, resolutions, and bandwidth conditions. A processing state lets the product distinguish an uploaded video from one ready to play.</p><pre><code>client → object storage → processing queue → transcode workers
-                                      └────→ thumbnails / metadata</code></pre><ul><li>Use resumable or multipart uploads for large files and flaky networks.</li><li>Make jobs retryable and record which renditions have completed.</li><li>Scale worker capacity independently from API traffic.</li></ul></section>
-<section id="stream-from-the-edge"><h2>Deliver playback from the edge</h2><p>Playback resolves metadata and a manifest, then streams segments from a CDN close to the viewer. Adaptive bitrate streaming switches among available renditions as network conditions change. CDN caching absorbs repeated demand for popular videos while origin storage remains the durable source.</p><p>Track upload completion, processing backlog, startup time, rebuffering, and CDN cache effectiveness. A great catalog with slow startup still feels like a broken system.</p></section>
+        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 14: Design YouTube.</p>
+
+<section id="scope-and-cdn-cost-math">
+  <h2>1. Scale, storage &amp; CDN egress cost math</h2>
+  <p>Scope a YouTube-scale video platform for fast uploads, adaptive global playback across fluctuating mobile/desktop networks, international scaling, and multiple formats (<code>MP4</code>, <code>HLS</code>, <code>MPEG-DASH</code>):</p>
+  <ul>
+    <li><strong>DAU:</strong> $5\text{ million users}$.</li>
+    <li><strong>Views:</strong> Average user watches $5\text{ videos/day}$.</li>
+    <li><strong>Upload Volume:</strong> $10\%$ of DAU upload $1\text{ video/day}$ ($5 \times 10^5\text{ uploads/day}$) at average $300\text{ MB/video}$ (post-encode footprint across multi-resolution variants) $\implies 500,000 \times 300\text{ MB} = 150\text{ TB/day}$ net new blob storage!</li>
+    <li><strong>CDN Egress Cost Reality Check:</strong> Assume $5\text{M DAU} \times 5\text{ videos} \times 0.02\text{ \$/GB}$ (say 1 GB per video view across 10 min HD) $\implies 5\text{M} \times 5 \times 1\text{ GB} \times \$0.02 = \$500,000\text{ per day}$! Bandwidth egress dominates video economics completely—motivating adaptive bitrates, smart caching, and ISP peering.</li>
+  </ul>
+</section>
+
+<section id="upload-and-streaming-flows">
+  <h2>2. Direct pre-signed upload vs. adaptive CDN streaming</h2>
+  <p>Separate the <strong>Control Plane</strong> (API servers, metadata DB/cache, auth) from the <strong>Data Plane</strong> (multi-gigabyte raw streams never pass through web app servers):</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+    Creator["Creator Browser / App"] -->|"1. Request Upload Ticket (Metadata)"| API["API Servers"] --> MetaDB["Metadata DB & Cache"]
+    API -.->|"2. Pre-Signed S3 URL"| Creator
+    Creator -->|"3. Direct Upload Raw Bytes"| S3Orig["Original Raw Blob Storage (S3)"]
+    S3Orig -->|"4. Trigger Event"| Transcode["DAG Transcoding Pipeline"]
+    Transcode -->|"5. Write Multi-Bitrate Segments"| S3Enc["Encoded Segment Storage"]
+    S3Enc -->|"6. Origin Pull"| CDN["Global Edge CDN PoPs"]
+    Viewer["Viewer Player (HLS / MPEG-DASH)"] -->|"Adaptive Bitrate Chunks"| CDN
+  </div>
+  <div class="diagram-caption">Figure 14.1: Strict separation of lightweight Control Plane APIs from high-bandwidth S3 upload and CDN streaming paths.</div>
+</div>
+
+  <h3>Two Parallel Sub-Flows</h3>
+  <ul>
+    <li><strong>Video Upload Flow:</strong> While the client streams raw bytes directly to S3 Original Storage in parallel chunks via a Pre-Signed URL, API Servers concurrently persist video metadata (<code>title, user_id, visibility</code>) in the Metadata DB. Once S3 commits all chunks, Transcoding Servers pull the file asynchronously; upon completion, a <strong>Completion Handler</strong> updates Metadata DB (<code>status = READY</code>) and pushes a completion notification!</li>
+    <li><strong>Video Streaming Flow (HLS / MPEG-DASH):</strong> Rather than downloading one monolithic 2 GB <code>.mp4</code> before playback starts, the client fetches a tiny text manifest listing 2–10 second segments across multiple bitrates (<code>360p, 720p, 1080p, 4K</code>). As cellular signal fluctuates mid-commute, the player dynamically requests subsequent chunks from the nearest Edge CDN PoP at the highest sustainable bitrate with zero rebuffering!</li>
+  </ul>
+</section>
+
+<section id="dag-transcoding-architecture">
+  <h2>3. Video transcoding &amp; DAG Resource Manager architecture</h2>
+  <p>Why transcode raw uploads at all? (1) Raw camera containers (<code>MOV</code>, uncompressed streams) waste $10\times$ storage/bandwidth; (2) Web/iOS/Android browsers need heterogeneous codecs (<code>H.264, VP9, AV1</code>); (3) Adaptive streaming requires pre-cut discrete bitrates.</p>
+  <p>Inside each video sits a sequence of independent self-contained frames called a <strong>GOP (Group of Pictures)</strong>—providing natural parallelism boundaries!</p>
+  <div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+    Raw["Uploaded Raw Video"] --> Pre["Preprocessor (Split Video at GOP Boundaries + Build DAG)"]
+    Pre --> RM["Resource Manager (Task Queue -> Task Scheduler -> Worker Pool)"]
+    RM -->|"Inspect Stream"| Insp["Task: Video/Audio/Container Inspector"]
+    Insp --> VE["Video Encoders (360p / 720p / 1080p per GOP)"]
+    Insp --> AE["Audio Encoders (AAC / Opus)"]
+    Insp --> TH["Thumbnail Generator"]
+    Insp --> WM["Watermark / Subtitles"]
+    VE & AE & TH & WM --> Merge["Merger (Reassemble + Pack HLS/DASH Segments)"]
+    Merge -->|"Commit Chunks"| EncS3["Encoded Storage"]
+    Merge -->|"Notify"| CompQ["Completion Queue"] --> CompH["Completion Handler"] --> MDB["Update Metadata DB"]
+  </div>
+  <div class="diagram-caption">Figure 14.2: DAG-driven transcoding architecture executing parallel GOP video/audio/thumbnail tasks before segment assembly.</div>
+</div>
+  <ul>
+    <li><strong>Why a DAG (Directed Acyclic Graph) Pipeline?</strong> Different creators/tiers require custom workflows (watermarks for paid creators, skipping 4K for 480p uploads, extracting thumbnails in parallel with audio). Configuring transcoding steps declaratively as a DAG executes independent branches concurrently while strictly ordering dependencies.</li>
+    <li><strong>Resource Manager Internals:</strong> Coordinates three internal queues (<code>Task Queue</code> holding priority GOP jobs, <code>Worker Queue</code> tracking idle worker capacity, and <code>Running Queue</code>) via a <code>Task Scheduler</code> matching idle Task Workers to jobs and writing intermediate results cleanly to Temporary Storage before the <code>Merger</code> finalizes files.</li>
+  </ul>
+</section>
+
+<section id="speed-safety-optimizations">
+  <h2>4. Speed, copyright safety &amp; pre-signed DRM controls</h2>
+  <ul>
+    <li><strong>Upload &amp; Processing Speed:</strong>
+      <ul>
+        <li>Split files into GOP chunks directly on the client (or edge PoP ingest) and upload chunks in parallel using <strong>S3 Transfer Acceleration / nearby edge upload locations</strong>.</li>
+        <li><strong>Parallelize everything:</strong> Preprocessor, GOP encoders, audio, and thumbnail tasks run asynchronously via message queues across hundreds of stateless encoding containers simultaneously.</li>
+      </ul>
+    </li>
+    <li><strong>Content Security &amp; Access Control:</strong>
+      <ul>
+        <li><strong>Pre-signed URLs:</strong> Private/paid videos generate short-lived signed S3/CDN URLs (<code>?Expires=...&amp;Signature=...</code>) granting authorized viewers ephemeral read-only access.</li>
+        <li><strong>DRM &amp; Visual Watermarking:</strong> Pair Widevine/FairPlay encryption with subtle embedded watermarks to trace leaks.</li>
+      </ul>
+    </li>
+  </ul>
+</section>
+
+<section id="cost-saving-optimizations">
+  <h2>5. Long-tail cost optimization &amp; ISP co-location</h2>
+  <p>YouTube follows a steep power-law distribution ($5\%$ of popular videos drive $90\%+$ of global watch minutes; $80\%+$ of uploaded videos receive single-digit views):</p>
+  <ol>
+    <li><strong>Cache only popular videos at expensive Edge CDNs:</strong> Let long-tail unpopular videos fall back cleanly to centralized origin storage servers—preventing cold tail content from evicting hot caches and paying redundant CDN replication fees.</li>
+    <li><strong>Skip encoding long-tail bitrates upfront:</strong> Pre-encode only the highest-viewed / popular videos across all 8 resolutions (<code>144p..4K</code>); encode unpopular or short/low-traffic clips <strong>lazily on-demand</strong> when requested!</li>
+    <li><strong>Region-specific bitrate tailoring:</strong> Do not store 4K streams in edge PoPs serving bandwidth-constrained regions where 98% of devices stream <code>360p/480p</code>.</li>
+    <li><strong>Own Edge Infrastructure / ISP Peering (Open Connect model):</strong> At massive scale, rent/build direct caching boxes co-located inside major Telecom/ISP hubs—reducing third-party commercial CDN bills from $\$0.02/\text{GB}$ down by orders of magnitude!</li>
+  </ol>
+</section>
+
         <hr>
         <h2 id="series-navigation">Continue the chapter series</h2>
         <p><a href="alex-xu-system-design-interview-chapter-13-design-a-search-autocomplete-system.html">← Previous chapter</a> <span aria-hidden="true">·</span> <a href="alex-xu-system-design-interview-chapter-15-design-google-drive.html">Next chapter →</a></p>
@@ -84,13 +197,18 @@
       </article>
       <aside class="toc-sidebar" aria-label="Chapter contents">
         <h3>In this chapter</h3>
-        <ol class="toc-list"><li><a href="#split-control-and-media">Keep APIs off the video data path</a></li>
-<li><a href="#upload-and-transcode">Make processing asynchronous</a></li>
-<li><a href="#stream-from-the-edge">Deliver playback from the edge</a></li></ol>
+        <ol class="toc-list">
+          <li><a href="#scope-and-cdn-cost-math">1. Scale, storage &amp; CDN egress cost math</a></li>
+          <li><a href="#upload-and-streaming-flows">2. Direct pre-signed upload vs. adaptive CDN streaming</a></li>
+          <li><a href="#dag-transcoding-architecture">3. Video transcoding &amp; DAG Resource Manager architecture</a></li>
+          <li><a href="#speed-safety-optimizations">4. Speed, copyright safety &amp; pre-signed DRM controls</a></li>
+          <li><a href="#cost-saving-optimizations">5. Long-tail cost optimization &amp; ISP co-location</a></li>
+        </ol>
       </aside>
     </div>
   </main>
   <footer class="site-footer"><p>&copy; 2026 System Design Notes</p></footer>
+  <button id="back-to-top" class="back-to-top" aria-label="Back to top">↑</button>
   <script src="../theme.js?v=3.3"></script>
   <script src="../assets/js/main.js?v=3.3"></script>
 </body>
