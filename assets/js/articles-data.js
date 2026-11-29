@@ -616,14 +616,16 @@ const ARTICLES_DATA = [
     "date": "Apr 12, 2026",
     "badge": "Complete Notes",
     "pdfSource": "Docs/System_Design_Notes.pdf",
-    "excerpt": "Comprehensive notes on core system design principles: structured interview framework, Relational vs NoSQL databases, Database Scaling (Master-Slave replication, Sharding, Federation), Caching patterns, L4/L7 Load Balancing, Circuit Breakers, and Consistent Hashing.",
+    "excerpt": "Lossless technical extraction from Pages 1-103: structured 4-axis decomposition, ACID & isolation levels, replication/sharding/partitioning math, NoSQL vs SQL trade-offs, multi-tier caching, RabbitMQ vs Kafka Streams vs Redis PubSub, load balancers, circuit breakers, leader election recovery, S3, Bloom filters, consistent hashing, and Spark/Flink big data.",
     "tags": [
       "System Design",
-      "Scalability",
+      "Isolation Levels",
       "Sharding",
-      "Consistent Hashing",
+      "Kafka Streams",
       "Circuit Breaker",
-      "Load Balancing"
+      "Bloom Filter",
+      "Consistent Hashing",
+      "Spark"
     ],
     "featured": true,
     "topic": "system-design"
@@ -631,19 +633,22 @@ const ARTICLES_DATA = [
   {
     "id": "system-design-case-studies",
     "slug": "system-design-case-studies.html",
-    "title": "Large-Scale System Design Case Studies \u2014 Rate Limiter, TinyURL, Notification & Crawler",
+    "title": "Large-Scale System Design Case Studies \u2014 All 11 Systems (Pages 104-184)",
     "category": "Case Studies",
     "categorySlug": "case-studies",
     "readTime": "26 min read",
     "date": "Apr 12, 2026",
     "badge": "Real-World Systems",
     "pdfSource": "Docs/System_Design_Notes.pdf",
-    "excerpt": "Architectural designs for production distributed systems: Distributed Rate Limiter, Multi-channel Notification Engine, URL Shortener (TinyURL) with range allocation, PasteBin / Gist object tiering, Real-time Fraud Detection Pipeline, Recommendation Engine, and Distributed Web Crawler.",
+    "excerpt": "Complete lossless extraction of all 11 production case studies from Pages 104-184: E-Commerce Product Listing, Distributed Rate Limiter, Notification Engine, Realtime Abuse Masker (Trie), Tinder Proximity Feed, Twitter Trends & News Clustering, URL Shortener with Base62 Ticket Ranges, PasteBin, Fraud Detection, Recommendation Engine, and Web Crawler.",
     "tags": [
       "System Design",
       "Rate Limiter",
       "TinyURL",
       "Notification Service",
+      "Abuse Masker",
+      "Tinder Feed",
+      "Twitter Trends",
       "Web Crawler",
       "Fraud Detection"
     ],

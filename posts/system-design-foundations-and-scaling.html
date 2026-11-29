@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>System Design Foundations — Core Principles, DB Scaling &amp; Resiliency Patterns — System Design Notes</title>
-  <meta name="description" content="Comprehensive notes on core system design principles: structured interview framework, Relational vs NoSQL databases, Database Scaling (Master-Slave replication, Sharding, Federation), Caching patterns, L4/L7 Load Balancing, Circuit Breakers, and Consistent Hashing.">
+  <meta name="description" content="Lossless 103-page extraction covering Arpit Bhayani System Design Notes: Structured Decomposition, ACID &amp; Isolation Levels, Scaling/Replication/Sharding/Partitioning, NoSQL vs SQL, Multi-tier Caching, Queues vs Kafka vs PubSub, Load Balancers, Circuit Breakers, Redundancy &amp; Leader Election, S3, Bloom Filters, Consistent Hashing, and Big Data (Spark/Flink).">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -103,182 +103,210 @@
 
     <div class="article-container">
       <article class="prose">
-        
 <div class="callout callout-note">
-  <div class="callout-title">📌 System Design Core Foundations</div>
-  <p>Extracted from 180+ pages of comprehensive engineering notes, this foundational guide breaks down the core building blocks required to architect resilient, web-scale platforms. We cover the systematic framework for tackling system design challenges, Relational vs NoSQL trade-offs, Database Scaling strategies (Replication, Sharding, Federation), Caching architectures, Layer 4/7 Load Balancing, Circuit Breakers, and Consistent Hashing.</p>
+  <div class="callout-title">📌 Lossless Compression — System Design Notes (Pages 1–103)</div>
+  <p>Complete technical extraction from pages 1–103 of <em>System Design Notes</em> (Arpit Bhayani, Asli Engineering): systematic component decomposition, RDBMS &amp; ACID transaction isolation levels, Primary-Replica replication, Sharding vs. Partitioning math, NoSQL vs. SQL trade-offs, Lazy/Eager &amp; 4-tier Caching, RabbitMQ Queues vs. Kafka Streams vs. Redis PubSub, Load Balancing &amp; Circuit Breakers, Redundancy &amp; Leader Election, TCP/HTTP/WebSocket, S3 Blob Storage, Bloom Filters, Consistent Hashing, and Distributed Big Data Processing with Spark &amp; Flink.</p>
 </div>
 
-<h2 id="what-is">1. What is System Design?</h2>
-<p>System Design is the art and science of defining the architecture, modules, interfaces, and data flow for a system to satisfy specified operational requirements. Rather than simply writing code, system design decides:</p>
+<h2 id="what-is">1. What is System Design? (Pages 1–3)</h2>
+<p>System Design translates a set of product requirements into an explicit <strong>architecture</strong>: choosing the constituent components, sub-modules, clean boundaries, and interaction contracts across the network to solve real product problems reliably. Beyond interviews, architecture occupies roughly <strong>80% of senior engineering work</strong>—every production product is a designed system.</p>
 <ul>
-  <li>How components interact with one another across the network.</li>
-  <li>How the system behaves under 100x traffic spikes or partial infrastructure failure.</li>
-  <li>The intentional trade-offs between latency, consistency, availability, and engineering complexity.</li>
+  <li><strong>Core engineering discipline:</strong> Break messy problem statements into solvable sub-problems, assign explicit responsibilities and API boundaries to each module, anticipate scaling bottlenecks before traffic surges, and engineer fault tolerance + high availability so no single component failure degrades user experience.</li>
 </ul>
 
-<h2 id="framework">2. How to Approach System Design Problems</h2>
-<p>When approaching any system design problem (in production or during high-stakes technical interviews), follow this structured 5-step framework:</p>
+<h2 id="approach-good-system">2. Structured Approach &amp; Evaluating a Good System (Pages 4–10)</h2>
+<p>Every system is infinitely extensible, so knowing both <em>how to decompose</em> and <em>when to stop evolving</em> prevents over-engineering:</p>
 <ol>
-  <li><strong>Understand the Scope & Requirements:</strong>
+  <li><strong>Understand the problem statement thoroughly:</strong> Pin down exact requirements before adding infrastructure so the design never digresses into irrelevant features.</li>
+  <li><strong>Identify only essential initial components:</strong> Start strictly with must-have building blocks (for Facebook: <code>Gateway</code>, <code>Auth</code>, <code>Notification</code>, <code>Feed</code>—skip optional modules like gamification until asked).</li>
+  <li><strong>Dissect each component along 4 recurring engineering dimensions:</strong>
     <ul>
-      <li><em>Functional Requirements:</em> What does the user actually do? (e.g. Post a tweet, search by hashtag, view timeline).</li>
-      <li><em>Non-Functional Requirements:</em> Scale (DAU/MAU), Latency SLA (P99 &lt; 100ms), High Availability (99.99%), Consistency model (Strong vs Eventual).</li>
+      <li><strong>Database &amp; Caching:</strong> Persistence semantics, hot-read offloading, and schemas.</li>
+      <li><strong>Scaling &amp; Fault Tolerance:</strong> Replication, sharding, and recovery paths.</li>
+      <li><strong>Async Processing (Delegation):</strong> Offloading non-blocking or slow work to background queues/workers.</li>
+      <li><strong>Communication:</strong> Synchronous HTTP/RPC vs. streams vs. event hooks between subsystems.</li>
     </ul>
   </li>
-  <li><strong>Back-of-the-Envelope Capacity Estimations:</strong> Calculate QPS (Queries per Second), Storage volume per year, Network Bandwidth, and RAM cache size (Pareto 80/20 rule).</li>
-  <li><strong>High-Level Architecture:</strong> Draw the core components (Clients, API Gateway, Services, Primary DB, Cache, Message Queues).</li>
-  <li><strong>Deep Dive into Core Bottlenecks:</strong> Sharding strategies, data schemas, concurrency race conditions, failure recovery.</li>
-  <li><strong>Resiliency & Edge Cases:</strong> Single points of failure, rate limiting, circuit breaking, backup and failover.</li>
+  <li><strong>Sub-component split rule (Facebook Feed example):</strong> Decompose Feed into distinct, exclusive-responsibility units—<strong>Feed Generator</strong> (pulls candidate items from <code>Post Service</code>, <code>Follow Service</code>, and <code>Recommendation Service</code> into Feed DB), <strong>Feed Aggregator</strong> (merges candidates, removes duplicates, ranks final feed), and <strong>Feed Webserver</strong> (serves final feed over HTTP).</li>
 </ol>
-
-<h2 id="rdbms-nosql">3. Relational Databases vs NoSQL: Picking the Right Store</h2>
-<table>
-  <thead>
-    <tr>
-      <th>Database Category</th>
-      <th>Primary Characteristics</th>
-      <th>Best Use Cases</th>
-      <th>Popular Examples</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><strong>Relational (RDBMS)</strong></td>
-      <td>Structured tabular schema, ACID guarantees, SQL joins, foreign key integrity.</td>
-      <td>Financial transactions, user billing, checkout, core order management.</td>
-      <td>PostgreSQL, MySQL, CockroachDB</td>
-    </tr>
-    <tr>
-      <td><strong>Document Store</strong></td>
-      <td>Semi-structured JSON/BSON documents, schema flexibility, nested hierarchies.</td>
-      <td>User profiles, product catalogs, content management.</td>
-      <td>MongoDB, Amazon DocumentDB</td>
-    </tr>
-    <tr>
-      <td><strong>Key-Value Store</strong></td>
-      <td>Extremely fast $O(1)$ reads/writes by key; simple API (GET, PUT, DEL).</td>
-      <td>Session storage, caching, user shopping carts.</td>
-      <td>Redis, Memcached, DynamoDB</td>
-    </tr>
-    <tr>
-      <td><strong>Wide-Column</strong></td>
-      <td>Column families, high write throughput, distributed across thousands of nodes.</td>
-      <td>Time-series metrics, IoT telemetry, high-volume event logs.</td>
-      <td>Apache Cassandra, ScyllaDB, HBase</td>
-    </tr>
-    <tr>
-      <td><strong>Graph Database</strong></td>
-      <td>Nodes and relationships (edges) as first-class citizens, fast graph traversals.</td>
-      <td>Social network follower graphs, recommendation engines, fraud rings.</td>
-      <td>Neo4j, Amazon Neptune</td>
-    </tr>
-  </tbody>
-</table>
-
-<h2 id="db-scaling">4. Database Scaling Techniques</h2>
-<h3 id="vertical">4.1 Vertical Scaling (Scale-Up)</h3>
-<p>Upgrading CPU, RAM, and NVMe SSDs on a single machine. Simple (zero architectural changes), but has a hard physical ceiling and exponential hardware cost.</p>
-
-<h3 id="replication">4.2 Master-Slave Replication (Read Scaling)</h3>
-<p>Writes go to a single Primary (Master) database, which asynchronously or semi-synchronously streams replication logs to multiple Read Replicas (Slaves). Slaves serve read traffic. Enables 10x read scaling, but introduces <strong>Replication Lag</strong> (users may read stale data immediately after writing).</p>
-
-<h3 id="sharding">4.3 Sharding / Horizontal Partitioning</h3>
-<p>When dataset size exceeds a single disk or write QPS overwhelms one node, data is divided across multiple independent database instances (shards):</p>
-
-<div class="diagram-wrapper">
-  <div class="mermaid">
-flowchart TD
-  Client["Application Query: User #7482"] --> Router["Sharding Router / Proxy"]
-  
-  subgraph Shards["Database Shard Cluster"]
-    Shard1["Shard 1 (Users 1 - 2,500,000)"]
-    Shard2["Shard 2 (Users 2,500,001 - 5,000,000)"]
-    Shard3["Shard 3 (Users 5,000,001 - 7,500,000)"]
-    Shard4["Shard 4 (Users 7,500,001 - 10,000,000)"]
-  end
-
-  Router -->|"Shard Key: User ID #7482 -> Shard 1"| Shard1
-  </div>
-  <div class="diagram-caption">Figure 10: Range / Hash-based database sharding architecture.</div>
-</div>
-
-<ul>
-  <li><strong>Range-Based Sharding:</strong> Partitioning by key ranges (e.g. User IDs 1-100K on Shard 1). Can lead to hotspotting if new sequential IDs overwhelm the latest shard.</li>
-  <li><strong>Hash-Based Sharding:</strong> Applying a hash function ($\text{hash}(\text{key}) \pmod N$) to distribute data uniformly across $N$ shards.</li>
-  <li><strong>Sharding Challenges:</strong> Cross-shard joins are virtually impossible; distributed transactions across shards require SAGAs; repartitioning when adding shards is complex.</li>
-</ul>
-
-<h2 id="caching">5. Caching Strategies & Eviction Policies</h2>
-<p>Caching intercepts requests before they hit the database, storing hot items in RAM:</p>
-<ul>
-  <li><strong>Cache-Aside (Lazy Loading):</strong> App reads cache. On miss, app queries DB, stores in cache, and returns. Cache only holds what is requested.</li>
-  <li><strong>Write-Through:</strong> App writes data to cache, and cache synchronously writes to DB before acknowledging. Strong consistency, higher write latency.</li>
-  <li><strong>Write-Behind (Write-Back):</strong> App writes to cache immediately; cache asynchronously writes batches to the DB in the background. High write speed, risk of data loss if cache crashes before sync.</li>
-  <li><strong>Refresh-Ahead:</strong> Cache automatically re-fetches items from DB before expiration based on predicted access patterns.</li>
-</ul>
-
-<h2 id="load-balancers">6. Load Balancers & Proxies</h2>
-<p>Load Balancers distribute incoming traffic across application server pools to ensure high availability and responsiveness:</p>
-<ul>
-  <li><strong>Layer 4 Load Balancing (Transport Layer):</strong> Operates at TCP/UDP level without inspecting HTTP headers or cookies. Extremely high packet throughput (millions of packets/sec). Examples: AWS NLB, IPVS.</li>
-  <li><strong>Layer 7 Load Balancing (Application Layer):</strong> Inspects HTTP request content (URL path, headers, cookies). Enables path-based routing (e.g. <code>/api/orders</code> $\to$ Order Service, <code>/images</code> $\to$ CDN), TLS termination, and sticky sessions. Examples: NGINX, HAProxy, AWS ALB.</li>
-  <li><strong>Algorithms:</strong> Round Robin, Weighted Round Robin, Least Connections, IP Hash.</li>
-</ul>
-
-<h2 id="circuit-breaker">7. Circuit Breakers & Cascading Failure Prevention</h2>
-<p>In distributed microservices, if Service C slows down, Service B's worker threads block waiting for responses. Soon, Service B exhausts its thread pool and crashes, causing Service A to crash. This catastrophic domino effect is called a <strong>Cascading Failure</strong>.</p>
-<p>The <strong>Circuit Breaker Pattern</strong> monitors outbound calls:</p>
-
-<div class="diagram-wrapper">
-  <div class="mermaid">
-stateDiagram-v2
-  [*] --> Closed
-  Closed --> Open: Failure threshold exceeded (over 50% errors)
-  Open --> HalfOpen: Cooldown timeout expired (after 30s)
-  HalfOpen --> Closed: Trial requests succeed
-  HalfOpen --> Open: Trial request fails
-  </div>
-  <div class="diagram-caption">Figure 11: Circuit Breaker state machine (Closed, Open, Half-Open).</div>
-</div>
-
-<ul>
-  <li><strong>Closed:</strong> Normal operation. All requests pass through.</li>
-  <li><strong>Open:</strong> When error/timeout threshold is reached, the circuit trips OPEN. Requests fail immediately with a local fallback without touching the degraded dependency!</li>
-  <li><strong>Half-Open:</strong> After a cooldown window (e.g. 30 seconds), a limited number of test requests are allowed through. If successful, the circuit resets to CLOSED. If they fail, it trips OPEN again.</li>
-</ul>
-
-<h2 id="consistent-hashing">8. Consistent Hashing</h2>
-<p>In naive modulo hashing ($\text{server} = \text{hash}(\text{key}) \pmod N$), adding or removing a single node from $N$ to $N+1$ causes almost <strong>100% of all keys to rehash to different nodes</strong> ($\frac{N}{N+1}$ keys moved), completely invalidating caches and triggering massive database stampedes.</p>
-
 <div class="callout callout-tip">
-  <div class="callout-title">🔄 The Consistent Hashing Ring</div>
-  <p>Consistent Hashing maps both keys and servers to a logical <strong>Hash Ring</strong> ($[0, 2^{32}-1]$):</p>
+  <div class="callout-title">✅ Four Signals You Have Built a Good System</div>
   <ul>
-    <li>A key is routed to the <strong>first server encountered clockwise</strong> on the ring.</li>
-    <li>When a node is added or removed, <strong>only $\frac{1}{N}$ fraction of keys are remapped</strong> on average!</li>
-    <li><strong>Virtual Nodes (vnodes):</strong> To prevent non-uniform distribution and server hotspots, each physical server is mapped to multiple virtual positions on the ring (e.g. 150 vnodes per physical machine).</li>
+    <li>The architecture is cleanly split into mutually exclusive components with explicit ownership.</li>
+    <li>Each component’s four internals (Storage/Cache, Scaling, Async, Comms) are deliberately decided.</li>
+    <li><strong>Horizontally Scalable:</strong> Capacity grows by adding commodity instances.</li>
+    <li><strong>Fault Tolerant &amp; Available:</strong> Components recover to a stable state after failures and keep serving even when sibling dependencies fail.</li>
   </ul>
 </div>
 
+<h2 id="relational-acid">3. Relational Databases &amp; ACID Guarantees (Pages 11–14)</h2>
+<p>Relational databases (MySQL, PostgreSQL) originated in financial accounting ledgers requiring tabular structure, strict integrity constraints, and transactional correctness. Selecting an RDBMS buys two core pillars: <strong>structured relations</strong> and <strong>ACID guarantees</strong>:</p>
+<ul>
+  <li><strong>Atomicity (All-or-None):</strong> Multiple statements inside one <code>START TRANSACTION ... COMMIT</code> succeed together or roll back cleanly together—for example, inserting a new row into <code>posts</code> <em>and</em> incrementing <code>stats.total_posts = total_posts + 1</code> so post lists and summary counts never drift apart.</li>
+  <li><strong>Consistency (Invariant Correctness):</strong> Foreign-key checks, check constraints, cascades, and triggers enforce business invariants automatically at the engine boundary (e.g., blocking deletion of a parent user row while child records depend on it).</li>
+  <li><strong>Isolation:</strong> Controls whether uncommitted or concurrent mutations in <code>Txn 1</code> become visible to <code>Txn 2</code> running simultaneously.</li>
+  <li><strong>Durability:</strong> Once committed, writes survive crashes and power outages via write-ahead logs and disk flush semantics.</li>
+</ul>
+
+<h2 id="isolation-levels">4. Database Isolation Levels (Pages 15–17)</h2>
+<p>The <strong>I</strong> in ACID lets engineers explicitly trade concurrency throughput against anomaly risk. Always verify storage-engine docs (e.g., InnoDB MVCC vs. Postgres SSI), because engines implement subtle differences:</p>
+<div class="table-wrapper">
+  <table>
+    <thead>
+      <tr><th>Isolation Level</th><th>Visibility Behavior</th><th>Trade-Off / Consequence</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Read Uncommitted</strong></td><td>Transactions can read uncommitted mutations from concurrent open transactions.</td><td>Allows <strong>Dirty Reads</strong> (reading transient values later rolled back).</td></tr>
+      <tr><td><strong>Read Committed</strong></td><td>Reads inside a transaction always fetch the latest committed snapshot/value at statement time.</td><td>No dirty reads, <em>but</em> reading the same row twice within one transaction can return different values (Non-Repeatable Reads).</td></tr>
+      <tr><td><strong>Repeatable Read</strong></td><td>Locks/snapshots ensure repeated reads within the same transaction observe identical values even if concurrent txns commit updates.</td><td>Strong intra-transaction consistency without blocking readers across engines using MVCC snapshots.</td></tr>
+      <tr><td><strong>Serializable</strong></td><td>Strictest level; every read behaves conceptually as a locking read forcing conflicting transactions to serialize and wait.</td><td>Highest correctness, lowest parallel throughput (contention bottlenecks).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="db-scaling">5. Scaling, Replication, Sharding &amp; Partitioning (Pages 18–27)</h2>
+<p>Database scaling patterns apply broadly across both relational and non-relational engines:</p>
+<h3>Vertical Scaling &amp; Read Replicas</h3>
+<ul>
+  <li><strong>Vertical Scaling (Scale-Up):</strong> Adding CPU cores, RAM, and NVMe disk to a single DB host (<code>100 WPS -> 200 WPS -> 1000 WPS</code>). Requires reboot downtime and hits an absolute hardware ceiling.</li>
+  <li><strong>Read Replicas (Horizontal Read Scaling):</strong> Under typical <code>90:10 Read:Write</code> skew, push reads onto follower replicas so the Primary (Master) stays free for writes (API tier explicitly routes queries across Master vs. Replica connection objects).</li>
+  <li><strong>Synchronous Replication:</strong> Master waits for Replica commit confirmation—guaranteeing strong consistency and zero replication lag at the cost of slower write latency.</li>
+  <li><strong>Asynchronous Replication:</strong> Master acknowledges client immediately and ships logs asynchronously—yielding fast writes with bounded replication lag and eventual consistency.</li>
+</ul>
+
+<h3>Sharding vs. Partitioning Distinction</h3>
+<p>Though used interchangeably in casual speech, there is an exact architectural split: <strong>Partitioning splits a dataset into mutually exclusive subsets inside logical tables/ranges</strong>; <strong>Sharding distributes those partitions across physically independent database machines</strong> (with zero replication between sibling shards, though each shard can attach its own Read Replica!).</p>
+<div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+  API["API Router (1,500 WPS Peak)"] -->|"Shard Key 0..50% Data (Partitions: 30GB + 10GB + 10GB)"| S1["Shard 1 (750 WPS)"]
+  API -->|"Shard Key 50..100% Data (Partitions: 30GB + 20GB)"| S2["Shard 2 (750 WPS)"]
+  S1 -.-> R1["Shard 1 Replica"]
+  S2 -.-> R2["Shard 2 Replica"]
+  </div>
+  <div class="diagram-caption">Figure 5.1: Distributing 5 mutually exclusive partitions (100 GB total) across 2 shards splits 1,500 WPS saturation cleanly into 750 WPS per node.</div>
+</div>
+<ul>
+  <li><strong>Partition modes:</strong> Choose <strong>Horizontal Partitioning</strong> (splitting rows by range/hash across identical schemas, e.g., keys <code>a-m</code> vs. <code>n-z</code>) or <strong>Vertical Partitioning</strong> (splitting rarely accessed columns or wide blobs onto separate tables/instances) based on query access patterns.</li>
+  <li><strong>Sharding trade-off:</strong> Gains write scalability, total storage expansion, and blast-radius isolation—at the expense of operational routing complexity and expensive cross-shard queries/joins.</li>
+</ul>
+
+<h2 id="nosql-picking-db">6. Non-Relational Stores &amp; Picking the Right DB (Pages 28–35)</h2>
+<p>Non-relational databases scale horizontally out-of-the-box precisely because they drop relational foreign-key joins and cross-shard ACID locks:</p>
+<div class="table-wrapper">
+  <table>
+    <thead>
+      <tr><th>NoSQL Category</th><th>Core Mechanics &amp; Examples</th><th>Canonical Fit</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Document DBs</strong></td><td>MongoDB, Elasticsearch — JSON records supporting rich queries &amp; partial atomic updates (<code>total_posts += 1</code> without full document rewrite).</td><td>E-commerce catalogs, in-app notifications, flexible user documents.</td></tr>
+      <tr><td><strong>Key-Value Stores</strong></td><td>Redis, DynamoDB, Aerospike — ultra-fast <code>GET(k)</code>, <code>PUT(k,v)</code>, <code>DEL(k)</code>; trivially shardable.</td><td>Auth tokens, user profiles, order lookups, real-time counters.</td></tr>
+      <tr><td><strong>Graph DBs</strong></td><td>Neo4j, Neptune, Dgraph — native nodes &amp; edges (<code>Arpit -BOUGHT-&gt; iPad</code>, <code>FOLLOWS</code>) traversing multi-hop relationships natively.</td><td>Social graphs, fraud rings, collaborative recommendation engines.</td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="callout callout-note">
+  <div class="callout-title">💡 Decision Guide: Don’t Pick NoSQL Out of Superstition</div>
+  <p>Even relational databases (MySQL/PostgreSQL) scale horizontally when you intentionally <strong>drop Foreign Key checks, drop cross-shard transactions, and apply manual application sharding</strong>! Choose strictly by first asking: (1) What data shape, (2) How much volume, (3) Access patterns &amp; query types, and (4) Special requirements like TTL expiration:</p>
+  <ul>
+    <li><strong>Fits on one node + strict correctness/joins/aggregations:</strong> Relational SQL DB.</li>
+    <li><strong>Fast KV lookups or rich in-memory structures (lists/sets/sorted sets):</strong> Redis.</li>
+    <li><strong>Exceeds one node + SQL sharding expertise (with FKs relaxed):</strong> Manually sharded SQL; otherwise DynamoDB/KV for pure key access, Neo4j for multi-hop graph algorithms, or MongoDB when schemas evolve rapidly.</li>
+  </ul>
+</div>
+
+<h2 id="caching-strategies">7. Caching: Lazy vs. Eager, Scaling &amp; Tiers (Pages 36–47)</h2>
+<p>Caches are not strictly RAM—anything closer and cheaper than expensive network calls, disk seeks, or multi-table SQL joins (like caching Google News headlines, Auth tokens checked on every API call, or the last 10 minutes of a Live Stream on CDN) acts as a glorified hash-table cache. Because caches are small and costly, store only the likely-hot subset and always set an <strong>expiration (TTL)</strong> to prevent stale data and OOM leaks.</p>
+<ul>
+  <li><strong>Lazy Population (Cache-Aside):</strong> Read checks Redis first $\to$ hit returns instantly $\to$ miss executes heavy DB join, caches with expiry TTL, returns response (e.g., caching multi-join blog articles on first visit).</li>
+  <li><strong>Eager Population (Two patterns):</strong> (1) Write synchronously to both DB and Redis in one call when immediate reads are guaranteed (e.g., live cricket scores updated by commentators); (2) Proactively push posts to cache upon publication anticipating immediate mass reads (e.g., an account with <code>100,000+</code> followers publishing a post).</li>
+  <li><strong>Scaling Caches:</strong> Like databases, scale caches vertically (larger RAM), via Read Replicas (scaling read QPS), and via Sharding (partitioning mutually exclusive key ranges across shards with per-shard replicas to scale writes).</li>
+</ul>
+
+<h3>Four Infrastructure Levels Where Caching Works</h3>
+<ol>
+  <li><strong>Client-Side Caching (Browser / Mobile):</strong> Cache immutable assets (<code>images</code>, JS bundles) and slow-changing profile info locally with TTL expiry $\to$ eliminates backend traffic entirely.</li>
+  <li><strong>CDN (Edge Geographic Caching):</strong> Edge nodes across Mumbai, US, Europe, and Sydney lazily fetch assets from the origin server on first regional request, cache until TTL expires, and cut global RTT.</li>
+  <li><strong>Remote Cache (Redis / Memcached):</strong> Shared high-throughput RAM tier accessed uniformly by all stateless API instances.</li>
+  <li><strong>Database Materialized Caching:</strong> Precompute expensive aggregates directly in schema columns (updating <code>users.total_posts = total_posts + 1</code> on insert rather than scanning <code>SELECT COUNT(*) FROM posts WHERE user_id = 123</code>). <em>Rule of restraint: just because every layer can cache does not mean it should—always weigh staleness &amp; invalidation complexity first.</em></li>
+</ol>
+
+<h2 id="queues-kafka-pubsub">8. Queues, Kafka Streams &amp; Realtime PubSub (Pages 48–62)</h2>
+<p>Choose synchronous HTTP when immediate response is expected (loading feeds, login, payments), and decouple long-running or independent background work (VM provisioning taking minutes, video transcoding to <code>360p/480p/720p</code>, auto-caption generation) asynchronously.</p>
+<div class="table-wrapper">
+  <table>
+    <thead>
+      <tr><th>Messaging Paradigm</th><th>Canonical Tools</th><th>Delivery &amp; Ordering Model</th><th>Primary Architectural Problem Solved</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Message Queues (Point-to-Point)</strong></td><td>RabbitMQ, Amazon SQS</td><td>Brokers buffer messages for days, redeliver if a worker crashes before ACK/delete, and assign each message to <strong>one</strong> consumer worker.</td><td>Decouples producers from slow workers (e.g., Notification emails from Order Service; 7-step async Video Auto-Subtitle pipeline).</td></tr>
+      <tr><td><strong>Message Streams (Pub/Sub Log)</strong></td><td>Apache Kafka, AWS Kinesis</td><td><strong>Write once, read by many independent consumer groups!</strong> Messages route by hash key into ordered topic partitions.</td><td>Solves dual-write split-brain (Medium blog publish $\to$ both <code>Search Indexer</code> and <code>Counter++ Service</code> consume safely from one commit log!).</td></tr>
+      <tr><td><strong>Realtime Push PubSub</strong></td><td>Redis PubSub</td><td>Server actively pushes events to connected subscribers immediately without polling lag (zero persistence across offline disconnects).</td><td>Sub-millisecond message broadcast &amp; live config pushes across server fleets. Trade-off: fast floods can overwhelm slow subscribers.</td></tr>
+    </tbody>
+  </table>
+</div>
+<p><strong>Critical Kafka Scaling Constraint:</strong> Ordering guarantees apply strictly <em>within</em> a single partition (not across partitions), and parallel consumer scale inside any one consumer group is strictly capped at <strong><code>#consumers &lt;= #partitions</code></strong>—extra idle consumers receive zero messages!</p>
+
+<h2 id="load-balancers-circuit-breakers">9. Load Balancers &amp; Circuit Breakers (Pages 63–70)</h2>
+<h3>Load Balancers</h3>
+<p>A Load Balancer exposes a single static IP or DNS name (<code>auth.example.com</code>) hiding backend server churn from callers (<code>client -> LB -> pick healthy server -> return response</code>). Scaling behind an LB turns three <code>100 RPM</code> boxes into <code>300 RPM</code> seamlessly and shifts load immediately onto healthy siblings if <code>S2</code> crashes.</p>
+<ul>
+  <li><strong>Round Robin &amp; Weighted Round Robin:</strong> Sequential cyclic distribution for uniform instances vs. proportional weight tokens for heterogeneous hardware specs.</li>
+  <li><strong>Least Connections:</strong> Routes to the server holding the fewest active sockets—essential when request durations vary widely (<code>analytics</code>).</li>
+  <li><strong>Hash-Based Routing:</strong> Deterministic shard selection via hash of <code>IP</code>, <code>user_id</code>, or <code>URL</code> to preserve cache locality.</li>
+</ul>
+
+<h3>Circuit Breakers (Preventing Cascading Failures)</h3>
+<p>Suppose <code>Feed Service</code> reads <code>Recommendation</code> and <code>Trending</code>, both of which call <code>Profile Service</code> and <code>Post Service</code>. If <code>Profile DB</code> saturates and slows down, blocked threads exhaust upstream services transitively until the entire product hangs or collapses! Store per-service breaker health states in a centralized DB cached locally (updated over Redis PubSub or background sync): once error/timeout thresholds trip, callers short-circuit immediately with degraded fallbacks instead of hammering the crippled dependency.</p>
+
+<h2 id="redundancy-leader-election">10. Data Redundancy &amp; Leader Election Auto-Recovery (Pages 71–76)</h2>
+<ul>
+  <li><strong>Stateless APIs vs. Stateful DBs:</strong> Crashing an API host is harmless (spin up another behind the LB). Losing a DB host or disk without redundancy causes immediate outages and permanent data loss. Implement redundancy at row, table, DB, or cross-region levels via <strong>daily incremental + weekly full snapshots archived cross-region</strong> alongside continuous sync/async standby replicas ready for instant promotion.</li>
+  <li><strong>Leader Election (Solving the Orchestrator Paradox):</strong> An orchestrator replaces dead backend API servers automatically—but who monitors and restarts a crashed orchestrator without creating an infinite chain of orchestrators? Run the orchestrator as a <strong>Leader-Follower cluster</strong>: worker orchestrator nodes ping backend servers, the Leader orchestrator monitors workers and respawns failed ones, and if workers detect Leader silence, they execute a <strong>Leader Election algorithm</strong> to promote a new active leader automatically with zero human intervention.</li>
+</ul>
+
+<h2 id="protocols-s3-bloom-hashing">11. Protocols, Blob Storage (S3), Bloom Filters &amp; Consistent Hashing (Pages 77–97)</h2>
+<ul>
+  <li><strong>Network Protocols (<code>TCP / HTTP 1.1 / WebSockets</code>):</strong> 99.99% of backend traffic runs on TCP (3-way setup handshake, 2-way teardown, remaining open until interrupted/closed) or UDP. HTTP is simply a text wire format over TCP (<code>HTTP 1.1</code> adds <code>Connection: Keep-alive</code> to avoid recreating TCP sockets per call). Use <strong>WebSockets</strong> whenever the server must push low-latency updates to clients bidirectionally (<code>live chat</code>, <code>stream likes</code>, <code>stock ticks</code>).</li>
+  <li><strong>Blob Storage &amp; Amazon S3:</strong> Storing uploads on local web-server disk paths (<code>/home/arpit/www/static/a.txt</code>) breaks horizontal scaling because Server 2 lacks Server 1’s disk. Offload opaque binaries (images, video, DB backups, CSV exports, logs) into globally reachable namespaces (<code>s3://insta-images/user123/72896.png</code>) keeping compute tiers 100% stateless. Trade-off: S3 offers ultra-cheap durable storage, but high read latency—keep latency-critical hot reads on SSD/NVMe or RAM caches, not raw S3.</li>
+  <li><strong>Bloom Filters (Space-Efficient Membership):</strong> Checking whether an Instagram user already watched reel <code>p1024</code> against massive per-user sets consumes huge RAM. A compact bit array (<code>apple, ball, cat -> bit indices via f(x) mod N</code>) exploits append-only history: if any probed bit equals <code>0</code>, the item is <strong>100% definitely absent</strong>; if <code>1</code>, it <em>may</em> exist (bounded false-positive rate rises as keys grow—size generously upfront or rebuild periodically; Redis ships native Bloom Filter support).</li>
+  <li><strong>Consistent Hashing (<code>[0, 2^128-1]</code> Ring):</strong> Modulo hash routing (<code>SHA-256(token) % 3 -> % 2</code>) works seamlessly for <em>stateless</em> API Load Balancers, <strong>but fails catastrophically for stateful storage nodes</strong> because changing node count remaps nearly every key! Modeling nodes &amp; keys on a cyclic hash ring (<code>[0..15]</code> example: <code>Node 0 @ slot 3</code>, <code>Node 2 @ slot 8</code>, <code>Node 1 @ slot 12</code>; add <code>Node 3 @ slot 1</code> moves strictly <code>(12, 1]</code> off <code>Node 0</code>) bounds data transfer solely to adjacent arcs. Implement cleanly in production via <strong>two sorted arrays + Binary Search</strong>.</li>
+</ul>
+
+<h2 id="big-data-processing">12. Introduction to Big Data Processing (Pages 98–103)</h2>
+<p>When datasets grow from <code>1 TB</code> to <code>100 TB+</code> (exceeding one machine’s memory/CPU cores), split-compute-merge architecture replaces single-host scripts:</p>
+<div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+  Job["Submit Job (e.g. 100 TB Word Frequency)"] --> Coord["Cluster Coordinator"]
+  Coord -->|"Partition 1..N"| W1["Worker 1"]
+  Coord -->|"Partition"| W2["Worker 2"]
+  Coord -->|"Partition"| W3["Worker 3"]
+  W1 & W2 & W3 -->|"Partial Counts"| Coord -->|"Final Merge"| Out["Aggregated Result"]
+  </div>
+  <div class="diagram-caption">Figure 12.1: Big Data divide-and-conquer execution—coordinator handles retries, recovery, partitioning, and cleanup while engineers write business logic.</div>
+</div>
+<ul>
+  <li><strong>Batch ETL &amp; Warehousing (<code>Apache Spark</code>):</strong> Joins massive isolated operational tables (<code>Users DB + Orders DB + Payments DB + Logistics DB</code>) cleanly across commodity clusters and loads normalized analytics into AWS Redshift.</li>
+  <li><strong>Realtime Stream Enrichment (<code>Kafka + Spark / Flink</code>):</strong> Consumes live event streams (e.g., Kafka topic <code>BLOG_PUBLISHED</code> carrying <code>&lt;user_id, blog_id&gt;</code>), enriches payloads concurrently against <code>Users DB</code> (<code>{name, email, bio}</code>), and sinks enriched JSON documents into Elasticsearch in near real time—handling machine crashes, retries, and resource cleanup automatically under the hood.</li>
+</ul>
       </article>
 
       <aside class="toc-sidebar">
         <div class="toc-title">Table of Contents</div>
         <ul class="toc-list">
-          
 <li><a href="#what-is">1. What is System Design?</a></li>
-<li><a href="#framework">2. Structured 5-Step Framework</a></li>
-<li><a href="#rdbms-nosql">3. Relational vs NoSQL Databases</a></li>
-<li><a href="#db-scaling">4. Database Scaling Techniques</a></li>
-<li class="toc-sub"><a href="#vertical">4.1 Vertical Scaling</a></li>
-<li class="toc-sub"><a href="#replication">4.2 Read Replication</a></li>
-<li class="toc-sub"><a href="#sharding">4.3 Database Sharding</a></li>
-<li><a href="#caching">5. Caching Strategies & Eviction</a></li>
-<li><a href="#load-balancers">6. Load Balancers (L4 vs L7)</a></li>
-<li><a href="#circuit-breaker">7. Circuit Breakers</a></li>
-<li><a href="#consistent-hashing">8. Consistent Hashing & Ring</a></li>
-
+<li><a href="#approach-good-system">2. Approach &amp; Good System Criteria</a></li>
+<li><a href="#relational-acid">3. Relational Databases &amp; ACID</a></li>
+<li><a href="#isolation-levels">4. Database Isolation Levels</a></li>
+<li><a href="#db-scaling">5. Replication, Sharding &amp; Partitioning</a></li>
+<li><a href="#nosql-picking-db">6. Non-Relational DBs &amp; Selection Guide</a></li>
+<li><a href="#caching-strategies">7. Caching Patterns, Scaling &amp; Tiers</a></li>
+<li><a href="#queues-kafka-pubsub">8. Queues, Kafka Streams &amp; PubSub</a></li>
+<li><a href="#load-balancers-circuit-breakers">9. Load Balancers &amp; Circuit Breakers</a></li>
+<li><a href="#redundancy-leader-election">10. Redundancy, Backups &amp; Leader Election</a></li>
+<li><a href="#protocols-s3-bloom-hashing">11. TCP/HTTP/WS, S3, Bloom &amp; Hashing</a></li>
+<li><a href="#big-data-processing">12. Big Data Processing (Spark &amp; Flink)</a></li>
         </ul>
       </aside>
     </div>
