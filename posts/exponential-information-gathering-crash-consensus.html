@@ -105,7 +105,7 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Core Architectural Takeaway: Knowledge Provenance Over Flat Information Sets</div>
-          <p>While the <strong>FloodSet algorithm</strong> solves distributed crash consensus by unioning values into a flat set, it discards <em>provenance</em>—the chain of custody detailing <strong>who reported what to whom</strong>. The <strong>Exponential Information Gathering (EIG) algorithm</strong>, pioneered by Lynch, Fischer, and Moses, structures distributed knowledge into an <strong>attribution tree</strong> of depth $f + 1$. Each tree node represents an explicit transmission path. By preserving the exact causal trail of message transit, surviving nodes detect exactly when and where a process died mid-broadcast, enabling unanimous bottom-up consensus reduction even in worst-case cascading failure cascades.</p>
+          <p>While the <strong>FloodSet algorithm</strong> solves distributed crash consensus by unioning values into a flat set, it discards <em>provenance</em>—the chain of custody detailing <strong>who reported what to whom</strong>. The <strong>Exponential Information Gathering (EIG) algorithm</strong>, pioneered by Lynch, Fischer, and Moses, structures distributed knowledge into an <strong>attribution tree</strong> of depth $f + 1$. Each tree node represents an explicit transmission path. By preserving the exact causal trail of message transit, surviving nodes detect exactly when and where a process died mid-broadcast, enabling unanimous bottom-up consensus reduction, even in the worst case where failures cascade across rounds.</p>
         </div>
 
         <h2 id="the-crash-consensus-challenge">1. The Crash Consensus Challenge &amp; Asymmetric Partitions</h2>
@@ -121,6 +121,19 @@
         <div class="callout callout-warning">
           <div class="callout-title">⚠️ The Hazard of Asymmetric Crash Observation</div>
           <p>Suppose $p_1$ crashes midway through Round 1 while sending $v_1 = 1$. Nodes $p_2, p_3$ receive $1$, but nodes $p_4, p_5$ receive nothing ($\bot$). If processes were to decide immediately at the end of Round 1, $p_2, p_3$ would see $\{0, 1\}$ while $p_4, p_5$ would see $\{0\}$. If decisions are made on local observations alone, agreement is violated. Overcoming this requires propagating not just values, but <em>who witnessed those values</em>.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Synchronous system:</strong> processes act in lockstep rounds. Each round has a known time limit, so a message that does not arrive within its round is treated as a crash.</li>
+            <li><strong>Crash-stop fault:</strong> a process stops permanently and never sends again. It never sends a wrong value.</li>
+            <li><strong>Byzantine fault:</strong> a process can behave arbitrarily, including sending conflicting values on purpose.</li>
+            <li><strong>⊥ (bottom):</strong> a placeholder meaning that no value was received.</li>
+            <li><strong>FloodSet:</strong> a simpler protocol in which every process repeatedly sends the set of values it has seen to all others, for f + 1 rounds.</li>
+            <li><strong>PBFT (Practical Byzantine Fault Tolerance) and Tendermint:</strong> well-known protocols that tolerate Byzantine faults.</li>
+            <li><strong>Origin:</strong> the Byzantine version of this idea is attributed to Pease, Shostak and Lamport (1980). Lynch's textbook <em>Distributed Algorithms</em> covers the crash-model version in section 6.2.3. Source: <a href="https://cs.yale.edu/homes/aspnes/pinewiki/SynchronousAgreement.html" target="_blank" rel="noopener">Yale lecture notes on synchronous agreement</a>.</li>
+          </ul>
         </div>
 
         <h2 id="the-eig-tree-architecture">2. The EIG Tree Data Structure</h2>
@@ -194,7 +207,7 @@
         </div>
 
         <h2 id="step-by-step-algorithm">3. Step-by-Step EIG Protocol Execution</h2>
-        <p>The EIG protocol operates across strictly synchronous rounds $r = 1, 2, \dots, f + 1$, followed by a local bottom-up tree evaluation step:</p>
+        <p>The EIG protocol operates across synchronous rounds $r = 1, 2, \dots, f + 1$, followed by a local bottom-up tree evaluation step:</p>
 
         <h3>Round 1: Initial State Broadcast</h3>
         <ol>
@@ -324,7 +337,7 @@ class EIGCrashConsensusNode:
 
         <h3>Proof Sketch by the Pigeonhole Principle</h3>
         <ol>
-          <li><strong>The Existence of a Clean Round:</strong> A process can crash at most once. If up to $f$ processes crash across $f + 1$ rounds of execution, by the <em>Pigeonhole Principle</em>, there must exist at least one round $k \in \{1, 2, \dots, f + 1\}$ in which <strong>zero processes crash</strong>. This round $k$ is designated as the <em>Clean Round</em>.</li>
+          <li><strong>The Existence of a Clean Round:</strong> A process can crash at most once. If up to $f$ processes crash across $f + 1$ rounds of execution, by the <em>Pigeonhole Principle</em> (a counting rule: f crashes cannot fill f + 1 rounds), there must exist at least one round $k \in \{1, 2, \dots, f + 1\}$ in which <strong>zero processes crash</strong>. This round $k$ is designated as the <em>Clean Round</em>.</li>
           <li><strong>Identical Level $k$ Broadcasts:</strong> In clean round $k$, every process that is alive at the start of round $k$ successfully transmits its level $k-1$ tree contents to <em>all</em> other living processes. No messages are lost or dropped.</li>
           <li><strong>Knowledge Synchronization:</strong> Consequently, for every path $\alpha$ of length $k$, every non-faulty process $p_i$ and $p_j$ records identical values:
             $$val_i(\alpha) = val_j(\alpha)$$
@@ -350,9 +363,9 @@ class EIGCrashConsensusNode:
             <tbody>
               <tr>
                 <td><strong>Rounds to Decision</strong></td>
-                <td>$f + 1$ rounds (Strictly optimal)</td>
-                <td>$f + 1$ rounds (Strictly optimal)</td>
-                <td>1–2 RTTs typical; unbounded worst-case</td>
+                <td>$f + 1$ rounds (optimal)</td>
+                <td>$f + 1$ rounds (optimal)</td>
+                <td>1–2 round-trip times (RTTs) typical; unbounded worst-case</td>
               </tr>
               <tr>
                 <td><strong>Tree / State Size</strong></td>
@@ -368,9 +381,9 @@ class EIGCrashConsensusNode:
               </tr>
               <tr>
                 <td><strong>Byzantine Generalizability</strong></td>
-                <td><strong>Yes</strong> (Direct foundation for $3f+1$ BA)</td>
-                <td><strong>No</strong> (Easily poisoned by arbitrary lies)</td>
-                <td>Requires PBFT / Tendermint</td>
+                <td><strong>Yes</strong> (direct foundation for Byzantine agreement, which needs $3f+1$ nodes)</td>
+                <td><strong>No</strong> (easily poisoned by arbitrary lies)</td>
+                <td>Requires a Byzantine protocol such as PBFT or Tendermint</td>
               </tr>
             </tbody>
           </table>
@@ -378,7 +391,7 @@ class EIGCrashConsensusNode:
 
         <h2 id="engineering-takeaways">8. Systems Engineering Takeaways</h2>
         <ol>
-          <li><strong>EIG is a Theoretical Blueprint:</strong> While the $O(n^{f+1})$ message size makes EIG impractical for raw production storage systems compared to FloodSet or Paxos, its strict path attribution is the indispensable foundation for proving <strong>Byzantine Agreement</strong>.</li>
+          <li><strong>EIG is a Theoretical Blueprint:</strong> While the $O(n^{f+1})$ tree size makes EIG impractical for raw production storage systems compared to FloodSet or Paxos, its path attribution is the indispensable foundation for proving <strong>Byzantine Agreement</strong>.</li>
           <li><strong>Lower Bound Irreducibility:</strong> No deterministic consensus algorithm can guarantee agreement under $f$ crash faults in fewer than $f+1$ rounds in synchronous networks. Whether using lightweight FloodSet or attribution-rich EIG, systems must pay the $f+1$ round latency penalty.</li>
           <li><strong>Bridging to Byzantine Faults:</strong> In a crash model, a node cannot lie—it can only withhold messages ($\bot$). In the Byzantine model, nodes can actively lie and send conflicting values. Because EIG records <em>who told what</em>, it allows recursive majority voting to filter out traitors, which flat sets cannot do.</li>
         </ol>

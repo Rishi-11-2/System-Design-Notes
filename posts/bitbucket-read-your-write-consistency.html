@@ -101,8 +101,12 @@
           <li>All read queries (<code>SELECT</code>) are routed to the replica fleet, offloading work from the primary.</li>
         </ul>
         <p>
-          However, in production reality, <strong>asynchronous replication lag</strong> (even just 50 to 200 milliseconds) causes devastating user experience bugs. To avoid these bugs, engineers often route all "critical" read queries back to the Primary database. Over time, the Primary becomes saturated with reads, causing CPU spikes, connection pool starvation, and database-wide slowdowns.
+          However, in production reality, <strong>asynchronous replication lag</strong> (even just 50 to 200 milliseconds) causes confusing user experience bugs. To avoid these bugs, engineers often route all "critical" read queries back to the Primary database. Over time, the Primary becomes saturated with reads, causing CPU spikes, connection pool starvation (when no database connection is free for new requests), and database-wide slowdowns.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: replication lag and the WAL</div>
+          <p>The Primary records every change in its Write-Ahead Log (WAL), a sequential log of changes. Replicas receive those log records and replay them in order. <strong>Replication lag</strong> is the delay between a commit on the Primary and the moment the replica has replayed it. Synchronous replication removes the lag by making the Primary wait for replicas to confirm each commit, but every write then becomes slower.</p>
+        </div>
       </section>
 
       <section id="read-your-writes-anomaly">
@@ -127,10 +131,10 @@ sequenceDiagram
     Note over Primary,Replica: WAL Streaming in flight... (150ms lag)
     Dev->>Web: 5. Page Auto-Refreshes / Fetches Comment List (t = 20ms)
     Web->>Replica: 6. SELECT * FROM pr_comments WHERE pr_id = 42
-    Note over Replica: Replica has NOT replayed the comment yet!
+    Note over Replica: Replica has NOT replayed the comment yet
     Replica-->>Web: 7. Returns empty list / missing comment
-    Web-->>Dev: 8. Renders page without the comment!
-    Note over Dev: Developer panics: "Did my comment post fail?!"
+    Web-->>Dev: 8. Renders page without the comment
+    Note over Dev: Developer worries that the comment was lost
           </pre>
         </div>
 
@@ -161,12 +165,12 @@ sequenceDiagram
             <tr>
               <td><strong>Time-Based Sticky Routing</strong></td>
               <td>After any write, force all reads from that user to hit Primary for $N$ seconds (e.g. 10s).</td>
-              <td>Overloads the Primary! Active developers who commit code frequently end up having 100% of their reads pinned to the Primary, defeating replication offload.</td>
+              <td>Overloads the Primary. Active developers who commit code frequently end up having 100% of their reads pinned to the Primary, defeating replication offload.</td>
             </tr>
             <tr>
               <td><strong>Route Everything to Primary</strong></td>
               <td>Primary handles all writes and all sensitive reads.</td>
-              <td>Primary CPU hits 100% saturation; catastrophic database failure during peak traffic.</td>
+              <td>Primary CPU hits 100% saturation, which can cause a serious database failure during peak traffic.</td>
             </tr>
           </tbody>
         </table>
@@ -178,18 +182,18 @@ sequenceDiagram
           Bitbucket solved this elegantly by grounding routing in the physical mechanics of the PostgreSQL engine: <strong>Log Sequence Numbers (LSNs)</strong>.
         </p>
         <p>
-          In PostgreSQL, every database modification appends a record to the <strong>Write-Ahead Log (WAL)</strong>. The position in the WAL is represented as a monotonically increasing 64-bit integer called the <strong>Log Sequence Number (LSN)</strong> (e.g. <code>16/B374D848</code>).
+          In PostgreSQL, every database modification appends a record to the <strong>Write-Ahead Log (WAL)</strong>. The position in the WAL is represented as a 64-bit integer that only ever increases (monotonically increasing), called the <strong>Log Sequence Number (LSN)</strong> (e.g. <code>16/B374D848</code>).
         </p>
 
         <div class="note-box alert alert-success">
           <strong>The Mathematical Invariant:</strong>
           Let $\text{LSN}_{\text{write}}$ be the WAL position generated when User $U$ commits a write on the Primary.
           Let $\text{LSN}_{\text{replay}}^{(R)}$ be the current WAL position successfully replayed by Read Replica $R$.
-          $$\text{If } \text{LSN}_{\text{replay}}^{(R)} \ge \text{LSN}_{\text{write}} \implies \text{Replica } R \text{ is GUARANTEED to have User } U\text{'s write!}$$
+          $$\text{If } \text{LSN}_{\text{replay}}^{(R)} \ge \text{LSN}_{\text{write}} \implies \text{Replica } R \text{ is GUARANTEED to have User } U\text{'s write.}$$
         </div>
 
         <p>
-          If $\text{LSN}_{\text{replay}}^{(R)} \ge \text{LSN}_{\text{write}}$, the query can safely execute against Replica $R$ with <strong>100% mathematical guarantee of read-your-writes consistency</strong>, without touching the Primary!
+          If $\text{LSN}_{\text{replay}}^{(R)} \ge \text{LSN}_{\text{write}}$, the query can run against Replica $R$ and still see the user's write, which gives <strong>read-your-writes consistency</strong> without touching the Primary. This works because WAL is replayed in order. Once a replica has replayed up to a given position, every earlier change is already applied.
         </p>
       </section>
 
@@ -206,7 +210,7 @@ flowchart TD
         USER[User Browser / Git Client]
     end
 
-    subgraph "Application & Routing Layer"
+    subgraph "Application and Routing Layer"
         ROUTER[Smart Database Router]
         COOKIE[(Client Cookie / Token: last_written_lsn)]
     end
@@ -225,7 +229,7 @@ flowchart TD
 
     USER -->|5. Subsequent Read + Pass LSN Cookie| ROUTER
     ROUTER -->|6. Poll pg_last_wal_replay_lsn| R1 & R2 & R3
-    ROUTER -->|7. Replica 2 has replayed >= LSN!| R2
+    ROUTER -->|7. Replica 2 has replayed past the LSN| R2
     R2 -->|8. Fresh Data Returned| USER
           </pre>
         </div>
@@ -258,7 +262,7 @@ flowchart TD
         <ul>
           <li><strong>Replica Selection:</strong> The router maintains real-time telemetry on the replay LSN of all replicas. It immediately selects a replica whose $\text{LSN}_{\text{replay}} \ge \text{LSN}_{\text{user}}$.</li>
           <li><strong>Micro-Wait / Catch-up:</strong> If all replicas lag by a few milliseconds, the router can optionally wait up to a configurable threshold (e.g. 50 ms) for the closest replica to catch up before falling back.</li>
-          <li><strong>Graceful Fallback to Primary:</strong> If no replica catches up within the safety window (due to a network partition or heavy DDL lock), the router routes the query to the Primary database as a safe fallback.</li>
+          <li><strong>Graceful Fallback to Primary:</strong> If no replica catches up within the safety window (due to a network partition or a heavy lock from a schema change, known as DDL for data definition language), the router routes the query to the Primary database as a safe fallback.</li>
           <li><strong>Token Expiration:</strong> The user's LSN token is given a short TTL (e.g. 10 to 30 seconds). Once replication has undeniably surpassed that LSN everywhere, the token is discarded and the user resumes normal round-robin read balancing.</li>
         </ul>
       </section>
@@ -289,7 +293,7 @@ flowchart TD
               <td><strong>Read-Your-Writes Inconsistencies</strong></td>
               <td>Frequent customer reports of "missing data"</td>
               <td><strong>Zero reported consistency anomalies</strong></td>
-              <td>Mathematically guaranteed causal consistency</td>
+              <td>Guaranteed by the LSN check</td>
             </tr>
             <tr>
               <td><strong>Replica Utilization</strong></td>
@@ -310,8 +314,8 @@ flowchart TD
       <section id="engineering-verdict">
         <h2>8. First-Principles Summary &amp; Design Lessons</h2>
         <ul>
-          <li><strong>Ground Routing in Storage Engine Primitives:</strong> Never guess replication state with arbitrary timers or thread sleeps. Databases already track write order with physical precision (Postgres LSNs, MySQL GTIDs, MongoDB cluster times).</li>
-          <li><strong>Causal Consistency at Low Cost:</strong> Full serializability across distributed replicas is expensive, but <em>Read-Your-Writes (Causal) consistency</em> can be achieved almost for free by passing transaction progress tokens to clients.</li>
+          <li><strong>Ground Routing in Storage Engine Primitives:</strong> Never guess replication state with arbitrary timers or thread sleeps. Databases already track write order with physical precision (Postgres LSNs, MySQL GTIDs (global transaction identifiers), MongoDB cluster times).</li>
+          <li><strong>Causal Consistency at Low Cost:</strong> Full serializability across distributed replicas is expensive, but <em>Read-Your-Writes (Causal) consistency</em> can be achieved almost for free by passing transaction progress tokens to clients. Read-your-writes is the narrowest form of causal consistency: a user always sees their own earlier writes.</li>
           <li><strong>Session-Scoped Tokens Preserve Scalability:</strong> Storing the user's latest write LSN in a lightweight client cookie or header prevents global state coordination, letting stateless routers make instant local decisions.</li>
         </ul>
       </section>

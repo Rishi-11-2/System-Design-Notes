@@ -97,7 +97,7 @@
       <section id="the-prashant-dilemma">
         <h2>1. The "Prashant" Dilemma</h2>
         <p>In consumer search engines—particularly in hyperscale food delivery platforms (such as Swiggy or Zomato) and e-commerce portals—search systems regularly encounter a frustrating phenomenon: users input terms that represent cultural memes, trending slang, or phonetically mutated colloquialisms, yet expect accurate real-world catalog results.</p>
-        <p>A classic production incident occurred when viral social media trends drove thousands of users to search for the proper Indian name <code>"Prashant"</code> while intending to order a buttery French pastry: a <strong>croissant</strong>. A naive or classical search engine returns a catastrophic zero-result response (<code>HTTP 200 OK: { "hits": 0, "results": [] }</code>), translating directly to abandoned checkout funnels and lost Gross Merchandise Value (GMV).</p>
+        <p>A classic production incident occurred when viral social media trends drove thousands of users to search for the proper Indian name <code>"Prashant"</code> while intending to order a buttery French pastry: a <strong>croissant</strong>. A naive or classical search engine returns a zero-result response (<code>HTTP 200 OK: { "hits": 0, "results": [] }</code>), translating directly to abandoned checkout funnels and lost Gross Merchandise Value (GMV).</p>
         
         <div class="note-box">
           <strong>The Core Search Engineering Question:</strong> Why do standard text retrieval systems—whether based on exact token matching (BM25), phonetic encodings (Soundex/Metaphone), or state-of-the-art dense semantic vectors (BERT)—completely fail on this query, and what architecture reliably bridges colloquial intent with catalog ground truth?
@@ -106,7 +106,7 @@
 
       <section id="lexical-search-limits">
         <h2>2. Lexical Search &amp; Inverted Indexes</h2>
-        <p>Traditional search engines like Elasticsearch, OpenSearch, and Apache Solr rely on <strong>lexical inverted indexes</strong>. During document ingestion, text fields are analyzed: split into tokens, lowercased, stripped of punctuation, and optionally stemmed via the Porter or Snowball stemmer.</p>
+        <p>Traditional search engines like Elasticsearch, OpenSearch, and Apache Solr rely on <strong>lexical inverted indexes</strong>. An inverted index is a lookup table that maps each word to the list of documents containing it. During document ingestion, text fields are analyzed: split into tokens, lowercased, stripped of punctuation, and optionally stemmed. Stemming reduces a word to a root form, so "running" and "runs" both become "run". The Porter and Snowball stemmers are two common ways to do this.</p>
 
         <p>At query time, the search engine computes term overlap using the industry standard <strong>Okapi BM25</strong> scoring algorithm:</p>
 
@@ -116,10 +116,22 @@
 
         $$\text{IDF}(q_i) = \ln \left( \frac{N - n(q_i) + 0.5}{n(q_i) + 0.5} + 1 \right)$$
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading the BM25 formula</div>
+          <ul>
+            <li><strong>$q_i$</strong> is the i-th word of the query, and $Q$ is the whole query.</li>
+            <li><strong>$f(q_i, D)$</strong> is how many times the word $q_i$ appears in document $D$.</li>
+            <li><strong>$|D|$</strong> is the length of document $D$ in words, and <strong>avgdl</strong> is the average document length in the collection.</li>
+            <li><strong>$N$</strong> is the total number of documents, and <strong>$n(q_i)$</strong> is how many of them contain $q_i$. Rare words therefore get a higher IDF weight.</li>
+            <li><strong>$k_1$</strong> and <strong>$b$</strong> are tuning constants. $k_1$ controls how quickly repeated words stop adding score, and $b$ controls how much long documents are penalized.</li>
+          </ul>
+          <p>In plain terms, a document scores higher when it contains rare query words, contains them often, and is not unusually long.</p>
+        </div>
+
         <h3>Why BM25 Fails on "Prashant" vs "Croissant"</h3>
         <ul>
           <li><strong>Token Disjointness:</strong> The token set for the query is $T_Q = \{\text{"prashant"}\}$, whereas the document catalog contains $T_D = \{\text{"butter"}, \text{"croissant"}, \text{"bakery"}, \text{"pastry"}\}$. The intersection $T_Q \cap T_D = \emptyset$. Since $f(q_i, D) = 0$, the BM25 score is identically $0.00$.</li>
-          <li><strong>Fuzzy Search Limitations:</strong> Standard fuzzy search uses Damerau-Levenshtein distance $d_L(s_1, s_2)$. For $s_1 = \text{"prashant"}$ and $s_2 = \text{"croissant"}$, the edit distance is $d_L = 5$ (substitute P&rarr;C, substitute a&rarr;o, substitute s&rarr;i, insert s, etc.). Production inverted indexes restrict fuzzy expansion to $d_L \le 2$ (via Levenshtein Automata on the term dictionary FST). A distance of 5 would require traversing millions of dictionary permutations, causing combinatorial query timeouts ($O(|\Sigma|^{d_L})$).</li>
+          <li><strong>Fuzzy Search Limitations:</strong> Standard fuzzy search uses Damerau-Levenshtein distance $d_L(s_1, s_2)$, the minimum number of single-letter insertions, deletions, substitutions or swapped neighbours needed to turn one word into the other. For $s_1 = \text{"prashant"}$ and $s_2 = \text{"croissant"}$, the edit distance is $d_L = 4$: substitute P&rarr;C, substitute a&rarr;o, insert i, and substitute h&rarr;s. Production inverted indexes restrict fuzzy expansion to $d_L \le 2$ (via Levenshtein Automata on the term dictionary FST). A distance of 5 would require traversing millions of dictionary permutations, causing combinatorial query timeouts ($O(|\Sigma|^{d_L})$).</li>
         </ul>
       </section>
 
@@ -154,7 +166,7 @@
           </table>
         </div>
 
-        <p>While the trailing consonants map to identical numeric buckets in Soundex ($r=6, s=2, n=5$), Soundex strictly retains the <strong>initial letter</strong> as a prefix filter. Because <code>P</code> $\ne$ <code>C</code>, the hash codes <code>P625</code> and <code>C625</code> never collide. In Double Metaphone, <code>P</code> produces a bilabial stop (<code>P</code>), while <code>C</code> before <code>r</code> produces a velar stop (<code>K</code>). Consequently, phonetic search cannot resolve cultural or colloquial mappings where acoustic features diverge at word boundaries.</p>
+        <p>While the trailing consonants map to identical numeric buckets in Soundex ($r=6, s=2, n=5$), Soundex always keeps the <strong>initial letter</strong> as a prefix filter. Because <code>P</code> $\ne$ <code>C</code>, the hash codes <code>P625</code> and <code>C625</code> never collide. In Double Metaphone, <code>P</code> produces a bilabial stop (<code>P</code>), while <code>C</code> before <code>r</code> produces a velar stop (<code>K</code>). Consequently, phonetic search cannot resolve cultural or colloquial mappings where acoustic features diverge at word boundaries.</p>
       </section>
 
       <section id="semantic-search-limits">
@@ -162,6 +174,11 @@
         <p>Modern neural search systems encode queries and documents into continuous dense vector representations $\vec{v} \in \mathbb{R}^d$ using transformer models (e.g., BERT, Sentence-Transformers, OpenAI <code>text-embedding-3-small</code>). Relevance is measured via cosine similarity:</p>
 
         $$\text{Sim}(\vec{q}, \vec{d}) = \frac{\vec{q} \cdot \vec{d}}{\|\vec{q}\|_2 \|\vec{d}\|_2} = \frac{\sum_{i=1}^d q_i d_i}{\sqrt{\sum_{i=1}^d q_i^2} \sqrt{\sum_{i=1}^d d_i^2}}$$
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading cosine similarity</div>
+          <p>A dense vector is a long list of numbers that stands for the meaning of a text. Cosine similarity measures the angle between two vectors, not their length. A value near 1 means the vectors point the same way (similar meaning). A value near 0 means they are unrelated. The formula above divides the dot product, which is the sum of the products of matching entries, by the lengths of both vectors.</p>
+        </div>
 
         <pre><code class="language-python"># Cosine similarity between embedding vectors in standard language models
 import numpy as np
@@ -173,7 +190,7 @@ sim_prashant_person  = 0.612   # Named entity alignment
 sim_prashant_croissant = 0.083 # Near-orthogonal semantic space!
 </code></pre>
 
-        <p>Because the foundation models are pre-trained on corpora like Common Crawl and Wikipedia, <code>"Prashant"</code> is embedded firmly in the named-entity cluster for Indian male given names, while <code>"Croissant"</code> is located in the culinary/bakery cluster. Their cosine similarity is nearly zero ($0.083$). Unless the model is constantly fine-tuned on real-time search click logs—an expensive, latency-inducing process susceptible to catastrophic forgetting—semantic dense retrieval fails completely.</p>
+        <p>Because the foundation models are pre-trained on corpora like Common Crawl and Wikipedia, <code>"Prashant"</code> is embedded firmly in the named-entity cluster for Indian male given names, while <code>"Croissant"</code> is located in the culinary/bakery cluster. Their cosine similarity is nearly zero ($0.083$). Unless the model is constantly fine-tuned on real-time search click logs—an expensive, latency-inducing process susceptible to forgetting what the model learned earlier—semantic dense retrieval fails completely.</p>
       </section>
 
       <section id="synonymic-expansion-pipeline">
@@ -331,7 +348,7 @@ print(json.dumps(ast, indent=2))
 
         $$S(D, Q) = \max \left( S_{\text{lexical}}(D, \text{"prashant"}), \; \lambda \cdot S_{\text{lexical}}(D, \text{"croissant"}) \right)$$
 
-        <p>where $\lambda \in [0.7, 0.9]$ is the confidence decay factor. This guarantees that if a restaurant actually serves a dish named "Chef Prashant's Special", it ranks highest, but in the absence of an exact hit, "Butter Croissant" seamlessly fulfills user intent.</p>
+        <p>where $\lambda \in [0.7, 0.9]$ is the confidence decay factor. This guarantees that if a restaurant actually serves a dish named "Chef Prashant's Special", it ranks highest, but in the absence of an exact hit, "Butter Croissant" fulfills user intent.</p>
       </section>
 
       <section id="architectural-takeaways">

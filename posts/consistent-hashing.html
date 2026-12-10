@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Consistent Hashing: Implementation from First Principles — System Design Notes</title>
-  <meta name="description" content="Technical guide to Consistent Hashing: The modulo rehashing catastrophe, circular hash ring mechanics, virtual nodes (VNodes), binary search lookups, and production implementations in Cassandra and DynamoDB.">
+  <meta name="description" content="Consistent hashing explained: why modulo hashing breaks when servers change, circular hash ring mechanics, virtual nodes (VNodes), binary search lookups, and production implementations in Cassandra and DynamoDB.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -106,19 +106,19 @@
         
 <div class="callout callout-note">
   <div class="callout-title">📌 Foundational Overview</div>
-  <p>Consistent Hashing is one of the most critical algorithmic building blocks of modern distributed computing. Originally introduced by Karger et al. at MIT in 1997, it provides a deterministic routing mechanism that limits data remapping to strictly $K/N$ keys when cluster topology changes. By mapping servers and keys onto a circular hash ring with virtual nodes (VNodes), it eliminates the catastrophic cache invalidation storms of modulo sharding and forms the operational backbone of Apache Cassandra, Amazon DynamoDB, Akamai, and modern cloud load balancers.</p>
+  <p>Consistent Hashing is one of the most critical algorithmic building blocks of modern distributed computing. Originally introduced by Karger et al. at MIT in 1997, it provides a deterministic routing mechanism that limits data remapping to about $K/N$ keys when cluster topology changes. By mapping servers and keys onto a circular hash ring with virtual nodes (VNodes), it avoids the severe cache invalidation storms of modulo sharding and forms the operational backbone of Apache Cassandra, Amazon DynamoDB, Akamai, and modern cloud load balancers.</p>
 </div>
 
-<h2 id="modulo-hashing-problem">1. The Modulo Hashing Catastrophe &amp; Mathematical Proof</h2>
+<h2 id="modulo-hashing-problem">1. The Modulo Hashing Problem &amp; Mathematical Proof</h2>
 <p>In distributed storage and caching tiers (e.g., Memcached or Redis clusters), data records must be partitioned across $N$ physical machines. The most intuitive routing approach is <strong>Modulo Hashing</strong>: hash the key and take the remainder modulo the server count:</p>
 
 $$\text{server\_index} = \text{hash}(\text{key}) \pmod{N}$$
 
-<p>While modulo hashing distributes keys uniformly under static conditions, it suffers from total structural collapse the moment cluster topology changes.</p>
+<p>While modulo hashing distributes keys uniformly under static conditions, it remaps most keys the moment the cluster size changes.</p>
 
 <h3 id="the-rehashing-proof">Mathematical Proof: The Rehashing Storm</h3>
 <p>Suppose a cluster has $N$ servers. When traffic increases, an operator adds 1 server, bringing the cluster size to $N+1$. For any arbitrary key, its original server index was $\text{hash}(k) \pmod N$, and its new index is $\text{hash}(k) \pmod{N+1}$.</p>
-<p>Because $N$ and $N+1$ are coprime (aside from $N=1$), the Chinese Remainder Theorem guarantees that the remainders align for only a tiny fraction of inputs:</p>
+<p>Two numbers are coprime when they share no common factor. Because $N$ and $N+1$ are always coprime, the two remainders agree for only a small fraction of keys. The estimate below assumes the hash values are spread evenly:</p>
 
 $$\mathbb{P}(\text{hash}(k) \pmod N = \text{hash}(k) \pmod{N+1}) = \frac{1}{N+1}$$
 
@@ -157,7 +157,7 @@ $$\text{Fraction of Remapped Keys} = 1 - \frac{1}{N+1} = \frac{N}{N+1}$$
         <td>$N' = 100$</td>
         <td>Enterprise Scale Up</td>
         <td>$\frac{99}{100} = \mathbf{99.0\%}$</td>
-        <td><strong>99% of total cluster state invalidated</strong> by adding a single host!</td>
+        <td><strong>99% of total cluster state invalidated</strong> by adding a single host.</td>
       </tr>
     </tbody>
   </table>
@@ -169,7 +169,7 @@ $$\text{Fraction of Remapped Keys} = 1 - \frac{1}{N+1} = \frac{N}{N+1}$$
 </div>
 
 <h2 id="hash-ring">2. The Hash Ring &amp; Clockwise Traversal Mechanics</h2>
-<p>Consistent Hashing eliminates this catastrophe by mapping both <strong>servers</strong> and <strong>keys</strong> into the exact same circular coordinate space: the <strong>Hash Ring</strong>.</p>
+<p>Consistent Hashing avoids this problem by mapping both <strong>servers</strong> and <strong>keys</strong> into the exact same circular coordinate space: the <strong>Hash Ring</strong>.</p>
 
 <h3 id="ring-topology">The Circular Identifier Space</h3>
 <p>Consider a standard 32-bit hash function (e.g., MurmurHash3, MD5, or SHA-1 truncated to 32 bits). The function produces output values in the range $[0, 2^{32} - 1]$. Instead of visualizing this range as a linear array, we wrap the line into a circle where the maximum value $2^{32} - 1$ connects back to $0$.</p>
@@ -211,7 +211,7 @@ flowchart TD
 <h3 id="bounded-data-migration">The Bounded Migration Guarantee</h3>
 <p>What happens when a server crashes or a new server is provisioned?</p>
 <ul>
-  <li><strong>Node Crash (Scale Down):</strong> If Node B crashes, only the keys that were previously assigned to Node B (the arc between Node A and Node B) are impacted. Walking clockwise, those keys naturally fall into Node C. Keys belonging to Node A and Node C are completely unaffected!</li>
+  <li><strong>Node Crash (Scale Down):</strong> If Node B crashes, only the keys that were previously assigned to Node B (the arc between Node A and Node B) are impacted. Walking clockwise, those keys naturally fall into Node C. Keys belonging to Node A and Node C are completely unaffected.</li>
   <li><strong>Node Provisioning (Scale Up):</strong> If a new Node D is inserted between Node A and Node B, it only intercepts a fraction of keys that previously mapped to Node B. Nodes A and C experience zero key movement.</li>
 </ul>
 
@@ -219,19 +219,24 @@ flowchart TD
   <div class="callout-title">The Bounded Migration Theorem</div>
   <p>In a cluster with $K$ total keys and $N$ servers, adding or removing a single node results in only:</p>
   $$\text{Migrated Keys} \approx \frac{K}{N}$$
-  <p>Contrast this with Modulo Hashing, which forces $K \cdot \frac{N}{N+1} \approx K$ migrations ($90\% - 99\%$). Consistent Hashing strictly confines data movement to the minimum mathematically possible amount!</p>
+  <p>Contrast this with Modulo Hashing, which forces $K \cdot \frac{N}{N+1} \approx K$ migrations ($90\% - 99\%$). Consistent Hashing keeps data movement close to the minimum possible amount.</p>
 </div>
 
 <h2 id="virtual-nodes">3. Handling Data Skew: Virtual Nodes (VNodes) &amp; Weighting</h2>
 <p>While the basic hash ring model is theoretically elegant, a naive implementation exhibits a severe physical flaw in production: <strong>Non-Uniform Token Distribution</strong>.</p>
 
 <h3 id="the-skew-problem">The Skew &amp; Hotspot Dilemma</h3>
-<p>Uniform random hash functions (like MD5 or Murmur3) distribute outputs across the $[0, 2^{32}-1]$ space independently. However, by the Birthday Paradox and Poisson point process statistics, placing a small number of physical nodes (e.g., $N = 4$ or $N = 10$) on a circle results in highly irregular arc lengths:</p>
+<p>Uniform random hash functions (like MD5 or Murmur3) distribute outputs across the $[0, 2^{32}-1]$ space independently. However, by the Birthday Paradox and Poisson point process statistics (see the callout below), placing a small number of physical nodes (e.g., $N = 4$ or $N = 10$) on a circle results in highly irregular arc lengths:</p>
 <ul>
   <li>Two servers may hash to coordinates that are adjacent, separated by only a $5^\circ$ arc.</li>
   <li>Another server may have no predecessor for a massive $180^\circ$ arc.</li>
-  <li>The server following the $180^\circ$ arc owns <strong>50% of the entire cluster's data and traffic</strong>! It burns out under memory pressure and CPU saturation, while the adjacent nodes sit completely idle.</li>
+  <li>The server following the $180^\circ$ arc owns <strong>50% of the entire cluster's data and traffic</strong>. It burns out under memory pressure and CPU saturation, while the adjacent nodes sit completely idle.</li>
 </ul>
+
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: why random placement clumps</div>
+  <p>A hash function places each server at a pseudo-random point on the ring. Random points do not spread out evenly. Some land close together and leave other gaps large. The Birthday Paradox explains why collisions and near-collisions appear sooner than intuition suggests. A Poisson point process is the standard model for points placed independently at random. In that model, the gaps between neighbouring points vary a lot. A <em>hotspot</em> is a server that receives far more load than its peers, usually because it owns one of those large arcs.</p>
+</div>
 
 <div class="diagram-wrapper">
   <div class="mermaid">
@@ -239,7 +244,7 @@ flowchart TD
   subgraph PhysicalTokens["Physical Servers Clustered (Severe Imbalance)"]
     P_A["Node A (Arc: 15%)"]
     P_B["Node B (Arc: 10%)"]
-    P_C["Node C (Arc: 75% - HOTSPOT CRASH!)"]
+    P_C["Node C (Arc: 75% - HOTSPOT, may crash)"]
   end
 
   subgraph VNodeSolution["Virtual Nodes Solution (150+ Tokens per Server)"]
@@ -264,7 +269,7 @@ flowchart TD
 
 $$\sigma \propto \frac{1}{\sqrt{V}}$$
 
-<p>In production systems (e.g., Apache Cassandra), setting $V = 128 \text{ to } 256$ virtual nodes per physical host guarantees that the load variance across servers remains strictly within <strong>$\pm 3\%$ to $5\%$ of the mean</strong>, completely eliminating hotspots.</p>
+<p>In production systems (e.g., Apache Cassandra), setting $V = 128 \text{ to } 256$ virtual nodes per physical host keeps the load variance across servers within <strong>$\pm 3\%$ to $5\%$ of the mean</strong>, which greatly reduces hotspots. Note that Cassandra's own default is lower; see the table in section 6.</p>
 
 <h3 id="heterogeneous-hardware-weighting">Heterogeneous Server Weighting</h3>
 <p>Virtual nodes also solve the challenge of heterogeneous hardware fleets:</p>
@@ -368,7 +373,7 @@ class ConsistentHashRing:
         return self.vnode_to_node[self.ring[idx]]</code></pre>
 
 <h2 id="replication-and-fault-tolerance">5. Replication, Quorum &amp; Fault Tolerance on the Ring</h2>
-<p>In mission-critical databases, storing a key on only a single server creates a single point of failure (SPOF). Consistent hashing naturally extends to support <strong>$N$-way Replication</strong>:</p>
+<p>In mission-critical databases, storing a key on only a single server creates a single point of failure (SPOF), meaning one machine whose loss makes the data unavailable. Consistent hashing naturally extends to support <strong>replication</strong> across $R$ machines, where $R$ is the replication factor. A <strong>quorum</strong> is the minimum number of replicas that must respond before a read or write counts as successful:</p>
 
 <div class="diagram-wrapper">
   <div class="mermaid">
@@ -412,7 +417,7 @@ flowchart TD
       <tr>
         <td><strong>Apache Cassandra</strong></td>
         <td><code>Murmur3Partitioner</code> (Range: $-2^{63} \text{ to } 2^{63}-1$)</td>
-        <td>Configurable VNodes (default 128 per node via <code>num_tokens</code>).</td>
+        <td>Configurable VNodes (default 16 per node via <code>num_tokens</code> in Cassandra 4.0 and later; the default was 256 in earlier versions).</td>
         <td>Row partitions are defined by the partition key hash. Range scans across nodes are non-trivial because rows are randomized across the ring.</td>
       </tr>
       <tr>
@@ -452,8 +457,8 @@ flowchart TD
     <tbody>
       <tr>
         <td><strong>Data Migration on Scale</strong></td>
-        <td>$\frac{N}{N+1} \approx 90\% - 99\%$ (Catastrophic)</td>
-        <td>$\frac{1}{N}$ (Strictly bounded)</td>
+        <td>$\frac{N}{N+1} \approx 90\% - 99\%$ (severe)</td>
+        <td>$\frac{1}{N}$ (bounded)</td>
         <td>$\frac{1}{N}$ (Uniformly distributed across all peers)</td>
       </tr>
       <tr>
@@ -492,7 +497,7 @@ flowchart TD
       <aside class="toc-sidebar">
         <div class="toc-title">Table of Contents</div>
         <ul class="toc-list">
-          <li><a href="#modulo-hashing-problem">1. Modulo Hashing Catastrophe</a></li>
+          <li><a href="#modulo-hashing-problem">1. Modulo Hashing Problem</a></li>
           <li><a href="#hash-ring">2. The Hash Ring &amp; Routing</a></li>
           <li><a href="#virtual-nodes">3. Handling Skew: Virtual Nodes</a></li>
           <li><a href="#implementation-data-structures">4. Data Structures &amp; Code</a></li>

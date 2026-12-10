@@ -103,7 +103,7 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Algorithmic Takeaway: Decentralized Optimization via Fragment Merging</div>
-          <p>Constructing a Minimum Spanning Tree (MST) in a decentralized network is one of the crowning achievements of distributed computing theory. Centralized algorithms (Prim, Kruskal) require global edge queues, making them impossible to run directly on distributed hardware. In 1983, Robert Gallager, Pierre Humblet, and Philip Spira published the <strong>GHS Algorithm</strong> (awarded the Edsger W. Dijkstra Prize). GHS operates through autonomous, growing subtrees called <strong>Fragments</strong>. By iteratively identifying their <strong>Minimum Weight Outgoing Edge (MWOE)</strong> and merging across fragment levels ($0, 1, \dots, \log |V|$), GHS constructs the optimal global MST using only $\mathcal{O}(|V| \log |V| + |E|)$ messages, providing the theoretical foundation for Ethernet Spanning Tree Protocols (STP/RSTP).</p>
+          <p>Constructing a Minimum Spanning Tree (MST) in a decentralized network is one of the crowning achievements of distributed computing theory. Centralized algorithms (Prim, Kruskal) require global edge queues, making them impossible to run directly on distributed hardware. In 1983, Robert Gallager, Pierre Humblet, and Philip Spira published the <strong>GHS Algorithm</strong> (named for the authors' surnames). It received the Edsger W. Dijkstra Prize in 2004. GHS operates through autonomous, growing subtrees called <strong>Fragments</strong>. By iteratively identifying their <strong>Minimum Weight Outgoing Edge (MWOE)</strong> and merging across fragment levels ($0, 1, \dots, \log |V|$), GHS constructs the optimal global MST using only $\mathcal{O}(|V| \log |V| + |E|)$ messages, providing the theoretical foundation for Ethernet Spanning Tree Protocols (STP/RSTP).</p>
         </div>
 
         <h2 id="the-mst-problem">1. The Minimum Spanning Tree Problem in Distributed Networks</h2>
@@ -113,15 +113,26 @@
 
         <p>In real-world networks, an MST serves two critical architectural functions:</p>
         <ol>
-          <li><strong>Loop-Free Broadcast Infrastructure:</strong> In Ethernet networks (Layer 2), packet loops create catastrophic <em>broadcast radiation storms</em> that saturate switch backplanes. An MST eliminates all topological cycles while maintaining full host reachability.</li>
+          <li><strong>Loop-Free Broadcast Infrastructure:</strong> In Ethernet networks (Layer 2, where switches forward frames within a local network), packet loops create severe <em>broadcast radiation storms</em> that saturate switch backplanes. An MST eliminates all topological cycles while maintaining full host reachability.</li>
           <li><strong>Minimum Energy &amp; Cost Overlays:</strong> In wireless sensor networks and telecommunications backbones, routing along an MST minimizes total transmitter power consumption and operational bandwidth fees.</li>
         </ol>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used below</div>
+          <ul>
+            <li><strong>Fragment:</strong> a connected piece of the tree built so far. Every node belongs to exactly one fragment.</li>
+            <li><strong>Core edge:</strong> the edge across which two fragments merged. Its two endpoints coordinate the fragment's searches.</li>
+            <li><strong>Level:</strong> a number that grows as fragments merge. A fragment at level L contains at least 2<sup>L</sup> nodes.</li>
+            <li><strong>FragmentID:</strong> the identity shared by all nodes of one fragment, derived from its core edge.</li>
+            <li><strong>Convergecast:</strong> a wave of messages that travels from the leaves of a tree up to its root, combining results (here, the lightest outgoing edge) at each step.</li>
+          </ul>
+        </div>
 
         <h2 id="ghs-system-model">2. System Model &amp; Edge Classification</h2>
         <ul>
           <li><strong>Connected Graph:</strong> $G = (V, E)$ with $|V| = n$ vertices and $|E| = m$ edges.</li>
           <li><strong>Unique Edge Weights:</strong> All edge weights $w(e)$ are strictly distinct. This mathematical property guarantees that the graph has a <strong>uniquely determined Minimum Spanning Tree</strong>.</li>
-          <li><strong>Asynchronous Message Delivery:</strong> Channels are reliable and FIFO, but message travel times are arbitrary and unpredictable.</li>
+          <li><strong>Asynchronous Message Delivery:</strong> Channels are reliable and FIFO (first in, first out: messages on one link arrive in the order they were sent), but message travel times are arbitrary and unpredictable.</li>
         </ul>
 
         <h3 id="edge-states">Edge States on Every Node</h3>
@@ -242,7 +253,7 @@
         <h2 id="complexity-analysis">5. Formal Proof of $\mathcal{O}(|V| \log |V| + |E|)$ Complexity</h2>
 
         <h3 id="maximum-level-bound">Lemma 1: Bound on Maximum Level</h3>
-        <p>A fragment elevates from Level $L$ to $L + 1$ if and only if two fragments of Level $L$ combine. By induction, a fragment at Level $L$ must contain at least $2^L$ nodes:</p>
+        <p>A fragment elevates from Level $L$ to $L + 1$ if and only if two fragments of Level $L$ combine. In plain terms, the level works like a size class: two fragments of the same level merge into one of the next level, so each level step needs at least twice the nodes. By induction, a fragment at Level $L$ must contain at least $2^L$ nodes:</p>
         $$|V_F(L)| \ge 2^L \implies 2^L \le |V| \implies L_{\max} \le \lfloor \log_2 |V| \rfloor$$
         <p>There are at most $\mathcal{O}(\log |V|)$ levels in any execution.</p>
 
@@ -255,9 +266,13 @@
         $$M_{\text{testing}} \le 2 |E| = \mathcal{O}(|E|)$$
 
         <h3 id="theorem-total-messages">Theorem: Total Message Complexity</h3>
-        <p>Combining control and edge testing messages:</p>
+        <p>Combining control and edge testing messages. In words, the total is about the number of nodes times the logarithm of the number of nodes, plus the number of edges:</p>
         $$M_{\text{total}} = M_{\text{control}} + M_{\text{testing}} = \mathcal{O}(|V| \log |V| + |E|)$$
-        <p>This is strictly optimal: any distributed algorithm must examine every edge at least once ($\Omega(|E|)$) and requires $\Omega(|V| \log |V|)$ messages for leader/component coordination.</p>
+        <p>This matches a known lower bound. Any distributed algorithm must examine every edge at least once ($\Omega(|E|)$), and MST construction also needs coordination across the nodes. Together these give $\Omega(|E| + |V| \log |V|)$ messages, which GHS meets.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: where the lower bound comes from</div>
+          <p>A lower bound shows that no correct algorithm can send fewer messages than a stated amount on some input. Kor, Korman and Peleg attribute the bound $\Omega(m + n \log n)$ for MST construction to earlier work, where $m$ is the number of edges and $n$ the number of nodes. Awerbuch's later algorithm matches it, so the bound is tight. Source: <a href="https://ar5iv.labs.arxiv.org/html/1512.04832" target="_blank">Kor, Korman and Peleg, arXiv:1512.04832</a>.</p>
+        </div>
 
         <h2 id="real-world-applications">6. Real-World Applications: Ethernet Spanning Tree Protocol (STP)</h2>
         <p>The concepts pioneered by GHS form the direct intellectual heritage of <strong>IEEE 802.1D Spanning Tree Protocol (STP)</strong> and <strong>Rapid Spanning Tree Protocol (RSTP / 802.1w)</strong> used across all enterprise network switches:</p>

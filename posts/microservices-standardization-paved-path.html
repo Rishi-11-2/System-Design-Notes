@@ -93,7 +93,7 @@
         <ul>
           <li><strong>Zero Cross-Team Mobility:</strong> Engineers cannot rotate or assist other teams during on-call incidents because each codebase has unique tooling and deployment conventions.</li>
           <li><strong>Duplicated Platform Investment:</strong> Every team reinvents service discovery, tracing instrumentation, authentication middleware, and health-check endpoints.</li>
-          <li><strong>Fragmented Security Audits:</strong> Patching zero-day vulnerabilities (e.g. Log4j or OpenSSL bugs) requires auditing 8 distinct package management ecosystems across 100 repositories.</li>
+          <li><strong>Fragmented Security Audits:</strong> Patching zero-day vulnerabilities (flaws attackers can exploit before a fix exists, e.g. Log4j or OpenSSL bugs) requires auditing 8 distinct package management ecosystems across 100 repositories.</li>
         </ul>
       </section>
 
@@ -142,6 +142,17 @@
             <text fill="var(--text-heading)" x="620" y="160" font-family="var(--mono)" font-size="7" text-anchor="middle">gRPC + HTTP /healthz</text>
           </svg>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: what the chassis blocks mean</div>
+          <ul>
+            <li><strong>Cross-cutting concerns:</strong> features every service needs whatever its business logic, such as logging, security and retries.</li>
+            <li><strong>OpenTelemetry</strong> is an open standard and SDK for collecting traces, metrics and logs. <strong>Prometheus</strong> (Prom) stores and queries the metrics.</li>
+            <li><strong>mTLS (mutual TLS):</strong> the client and server both present certificates, so each side can verify who it is talking to.</li>
+            <li><strong>JWT (JSON Web Token):</strong> a signed token that carries the caller's identity. The validator checks the signature before trusting it.</li>
+            <li><strong>Resilience filters:</strong> timeouts stop a call from waiting forever, and circuit breakers stop calls to a dependency that keeps failing (see section 6).</li>
+            <li><strong>gRPC and HTTP:</strong> the two transports the service can speak. <code>/healthz</code> is a plain HTTP endpoint that reports whether the service is alive.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="unified-observability">
@@ -150,7 +161,7 @@
           Every microservice across the enterprise must expose identical telemetry endpoints without custom configuration:
         </p>
         <ul>
-          <li><strong>The RED Metrics Standard:</strong>
+          <li><strong>The RED Metrics Standard</strong> (rate, errors and duration: the three signals that show whether a service is healthy). Each line below is a Prometheus time series, and the values in braces are labels that identify the service and the response status:
             <ol>
               <li><em>Rate:</em> <code>http_requests_total{service="orders", status="200"}</code></li>
               <li><em>Errors:</em> <code>http_requests_total{service="orders", status=~"5.."}</code></li>
@@ -168,7 +179,7 @@
           When Service A receives an error from Service B, parsing inconsistent error strings (e.g. <code>{"err": "failed"}</code> vs <code>{"message": "error"}</code>) leads to brittle edge code.
         </p>
         <p>
-          Standardized microservices enforce <strong>RFC 7807 Problem Details</strong> for HTTP and <code>google.rpc.Status</code> for gRPC:
+          Standardized microservices enforce <strong>RFC 7807 Problem Details</strong> for HTTP APIs and <code>google.rpc.Status</code> for gRPC. An RFC (Request for Comments) is an internet standard document. RFC 7807 defines a standard JSON error format; RFC 9457 later replaced it with the same fields. gRPC is a remote-procedure-call framework, and <code>google.rpc.Status</code> is the error message type it uses:
         </p>
         <pre><code class="language-json">{
   "type": "https://errors.enterprise.internal/INVALID_ARGUMENT",
@@ -183,12 +194,12 @@
       <section id="default-resilience-tolerance">
         <h2>6. Default Resilience Policies &amp; Tolerances</h2>
         <p>
-          Standardization prevents catastrophic cascading brownouts by baking sensible default tolerances into HTTP/gRPC clients:
+          Standardization helps prevent severe cascading brownouts, where one slow dependency slows every service that calls it, by building sensible default tolerances into HTTP and gRPC clients:
         </p>
         <div class="grid-3">
           <div class="card">
             <div class="card-title">Default Deadlines</div>
-            <p>Every outbound client call defaults to <code>1,500ms</code>. Unbounded client calls are rejected at build-time by compiler linters.</p>
+            <p>Every outbound client call defaults to a <strong>deadline</strong> (the maximum time a call may take) of <code>1,500ms</code>. Unbounded client calls are rejected at build-time by compiler linters.</p>
           </div>
           <div class="card">
             <div class="card-title">Circuit Breakers</div>
@@ -199,6 +210,14 @@
             <p>Pre-tuned HTTP/2 multiplexing limits and TCP keepalive timers to prevent port exhaustion.</p>
           </div>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: deadlines, circuit breakers and pools</div>
+          <ul>
+            <li><strong>Deadline:</strong> a time limit attached to a call. When it expires, the call fails instead of holding a thread and a connection open.</li>
+            <li><strong>Circuit breaker:</strong> after too many failures, the breaker moves to <code>OPEN</code> and calls fail immediately for a cool-down period. A trial call is then allowed to test recovery.</li>
+            <li><strong>Connection pool:</strong> a set of reusable connections. HTTP/2 multiplexing sends many requests over one connection. TCP keepalive sends periodic probes so that dead connections are noticed and closed. Without these, a client can run out of local ports (port exhaustion).</li>
+          </ul>
+        </div>
       </section>
 
       <section id="production-checklist">
@@ -207,7 +226,7 @@
           <li><strong>Golden Path Scaffolding:</strong> Provide CLI generators (e.g. <code>enterprise new-service</code>) to spin up compliant services in seconds.</li>
           <li><strong>Zero Divergence on Tracing:</strong> Instrument OpenTelemetry SDKs into the chassis core; forbid manual trace header parsing.</li>
           <li><strong>Automated Linter Gates:</strong> Fail CI builds if a service fails to implement <code>/metrics</code> or <code>/readyz</code>.</li>
-          <li><strong>Universal SLA Dashboards:</strong> Automatically generate Grafana dashboards for newly deployed services using standardized RED metric tags.</li>
+          <li><strong>Universal SLA (service level agreement) Dashboards:</strong> Automatically generate Grafana dashboards for newly deployed services using standardized RED metric tags.</li>
         </ul>
       </section>
 

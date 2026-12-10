@@ -107,11 +107,11 @@
         </div>
 
         <h2 id="distributed-atomicity-dilemma">1. Executive Summary &amp; The Distributed Atomicity Dilemma</h2>
-        <p>In a monolithic architecture backed by a single relational database (such as PostgreSQL or MySQL), achieving ACID guarantees is straightforward. The database engine enforces <strong>Atomicity</strong> (either all operations execute or none do) using local Write-Ahead Logs (WAL) and row/table lock managers. When the client executes <code>COMMIT</code>, the database flushes the log records to disk, and the state change becomes durable.</p>
+        <p>In a monolithic architecture backed by a single relational database (such as PostgreSQL or MySQL), achieving ACID guarantees (atomicity, consistency, isolation and durability) is straightforward. The database engine enforces <strong>Atomicity</strong> (either all operations execute or none do) using local Write-Ahead Logs (WAL) and row/table lock managers. When the client executes <code>COMMIT</code>, the database flushes the log records to disk, and the state change becomes durable.</p>
 
         <p>In modern microservice or sharded data architectures, however, a single end-user action often requires mutative operations across distinct physical storage nodes:</p>
         <ul>
-          <li><strong>Disjoint Networks:</strong> Nodes communicate via network RPCs subject to packet loss, variable latency, and network partitions.</li>
+          <li><strong>Disjoint Networks:</strong> Nodes communicate via network remote procedure calls (RPCs), which are subject to packet loss, variable latency, and network partitions.</li>
           <li><strong>Disjoint Hardware Failures:</strong> Individual nodes can crash, reboot, or run out of memory at any arbitrary point in execution.</li>
           <li><strong>Autonomous State:</strong> Node $A$ has no native visibility into whether Node $B$'s disk flush succeeded or crashed.</li>
         </ul>
@@ -119,7 +119,7 @@
         <p>If Node $A$ applies its local mutation and commits to disk while Node $B$ experiences an out-of-memory crash or constraint failure during its execution, the overall business entity is corrupted. The system enters an inconsistent, invalid state where half the transaction exists and the other half does not.</p>
 
         <h2 id="zomato-case-study">2. Real-World Case Study: Zomato Instant 10-Minute Delivery</h2>
-        <p>To ground this dilemma in production realities, the lecture examines <strong>Zomato Instant</strong> (Zomato's 10-minute ultrafast food delivery service). For a 10-minute meal promise to succeed, order placement cannot rely on asynchronous eventual consistency where tasks are queued and processed minutes later. The order placement transaction requires instantaneous, synchronized confirmation across three completely separate backend systems:</p>
+        <p>To ground this dilemma in production realities, the lecture examines <strong>Zomato Instant</strong> (Zomato's 10-minute ultrafast food delivery service). A dark kitchen is a kitchen that cooks only for delivery orders and has no dining room. For a 10-minute meal promise to succeed, order placement cannot rely on asynchronous eventual consistency where tasks are queued and processed minutes later. The order placement transaction requires instantaneous, synchronized confirmation across three completely separate backend systems:</p>
 
         <ol>
           <li><strong>Order Service:</strong> Creates the customer order record, validates payment authorization, and initializes the delivery tracking state.</li>
@@ -197,11 +197,11 @@ def place_order(order_payload):
     res_order = order_client.create_order(order_payload)
     return res_order</code></pre>
 
-        <p>This naive approach breaks catastrophically in the presence of real-world partial failures:</p>
+        <p>This naive approach fails badly when partial failures occur, that is, when some services fail while others succeed:</p>
         <ul>
-          <li><strong>The Compensating Action Failure:</strong> If <code>assign_nearest_driver</code> fails and the service executes <code>kitchen_client.release_food()</code>, what happens if the network drops or the kitchen service experiences a brief GC pause? The compensation RPC times out! The food inventory remains deducted permanently on the kitchen server, yet no delivery or order exists.</li>
+          <li><strong>The Compensating Action Failure:</strong> If <code>assign_nearest_driver</code> fails and the service executes <code>kitchen_client.release_food()</code>, what happens if the network drops or the kitchen service experiences a brief garbage-collection (GC) pause, a short freeze while the runtime cleans up memory? The compensation RPC times out. The food inventory remains deducted permanently on the kitchen server, yet no delivery or order exists.</li>
           <li><strong>The Mid-Flight Crash Dilemma:</strong> If the application server process crashes immediately after Step 2 (locking the rider) but before executing Step 3 (saving the order), the database locks on both the Kitchen and the Rider service will persist indefinitely or require messy manual database reconciliation.</li>
-          <li><strong>The Dirty Read Window:</strong> While Step 2 and Step 3 are evaluating, other concurrent requests see the inventory as deducted and the rider as occupied, even though the order may ultimately abort.</li>
+          <li><strong>The Dirty Read Window:</strong> A dirty read means reading data that another transaction has written but not yet committed. While Step 2 and Step 3 are evaluating, other concurrent requests see the inventory as deducted and the rider as occupied, even though the order may ultimately abort.</li>
         </ul>
 
         <h2 id="protocol-specification">4. The Two-Phase Commit (2PC) Protocol Specification</h2>
@@ -302,7 +302,7 @@ def place_order(order_payload):
 
         <h3 id="case-unanimous-commit">Case A: Unanimous Approval ($\forall C_i: \text{Vote}_i = \text{YES}$)</h3>
         <ol>
-          <li>The Coordinator writes <code>GLOBAL_COMMIT(TxID)</code> to its local WAL and <strong>forces an fsync to persistent disk</strong>. The transaction is officially committed the exact millisecond this disk write finishes.</li>
+          <li>The Coordinator writes <code>GLOBAL_COMMIT(TxID)</code> to its local WAL and <strong>forces an fsync to persistent disk</strong>. The transaction is committed as soon as this disk write finishes. (An fsync forces the data from memory onto the disk, so it survives a power cut.)</li>
           <li>The Coordinator sends <code>GLOBAL_COMMIT(TxID)</code> to all cohorts.</li>
           <li>Each cohort receives <code>GLOBAL_COMMIT</code>, applies the changes permanently to its local database, releases all row locks, writes <code>END(TxID)</code> to its local log, and sends an <code>ACK(TxID)</code> back to the Coordinator.</li>
           <li>Once all ACKs are received, the Coordinator writes <code>END_2PC(TxID)</code> to its log and garbage-collects transaction state from RAM.</li>
@@ -353,22 +353,22 @@ def place_order(order_payload):
         </div>
 
         <h2 id="coordinator-blocking-problem">8. The Coordinator Blocking Dilemma (The Fundamental Flaw)</h2>
-        <p>The single greatest operational vulnerability of Two-Phase Commit is that it is a <strong>blocking consensus protocol</strong>. Consider the following catastrophic sequence:</p>
+        <p>The single greatest operational vulnerability of Two-Phase Commit is that it is a <strong>blocking consensus protocol</strong>. Consider the following sequence:</p>
 
         <ol>
           <li>The Coordinator issues <code>PREPARE</code> to all three Zomato services (Order, Kitchen, Rider).</li>
           <li>All three services acquire exclusive locks on inventory, delivery riders, and payments, write to their WALs, and reply <code>VOTE_COMMIT</code>.</li>
           <li>The Coordinator receives all three YES votes. It writes <code>GLOBAL_COMMIT</code> to disk.</li>
-          <li><strong>Sudden Crash:</strong> Before the Coordinator can transmit the <code>GLOBAL_COMMIT</code> packet across the network interface, its motherboard suffers a catastrophic hardware fault or power outage.</li>
+          <li><strong>Sudden Crash:</strong> Before the Coordinator can transmit the <code>GLOBAL_COMMIT</code> packet across the network interface, its motherboard suffers a serious hardware fault or power outage.</li>
         </ol>
 
         <p>What can the cohorts do?</p>
         <ul>
-          <li><strong>Can the cohorts unilaterally abort?</strong> <strong>NO!</strong> The Coordinator may have transmitted <code>GLOBAL_COMMIT</code> to one cohort before dying. If Cohort 2 unilaterally decides to abort while Cohort 1 received commit and prepared the food, atomicity is violated.</li>
-          <li><strong>Can the cohorts unilaterally commit?</strong> <strong>NO!</strong> The Coordinator may have decided to abort if a timeout occurred.</li>
+          <li><strong>Can the cohorts unilaterally abort?</strong> <strong>No.</strong> The Coordinator may have transmitted <code>GLOBAL_COMMIT</code> to one cohort before dying. If Cohort 2 unilaterally decides to abort while Cohort 1 received commit and prepared the food, atomicity is violated.</li>
+          <li><strong>Can the cohorts unilaterally commit?</strong> <strong>No.</strong> The Coordinator may have decided to abort if a timeout occurred.</li>
         </ul>
 
-        <p>As a result, all cohorts are completely <strong>paralyzed</strong>. They must hold their database row locks, keep the delivery rider assigned, and hold the kitchen inventory locked, rejecting all other user transactions indefinitely until the Coordinator is manually repaired or rebooted!</p>
+        <p>As a result, all cohorts are completely <strong>paralyzed</strong>. They must hold their database row locks, keep the delivery rider assigned, and hold the kitchen inventory locked, rejecting all other user transactions indefinitely until the Coordinator is manually repaired or rebooted.</p>
 
         <div class="diagram-wrapper">
           <svg class="arch-diagram" viewBox="0 0 740 260" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
@@ -404,22 +404,23 @@ def place_order(order_payload):
           <li>Phase 2: $K$ <code>DECISION</code> messages $+ K$ <code>ACK</code> messages $= 2K$ messages.</li>
           <li><strong>Total Messages:</strong> $\mathcal{O}(4K)$ messages per transaction.</li>
         </ul>
+        <p>In big-O notation this is linear in $K$, because constant factors such as the 4 are dropped.</p>
 
         <h3>2. Commit Latency Lower Bound</h3>
-        <p>A single 2PC transaction requires a minimum of two sequential network round-trips plus at least two synchronous disk fsyncs:</p>
+        <p>A single 2PC transaction requires a minimum of two sequential network round-trips (one message out and one reply back, where RTT is the time this takes) plus at least two synchronous disk fsyncs:</p>
         $$\text{Latency}_{\text{2PC}} \ge 2 \times \text{RTT}_{\text{network}} + 2 \times \text{Time}_{\text{fsync}}$$
 
-        <p>In a cloud environment where cross-AZ network latency is $\approx 1.5\text{ ms}$ and SSD fsync takes $\approx 2\text{ ms}$, a single distributed transaction takes at minimum $7\text{ ms}$ to $12\text{ ms}$, during which database rows remain strictly locked.</p>
+        <p>In a cloud environment where cross-AZ network latency is $\approx 1.5\text{ ms}$ and SSD fsync takes $\approx 2\text{ ms}$, a single distributed transaction takes at minimum $7\text{ ms}$ to $12\text{ ms}$. The formula above gives $2 \times 1.5 + 2 \times 2 = 7\text{ ms}$ with these values. During that time, database rows stay locked.</p>
 
         <h3>3. Throughput Bottlenecks &amp; The Convoy Effect</h3>
-        <p>Because locks are held from the instant a cohort responds to Phase 1 until Phase 2 delivers the ACK, the <strong>lock contention duration</strong> is determined by the <em>slowest cohort</em> in the cluster (the straggler problem). If one database instance experiences a slow disk I/O stall or network jitter, all other cohorts hold locks waiting for that straggler, resulting in catastrophic convoy effects and rapid thread exhaustion.</p>
+        <p>Because locks are held from the instant a cohort responds to Phase 1 until Phase 2 delivers the ACK, the <strong>lock contention duration</strong> is determined by the <em>slowest cohort</em> in the cluster (the straggler problem, where one slow participant delays everyone). If one database instance experiences a slow disk I/O stall or network jitter, all other cohorts hold locks waiting for that straggler. This creates severe convoy effects, where requests queue up behind the slow one, and rapid thread exhaustion.</p>
 
         <h2 id="engineering-takeaways">10. Systems Engineering Takeaways</h2>
         <ol>
-          <li><strong>2PC Guarantees Strong Consistency at the Cost of Availability:</strong> In accordance with the CAP theorem, 2PC is a CP system design. If network partitions or node failures occur during critical phases, the system sacrifices availability to prevent data corruption.</li>
+          <li><strong>2PC Guarantees Strong Consistency at the Cost of Availability:</strong> The CAP theorem says that when a network partition occurs, a system must choose between consistency and availability. 2PC is a CP design, meaning it chooses consistency. If network partitions or node failures occur during critical phases, the system sacrifices availability to prevent data corruption.</li>
           <li><strong>Always Implement Disk WAL Prior to Network Transmission:</strong> A cohort must never send <code>VOTE_COMMIT</code> before its undo/redo logs and transaction state are physically written to durable media.</li>
-          <li><strong>Prefer Sagas for Long-Running or Human-in-the-Loop Workflows:</strong> Because 2PC holds synchronous database locks, it is only viable for sub-second, tightly coupled database partitions. For microservice workflows spanning seconds, minutes, or external APIs, use the <strong>Saga Pattern</strong> with compensating transactions rather than 2PC.</li>
-          <li><strong>Modern Distributed Databases Pair 2PC with Paxos/Raft:</strong> Modern cloud-native distributed databases (such as Google Spanner, CockroachDB, and TiDB) eliminate the Coordinator Single Point of Failure by replacing the single coordinator and cohort nodes with <strong>Paxos or Raft consensus groups</strong>, ensuring automatic leader failover if a coordinator node dies.</li>
+          <li><strong>Prefer Sagas for Long-Running or Human-in-the-Loop Workflows:</strong> Because 2PC holds synchronous database locks, it is only viable for sub-second, tightly coupled database partitions. For microservice workflows spanning seconds, minutes, or external APIs, use the <strong>Saga Pattern</strong> rather than 2PC. A saga is a chain of local transactions, each with a compensating action that undoes it if a later step fails.</li>
+          <li><strong>Modern Distributed Databases Pair 2PC with Paxos/Raft:</strong> Modern cloud-native distributed databases (such as Google Spanner, CockroachDB, and TiDB) eliminate the Coordinator Single Point of Failure by replacing the single coordinator and cohort nodes with <strong>Paxos or Raft consensus groups</strong> (sets of replicas that agree on every decision), ensuring automatic leader failover if a coordinator node dies.</li>
         </ol>
       </article>
 
