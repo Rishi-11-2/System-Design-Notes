@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Microservices Design Patterns: Strangler Fig, Database-per-Service, SAGA &amp; CQRS — System Design Notes</title>
-  <meta name="description" content="Comprehensive technical breakdown of core microservices design patterns: The Strangler Fig migration pattern, Database-per-Service vs Shared DB, distributed transaction management via SAGA (Choreography vs Orchestration), and CQRS read/write segregation.">
+  <meta name="description" content="Technical breakdown of core microservices design patterns: The Strangler Fig migration pattern, Database-per-Service vs Shared DB, distributed transaction management via SAGA (Choreography vs Orchestration), and CQRS read/write segregation.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -125,7 +125,7 @@
       <tr>
         <td><strong>"Big Bang" Rewrite</strong></td>
         <td>A separate team spends 18–36 months rebuilding the entire system from scratch in parallel, followed by a cutover weekend.</td>
-        <td><strong>Catastrophic Failure Rate:</strong> Requirements drift continuously, legacy business logic is lost, cutover creates unprecedented failure blast radius, and rollbacks are nearly impossible.</td>
+        <td><strong>High Failure Rate:</strong> Requirements drift continuously, legacy business logic is lost, the cutover puts the whole system at risk at once (a large "blast radius", meaning the amount of the system that one failure can affect), and rollbacks are nearly impossible.</td>
       </tr>
       <tr>
         <td><strong>Strangler Fig Pattern</strong></td>
@@ -140,7 +140,7 @@
 
 <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart TD
+flowchart TB
   subgraph ClientTier["External Clients"]
     Client["Web / Mobile Traffic"]
   end
@@ -154,7 +154,7 @@ flowchart TD
   end
 
   subgraph ModernServices["Decomposed Microservices"]
-    SearchSvc["New Search Service<br/>(10% Canary -> 100%)"]
+    SearchSvc["New Search Service<br/>(10% canary, then 100%)"]
     CatalogSvc["New Catalog Service<br/>(100% Migrated)"]
   end
 
@@ -163,21 +163,21 @@ flowchart TD
   Facade -->|"10% Canary Experiment"| SearchSvc
   Facade -->|"100% Routed"| CatalogSvc
   </div>
-  <div class="diagram-caption">Figure 1: The Strangler Fig pattern utilizing an edge API Gateway facade to incrementally strangle monolithic capabilities.</div>
+  <div class="diagram-caption">Figure 1: The Strangler Fig pattern uses an edge API Gateway facade to route traffic away from the monolith one capability at a time. Notice that the facade, not the client, decides where each request goes.</div>
 </div>
 
 <h3 id="strangler-lifecycle">The Five-Phase Strangler Fig Lifecycle</h3>
 <ol>
   <li><strong>Deploy the Edge Facade (Interception Controller):</strong> Place an API Gateway (e.g., Envoy, Kong, AWS API Gateway) or reverse proxy in front of the monolithic application. All client traffic hits the facade first, which transparently proxies 100% of requests to the monolith.</li>
-  <li><strong>Identify &amp; Carve Out an Edge Bounded Context:</strong> Identify a high-value, loosely coupled domain module (e.g., the "Product Search" or "Notification" domain). Implement this capability as a standalone, production-ready microservice with its own private data store.</li>
+  <li><strong>Identify &amp; Carve Out an Edge Bounded Context:</strong> A bounded context is a part of the business with its own terms and rules. Identify a high-value, loosely coupled domain module (e.g., the "Product Search" or "Notification" domain). Implement this capability as a standalone, production-ready microservice with its own private data store.</li>
   <li><strong>Canary Traffic Shifting:</strong> Reconfigure the facade routing table:
     <ul>
-      <li>Initially route <strong>90%</strong> of search requests to the monolith and <strong>10%</strong> to the new microservice.</li>
+      <li>Initially route <strong>90%</strong> of search requests to the monolith and <strong>10%</strong> to the new microservice. The 10% group is a <em>canary</em>: a small slice of real traffic that tests the new version before everyone uses it.</li>
       <li>Compare latency, error rates, and CPU utilization across both endpoints.</li>
     </ul>
   </li>
   <li><strong>Zero-Downtime Rollback Protection:</strong> If the new microservice encounters unexpected concurrency bottlenecks or database deadlocks, the facade instantly re-routes 100% of traffic back to the legacy monolith with zero client disruption.</li>
-  <li><strong>Total Strangulation &amp; Code Elimination:</strong> Gradually ramp traffic ($10\% \to 50\% \to 100\%$). Once the new service is validated in production, the obsolete search code and database tables inside the monolith are permanently deleted. The team then repeats the cycle for the next domain module.</li>
+  <li><strong>Total Strangulation &amp; Code Elimination:</strong> Gradually ramp traffic from 10% to 50% to 100%. Once the new service is validated in production, the obsolete search code and database tables inside the monolith are permanently deleted. The team then repeats the cycle for the next domain module.</li>
 </ol>
 
 <h2 id="data-management">2. Data Topology: Shared DB vs Database-per-Service</h2>
@@ -224,7 +224,7 @@ flowchart LR
 
   linkStyle 3,4 stroke:#10b981,stroke-width:2px;
   </div>
-  <div class="diagram-caption">Figure 2: Database-per-Service encapsulation: services interact exclusively via APIs; direct cross-database access is strictly prohibited.</div>
+  <div class="diagram-caption">Figure 2: Database-per-Service encapsulation: services interact only through APIs. Direct cross-database access is prohibited.</div>
 </div>
 
 <div class="table-wrapper">
@@ -239,7 +239,7 @@ flowchart LR
     <tbody>
       <tr>
         <td><strong>Zero Direct Cross-DB Access</strong></td>
-        <td>No service may ever connect to or read another service's database directly. Communication occurs strictly over documented APIs (REST/gRPC) or asynchronous events.</td>
+        <td>No service may ever connect to or read another service's database directly. Communication happens only over documented APIs (REST/gRPC) or asynchronous events.</td>
         <td>Guarantees complete internal schema autonomy and encapsulation.</td>
       </tr>
       <tr>
@@ -268,8 +268,8 @@ flowchart LR
 
 <p>In a microservices architecture, this single business action spans three autonomous services with three distinct databases. Classical distributed transaction protocols like <strong>Two-Phase Commit (2PC)</strong> are completely unsuitable for cloud-scale architectures:</p>
 <ul>
-  <li><strong>2PC Blocking Invariant:</strong> 2PC holds global row locks across all participating databases across the network throughout both prepare and commit phases. If a single network packet drops or one node stalls, all locks remain held, causing cluster-wide connection pool exhaustion.</li>
-  <li><strong>CAP Theorem Trade-Off:</strong> Under network partitions, 2PC sacrifices availability completely to maintain strict consistency.</li>
+  <li><strong>2PC Blocking Invariant:</strong> 2PC holds row locks on every participating database for the whole protocol. In the <em>prepare</em> phase, each database locks its rows and votes yes or no. In the <em>commit</em> phase, the coordinator tells all of them to commit or to abort. If a single network packet drops or one node stalls, all locks remain held, causing cluster-wide connection pool exhaustion.</li>
+  <li><strong>CAP Theorem Trade-Off:</strong> The CAP theorem says that when a network partition (a break that splits the network into groups that cannot reach each other) occurs, a system must choose between consistency and availability. Under a partition, 2PC gives up availability to keep the data consistent.</li>
 </ul>
 
 <h3 id="saga-concept">The SAGA Solution: Sequences of Local Transactions</h3>
@@ -286,29 +286,15 @@ flowchart LR
 
 <div class="diagram-wrapper">
   <div class="mermaid">
-sequenceDiagram
-  autonumber
-  participant O as Order Service
-  participant I as Inventory Service
-  participant P as Payment Service
-  participant Broker as Event Bus (Kafka)
-
-  Note over O: 1. Create Order (PENDING)
-  O->>Broker: Publish: OrderCreated
-  Broker->>I: Consume: OrderCreated
-  Note over I: 2. Reserve Stock
-  I->>Broker: Publish: InventoryReserved
-  Broker->>P: Consume: InventoryReserved
-  Note over P: 3. Attempt Payment (FAILS: Insufficient Funds)
-  P->>Broker: Publish: PaymentFailed
-  
-  Note over Broker,I: Compensating Flow Begins
-  Broker->>I: Consume: PaymentFailed
-  Note over I: 4. Compensating Tx: Release Reserved Stock
-  I->>Broker: Publish: InventoryReleased
-  
-  Broker->>O: Consume: InventoryReleased
-  Note over O: 5. Compensating Tx: Mark Order CANCELLED
+flowchart TB
+  O1["1. Order service creates order (PENDING)"] --> E1["Kafka event: OrderCreated"]
+  E1 --> I1["2. Inventory service reserves stock"]
+  I1 --> E2["Kafka event: InventoryReserved"]
+  E2 --> P1["3. Payment service fails"]
+  P1 --> E3["Kafka event: PaymentFailed"]
+  E3 --> I2["4. Inventory service releases stock"]
+  I2 --> E4["Kafka event: InventoryReleased"]
+  E4 --> O2["5. Order service marks order CANCELLED"]
   </div>
   <div class="diagram-caption">Figure 3: Choreography failure flow: Payment failure triggers chained compensating events to release inventory and cancel the order.</div>
 </div>
@@ -334,9 +320,9 @@ sequenceDiagram
 
 <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart TD
+flowchart LR
   subgraph Orchestrator["Saga Orchestrator<br/>(State Machine)"]
-    SM["Checkout Saga Coordinator<br/>• Persists State Transitions<br/>• Executes Failure Strategies<br/>• Manages Retries & Timeouts"]
+    SM["Checkout Saga Coordinator<br/>• Persists State Transitions<br/>• Executes Failure Strategies<br/>• Manages Retries and Timeouts"]
   end
 
   subgraph Services["Participating<br/>Microservices"]
@@ -345,15 +331,15 @@ flowchart TD
     PS["Payment Service"]
   end
 
-  SM -->|"1. Command: CreatePendingOrder"| OS
-  OS -->|"Ack: OrderCreated"| SM
-  SM -->|"2. Command: ReserveInventory"| IS
-  IS -->|"Ack: InventoryReserved"| SM
-  SM -->|"3. Command: ProcessPayment"| PS
-  PS -->|"Nack: PaymentRejected"| SM
+  SM -->|"1. Create order"| OS
+  OS -->|"Ack"| SM
+  SM -->|"2. Reserve stock"| IS
+  IS -->|"Ack"| SM
+  SM -->|"3. Charge payment"| PS
+  PS -->|"Nack: rejected"| SM
 
-  SM -.->|"4. Compensate: ReleaseStock"| IS
-  SM -.->|"5. Compensate: CancelOrder"| OS
+  SM -.->|"4. Release stock"| IS
+  SM -.->|"5. Cancel order"| OS
   </div>
   <div class="diagram-caption">Figure 4: Orchestrated SAGA: Centralized state machine coordinates sequential forward commands and compensating rollback calls.</div>
 </div>
@@ -380,7 +366,7 @@ flowchart TD
 <div class="callout callout-warning">
   <div class="callout-title">The "Join Problem" in Microservices</div>
   <p>Consider an e-commerce dashboard query: <em>"Display the latest 50 orders for Customer X, including shipping status, ordered product thumbnails, payment method, and warehouse dispatch ETA."</em></p>
-  <p>Because data is sharded across Customer DB, Order DB, Inventory DB, and Shipping DB, an application cannot execute a SQL <code>JOIN</code>. The naive alternative—querying the Order Service, then issuing 50 concurrent HTTP requests to the Product Service, and 50 requests to the Shipping Service—results in catastrophic <strong>$N+1$ network request storms</strong>, extreme latency, and cascading service outages.</p>
+  <p>Because data is sharded across Customer DB, Order DB, Inventory DB, and Shipping DB, an application cannot execute a SQL <code>JOIN</code>. The naive alternative—querying the Order Service, then issuing 50 concurrent HTTP requests to the Product Service, and 50 requests to the Shipping Service—results in <strong>$N+1$ network request storms</strong>. "$N+1$" means one request for the list plus one extra request per item (here N is 50). The result is high latency and cascading service outages.</p>
 </div>
 
 <h3 id="cqrs-architecture">The CQRS Architecture: Decoupling Command &amp; Query Models</h3>
@@ -395,7 +381,7 @@ flowchart TB
   end
 
   subgraph WriteTier["Command Model<br/>(Write-Optimized)"]
-    CmdHandler["Command Handler<br/>(Validation & Business Rules)"]
+    CmdHandler["Command Handler<br/>(Validation and Business Rules)"]
     WriteDB[("Write Database<br/>(Normalized PostgreSQL)<br/>Strong Consistency")]
   end
 
@@ -418,7 +404,7 @@ flowchart TB
   Reader -->|"Execute Queries"| QueryHandler
   QueryHandler --> ReadDB
   </div>
-  <div class="diagram-caption">Figure 5: CQRS architecture: Commands mutate a normalized write DB, which streams events to project denormalized read views.</div>
+  <div class="diagram-caption">Figure 5: CQRS architecture: commands change a normalized write database, which streams events to build denormalized read views. Notice that reads never touch the write database.</div>
 </div>
 
 <h3 id="command-vs-query">Command Model vs Query Model</h3>
@@ -440,7 +426,7 @@ flowchart TB
       </tr>
       <tr>
         <td><strong>Data Structure</strong></td>
-        <td>Strictly normalized (3NF) relational tables or append-only event logs to prevent write anomalies.</td>
+        <td>Normalized (3NF, third normal form, which removes repeated data) relational tables, or append-only event logs, to prevent write anomalies.</td>
         <td>Heavily denormalized flat documents or JSON views designed specifically for single-query retrieval.</td>
       </tr>
       <tr>
@@ -451,7 +437,7 @@ flowchart TB
       <tr>
         <td><strong>Consistency Model</strong></td>
         <td><strong>Strong Consistency</strong> on local entity boundaries.</td>
-        <td><strong>Eventual Consistency:</strong> Asynchronously catches up with the write model within milliseconds.</td>
+        <td><strong>Eventual Consistency:</strong> Eventual consistency means reads can briefly lag behind writes, but they catch up. The read model asynchronously catches up with the write model, within milliseconds.</td>
       </tr>
     </tbody>
   </table>
@@ -460,7 +446,7 @@ flowchart TB
 <h2 id="cqrs-synchronization">4.1 Asynchronous Projections &amp; Eventual Consistency</h2>
 <p>How does the Query Model stay synchronized with the Command Model?</p>
 <ol>
-  <li><strong>Change Data Capture (CDC):</strong> A tool like Debezium tails the transaction write-ahead log (WAL) of the Write Database and streams insert/update records into an Apache Kafka topic.</li>
+  <li><strong>Change Data Capture (CDC):</strong> CDC means reading a database's change history instead of querying its tables. A tool like Debezium tails the transaction write-ahead log (WAL, the database's on-disk log of every change) of the Write Database and streams insert and update records into an Apache Kafka topic.</li>
   <li><strong>Projection Workers:</strong> Background projection services consume the Kafka stream. When an <code>OrderCreated</code> or <code>PaymentReceived</code> event arrives, the worker fetches related customer and product details, constructs a denormalized JSON document:
   <pre><code class="language-json">{
   "order_id": "ord_9941",
@@ -473,7 +459,7 @@ flowchart TB
   "payment_status": "PAID"
 }</code></pre>
   </li>
-  <li><strong>Zero-Join Querying:</strong> When the web dashboard queries the order, the Query Handler performs a single $O(1)$ point lookup against the Read Database. No cross-service network calls or database joins are required.</li>
+  <li><strong>Zero-Join Querying:</strong> When the web dashboard queries the order, the Query Handler performs a single $O(1)$ point lookup against the Read Database. ($O(1)$ means the work does not grow with the amount of data, because the lookup goes straight to the key.) No cross-service network calls or database joins are required.</li>
 </ol>
 
 <div class="callout callout-tip">
@@ -481,7 +467,7 @@ flowchart TB
   <p>Because the projection pipeline is asynchronous, a user who immediately refreshes the page after placing an order might read stale data from the Query Model. Production systems mitigate this by:</p>
   <ul>
     <li><strong>Optimistic Client Updates:</strong> The client UI immediately inserts the newly created order into local client state without waiting for the read model projection.</li>
-    <li><strong>Version / ETag Routing:</strong> The client passes the mutation timestamp or version number. If the read model's projected version is behind, the query handler routes the read directly to the primary write model for that single request.</li>
+    <li><strong>Version / ETag Routing:</strong> An ETag is a version tag that HTTP uses to identify one state of a resource. The client passes the mutation timestamp or version number.</li> If the read model's projected version is behind, the query handler routes the read directly to the primary write model for that single request.</li>
   </ul>
 </div>
 
@@ -514,11 +500,11 @@ flowchart TB
         <td><strong>SAGA Pattern</strong></td>
         <td>Executing distributed business transactions across multiple databases.</td>
         <td>Workflows spanning multiple bounded contexts (e.g., Checkout, Fulfillment).</td>
-        <td>Requires writing complex compensating transactions; isolation anomalies (dirty reads).</td>
+        <td>Requires writing compensating transactions; isolation anomalies (dirty reads, where a step sees another step's uncommitted change).</td>
       </tr>
       <tr>
         <td><strong>CQRS</strong></td>
-        <td>High query latency and $N+1$ network calls when querying across services.</td>
+        <td>High query latency and $N+1$ network calls (one request plus one per item) when querying across services.</td>
         <td>High-read platforms, complex dashboard views, rich full-text search requirements.</td>
         <td>Increased infrastructure complexity and inherent eventual consistency lag.</td>
       </tr>

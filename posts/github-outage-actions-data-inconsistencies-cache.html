@@ -88,7 +88,7 @@
         <span class="badge badge-rounds">Data Inconsistency</span>
       </div>
       <h1 class="article-title">GitHub Outage Dissection: Actions Breakdown, Cascading Inconsistencies &amp; Cache Invalidation</h1>
-      <p class="article-subtitle">How a 43-second optical link severance triggered a 24-hour global outage: cross-region replication lag, split-brain write divergence, and the harrowing reality of cache pollution.</p>
+      <p class="article-subtitle">How a 43-second optical link severance triggered a 24-hour global outage: cross-region replication lag, split-brain write divergence, and the effects of cache pollution.</p>
       <div class="article-meta">
         <span class="meta-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> 24 min read</span>
         <span class="meta-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> Outage Dissections</span>
@@ -105,7 +105,7 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Executive Post-Mortem Abstract</div>
-          <p>On October 21, 2018, routine network maintenance severed the primary 100Gbps optical backbone between GitHub’s primary US-East (Virginia) data center and secondary US-West (Seattle) data center for exactly <strong>43 seconds</strong>. While 43 seconds of packet loss should be absorbed cleanly by distributed retry policies, it provoked a <strong>24-hour, 11-minute catastrophic degradation</strong>. Automated orchestrators promoted out-of-sync West Coast replicas to active masters, causing write divergence across thousands of tables. As writes landed on divergent MySQL topologies, application tiers read corrupted rows and poisoned internal Redis/Memcached layers, creating widespread GitHub Actions, webhooks, and pull request failures.</p>
+          <p>On October 21, 2018, network maintenance severed the primary 100Gbps optical backbone between GitHub’s primary US-East (Virginia) data center and secondary US-West (Seattle) data center for exactly <strong>43 seconds</strong>. Distributed retry policies can normally absorb 43 seconds of packet loss. This event instead caused a <strong>24-hour, 11-minute degradation</strong>. Automated orchestrators promoted out-of-sync West Coast replicas to active masters, which caused write divergence across thousands of tables. As writes landed on divergent MySQL topologies, application tiers read corrupted rows and poisoned the internal Redis and Memcached caches. The result was widespread failures in GitHub Actions, webhooks and pull requests.</p>
         </div>
 
         <h2 id="incident-timeline">1. High-Precision Incident Timeline</h2>
@@ -122,7 +122,7 @@
               <tr>
                 <td><strong>22:52:11</strong></td>
                 <td>Optical Link Loss</td>
-                <td>43-second transatlantic/transcontinental fiber link disconnects between US-East and US-West datacenters.</td>
+                <td>43-second cross-country fiber link disconnects between US-East and US-West datacenters.</td>
               </tr>
               <tr>
                 <td><strong>22:52:45</strong></td>
@@ -154,12 +154,12 @@
         </div>
 
         <h2 id="architecture-and-divergence">2. Architectural Dissection: MySQL Replication &amp; Orchestrator</h2>
-        <p>GitHub operated a geo-distributed database architecture consisting of dozens of MySQL clusters sharded by domain (Repositories, Users, Pull Requests, Actions). Each cluster featured:</p>
+        <p>GitHub operated a geo-distributed database architecture consisting of dozens of MySQL clusters sharded by domain (Repositories, Users, Pull Requests, Actions). A replica is a copy of a database that replays the primary's changes. Sharding means splitting the data across clusters. Each cluster featured:</p>
         <ul>
           <li><strong>Primary Master in US-East:</strong> Handled all authoritative writes.</li>
-          <li><strong>Local Synchronous Replicas in US-East:</strong> Replicated via semi-synchronous replication for intra-datacenter HA.</li>
-          <li><strong>Cross-Region Replicas in US-West:</strong> Replicated via <em>asynchronous</em> MySQL binary log streaming across dedicated dark fiber.</li>
-          <li><strong>GitHub Orchestrator:</strong> Automated topology management daemon configured to monitor heartbeat health and execute failovers.</li>
+          <li><strong>Local Synchronous Replicas in US-East:</strong> Replicated via semi-synchronous replication for intra-datacenter HA (high availability, so one machine failing does not stop the service). In semi-synchronous replication, the primary waits until at least one replica confirms it has received each change before it confirms the write.</li>
+          <li><strong>Cross-Region Replicas in US-West:</strong> Replicated via <em>asynchronous</em> MySQL binary log streaming across dedicated dark fiber. The binary log (binlog) is MySQL's record of every change. Asynchronous means the primary does not wait for these replicas before confirming a write, so they can fall behind.</li>
+          <li><strong>GitHub Orchestrator:</strong> An automated topology management daemon (a background service) configured to monitor heartbeat health (regular check-in signals from each database) and execute failovers, which means promoting a replica to become the new primary.</li>
         </ul>
 
         <div class="mermaid-diagram-wrapper">
@@ -196,7 +196,7 @@
             <text x="640" y="105" text-anchor="middle" font-size="13" font-weight="700" fill="var(--accent-rose)">US-West Datacenter (Seattle)</text>
 
             <rect x="490" y="130" width="140" height="50" rx="4" fill="var(--svg-tint-red)" stroke="var(--accent-rose)" stroke-width="2"/>
-            <text x="560" y="152" text-anchor="middle" font-size="11" font-weight="700" fill="var(--accent-rose)">Promoted Master!</text>
+            <text x="560" y="152" text-anchor="middle" font-size="11" font-weight="700" fill="var(--accent-rose)">Promoted Master</text>
             <text x="560" y="168" text-anchor="middle" font-size="9" fill="var(--accent-rose)">Lacks 43s of Writes</text>
 
             <rect x="650" y="130" width="140" height="50" rx="4" fill="var(--bg-card)" stroke="var(--border-color)" stroke-width="1"/>
@@ -212,24 +212,25 @@
         </div>
 
         <h2 id="the-split-brain-nightmare">3. The Dual-Master Split-Brain Nightmare</h2>
-        <p>Because the cross-region link severed completely, the Orchestrator agents in US-West could not communicate with the US-East master. Concluding that US-East had died, Orchestrator initiated an <strong>automated failover</strong>: it promoted the local US-West replica to master and reconfigured local proxy layers.</p>
+        <p>Split brain is the state where two databases both believe they are the primary and both accept writes. It is dangerous because their data then diverges.</p>
+        <p>Because the cross-region link was fully severed, the Orchestrator agents in US-West could not reach the US-East master. Concluding that US-East had died, Orchestrator started an <strong>automated failover</strong>. It promoted the local US-West replica to master and reconfigured local proxy layers (the routers that send queries to the right database).</p>
 
         <div class="callout callout-warning">
           <div class="callout-title">⚠️ The Critical Failure: East Never Stopped Writing</div>
-          <p>US-East had <em>not</em> died. The local app servers in Virginia were healthy and continuously serving active users, committing thousands of writes to the East Master. When the network reconnected 43 seconds later, both data centers hosted an active, writable MySQL master with identical server IDs, diverging auto-increment keys, and incompatible binary logs. Neither master could replicate from the other without fatal duplicate key errors.</p>
+          <p>US-East had <em>not</em> died. The local app servers in Virginia were healthy and continuously serving active users, committing thousands of writes to the East Master. When the network reconnected 43 seconds later, both data centers hosted an active, writable MySQL master with diverging auto-increment keys (the numbers the database assigns to new rows, which can collide across two masters) and incompatible binary logs. Neither master could replicate from the other without fatal duplicate key errors.</p>
         </div>
 
         <h2 id="cache-pollution-cascade">4. The Silent Threat: Cache Invalidation Poisoning</h2>
         <p>Why did it take 24 hours to recover when the network restored in 43 seconds? The answer lies in <strong>Cache Pollution</strong>:</p>
 
         <ol>
-          <li><strong>Read-Repair and Stale Lookups:</strong> When West Coast web workers processed requests against the lagging West Master, they queried records that did not yet exist (or had outdated states).</li>
-          <li><strong>Cache Ingestion:</strong> The application tier faithfully wrote these stale, incomplete records into local Memcached and Redis clusters with standard 24-hour time-to-live (TTL) headers.</li>
+          <li><strong>Stale lookups:</strong> When West Coast web workers processed requests against the lagging West Master, they queried records that did not yet exist (or had outdated states).</li>
+          <li><strong>Cache Ingestion:</strong> The application tier wrote these stale, incomplete records into local Memcached and Redis clusters with standard 24-hour time-to-live (TTL) headers. A TTL is the lifetime of a cached entry, after which it expires.</li>
           <li><strong>The Result:</strong> Even after database connections were restored, users loading pull requests, repository releases, or CI/CD runs fetched cached garbage data. Webhooks were dropped, Actions workflows stalled waiting on nonexistent parent commits, and UI dashboards displayed phantom state.</li>
         </ol>
 
         <h2 id="disaster-recovery-procedure">5. The Recovery Strategy: Surgical Data Reconciliation</h2>
-        <p>To recover without unrecoverable customer data loss, GitHub executed a high-stakes, multi-step engineering mitigation:</p>
+        <p>To recover without losing customer data, GitHub ran a multi-step mitigation. The steps below are the sequence described in this analysis. An idempotent patch gives the same result even if it is applied twice, so a retry is safe.</p>
 
         <pre><code class="language-text">Step 1: Immediate Freeze
   └── Set entire site to Maintenance / Read-Only Mode.
@@ -247,13 +248,13 @@ Step 3: Topology Realignment
 
 Step 4: Global Cache Invalidation & Backlog Drain
   └── Perform flush_all across all Redis & Memcached clusters.
-  └── Slowly open throttle gates on webhook queues to prevent thundering herd.
+  └── Slowly open throttle gates on webhook queues to prevent a thundering herd (a flood of retries that overloads the system all at once).
   └── Restore full read/write traffic after 24h 11m.</code></pre>
 
         <h2 id="engineering-takeaways">6. Systems Engineering Takeaways</h2>
         <ol>
-          <li><strong>Fencing and Fencing Tokens are Non-Negotiable:</strong> A failover must never promote a replica without positive, verifiable fencing of the old master. If you cannot prove the old master has stopped accepting writes, promoting a new one guarantees split-brain.</li>
-          <li><strong>Beware of Cross-Region Automated Failover:</strong> Automated failover across wide-area networks (WAN) is fraught with false positives. Unless governed by a multi-datacenter consensus protocol (e.g., Raft or Paxos with a third witness region), cross-region failover should require human verification.</li>
+          <li><strong>Fencing and Fencing Tokens are Non-Negotiable:</strong> Fencing means blocking an old master from accepting writes before a replacement takes over. A fencing token is a number that increases with each new leader, so storage can reject writes from an old leader that still holds an older token. A failover must never promote a replica without positive, verifiable fencing of the old master. If you cannot prove the old master has stopped accepting writes, promoting a new one can cause split brain.</li>
+          <li><strong>Beware of Cross-Region Automated Failover:</strong> Automated failover across wide-area networks (WAN) is prone to false positives, where a healthy node is judged dead because the network between sites is slow or broken. Consensus protocols such as Raft or Paxos let a group of nodes agree on one leader, and a third witness region helps a majority decide. Unless governed by such a multi-datacenter protocol, cross-region failover should require human verification.</li>
           <li><strong>Caches Magnify Database Outages 100x:</strong> If a database returns stale or erroneous data, applications will eagerly cache that corruption. Systems must implement versioned cache keys or invalidate caches proactively upon topology changes.</li>
         </ol>
       </article>

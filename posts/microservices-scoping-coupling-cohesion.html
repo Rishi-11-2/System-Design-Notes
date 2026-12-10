@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Scoping Microservices Right: Loose Coupling &amp; High Cohesion — System Design Notes</title>
-  <meta name="description" content="Master the art of sizing and scoping microservices using Domain-Driven Design (DDD) Bounded Contexts, Loose Coupling, High Cohesion, and avoiding the Distributed Monolith trap.">
+  <meta name="description" content="Guidance on sizing and scoping microservices using Domain-Driven Design (DDD) Bounded Contexts, Loose Coupling, High Cohesion, and avoiding the Distributed Monolith trap.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -87,7 +87,7 @@
           The prefix "micro" in microservices is notoriously misleading. Many engineering teams mistakenly believe that microservices should be sized by lines of code (e.g. "under 500 lines") or by isolated CRUD entities (e.g. creating a separate service for <code>UserPreferences</code>, <code>UserProfile</code>, and <code>UserAvatar</code>).
         </p>
         <p>
-          This fine-grained decomposition leads to <strong>nano-services</strong>. When services are sliced too thin, single business operations require multi-hop synchronous RPC chains across 10 different network endpoints. The result is the worst of all worlds: the operational fragility and latency of a distributed system paired with the tight coupling of a monolith—commonly termed a <strong>Distributed Monolith</strong>.
+          This fine-grained decomposition leads to <strong>nano-services</strong>, which are services so small that they do little on their own. When services are sliced too thin, a single business operation requires a multi-hop synchronous RPC chain (remote procedure calls, where each service waits for the next one) across 10 different network endpoints. The result is the worst of all worlds: the operational fragility and latency of a distributed system paired with the tight coupling of a monolith—commonly termed a <strong>Distributed Monolith</strong>.
         </p>
         <div class="callout warning">
           <div class="callout-title">The Cardinal Rule of Scoping</div>
@@ -138,7 +138,7 @@
         <ol>
           <li><strong>Data Coupling:</strong> Two services reading or writing to the same database schema. If Service A alters a table column, Service B crashes.</li>
           <li><strong>Temporal Coupling:</strong> Service A requires an immediate, synchronous response from Service B to finish its work. If Service B is slow or down, Service A fails.</li>
-          <li><strong>Contract / Model Coupling:</strong> Leaking internal database entities across public APIs (e.g. returning raw ORM models rather than versioned DTOs).</li>
+          <li><strong>Contract / Model Coupling:</strong> Leaking internal database entities across public APIs (e.g. returning raw ORM models rather than versioned DTOs). An ORM (object-relational mapping) model is a code object that mirrors a database table. A DTO (data transfer object) is a plain object shaped for the API, which can be versioned separately from the database.</li>
         </ol>
       </section>
 
@@ -152,14 +152,14 @@
         </p>
         <ul>
           <li><strong>High Cohesion:</strong> The requirement change affects exactly <strong>one</strong> service. The team writes code, runs tests, and deploys that single service.</li>
-          <li><strong>Low Cohesion:</strong> Modifying a discount calculation rule requires modifying the Order Service, Cart Service, Invoice Service, and Notification Service. This is an immediate architectural smell indicating fragmented domain boundaries.</li>
+          <li><strong>Low Cohesion:</strong> Modifying a discount calculation rule requires modifying the Order Service, Cart Service, Invoice Service, and Notification Service. This is a clear architectural smell (a sign of a deeper design problem) that points to fragmented domain boundaries.</li>
         </ul>
       </section>
 
       <section id="bounded-contexts">
         <h2>4. Applying Domain-Driven Design (DDD) Bounded Contexts</h2>
         <p>
-          The most robust methodology for identifying microservice boundaries is Eric Evans' concept of <strong>Bounded Contexts</strong>. In a complex enterprise, the exact same word often has radically different meanings depending on the context:
+          The most robust methodology for identifying microservice boundaries is Eric Evans' concept of <strong>Bounded Contexts</strong>. A bounded context is a boundary inside which a term has one exact meaning. In a complex enterprise, the same word often has very different meanings depending on the context:
         </p>
 
         <table class="data-table">
@@ -190,7 +190,7 @@
         </table>
 
         <p>
-          Attempting to create a single "Universal Product Service" that serves all three contexts results in an unmaintainable god-object table with 80 columns. Instead, each bounded context should be its own microservice, storing only the attributes relevant to its domain.
+          Attempting to create a single "Universal Product Service" that serves all three contexts results in an unmaintainable "god object" (one table or class that holds everything) with 80 columns. Instead, each bounded context should be its own microservice, storing only the attributes relevant to its domain.
         </p>
       </section>
 
@@ -224,7 +224,7 @@
           <li><strong>Enforce Independent Deployability:</strong> Can you deploy this service to production right now without coordinating with any other team? If no, it is tightly coupled.</li>
           <li><strong>Strict Domain Data Ownership:</strong> Does this service own 100% of its data tables? No shared databases, no direct cross-service SQL joins.</li>
           <li><strong>Prefer Asynchronous Events Over Synchronous RPCs:</strong> Publish domain events (e.g. <code>OrderCreated</code>) so downstream services react independently.</li>
-          <li><strong>Expose Versioned Stable Contracts:</strong> Use Protobuf / gRPC or OpenAPI schemas with strict backward-compatibility rules.</li>
+          <li><strong>Expose Versioned Stable Contracts:</strong> Use Protobuf (Protocol Buffers, a binary schema format) with gRPC, or OpenAPI (a format for describing REST APIs), and follow strict backward-compatibility rules.</li>
           <li><strong>Merge Nano-Services When in Doubt:</strong> It is far easier to split a cohesive service later than to debug a distributed monolith across 20 nano-services.</li>
         </ul>
       </section>

@@ -94,15 +94,20 @@
         </a>
       </div>
 
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: status of Rockset</div>
+        <p>Rockset was acquired by OpenAI in June 2024, and its hosted cloud service was shut down that September. Its customers were moved off the platform. The design below is still worth studying, because it shows how a database can separate ingestion, storage and query work. For the acquisition, see <a href="https://openai.com/index/openai-acquires-rockset/" target="_blank">OpenAI's announcement</a>.</p>
+      </div>
+
       <section id="the-realtime-analytics-gap">
         <h2>1. The Real-Time Analytics Dilemma</h2>
-        <p>Modern data-driven applications demand operational analytics: customer-facing dashboards, real-time personalization, fraud detection engines, and IoT monitoring. These workloads require executing complex analytical SQL queries (aggregations, filters, multi-way joins) over streaming, semi-structured JSON documents with <strong>sub-second query latencies</strong> and <strong>sub-second data freshness</strong>.</p>
+        <p>Modern data-driven applications demand operational analytics: customer-facing dashboards, real-time personalization, fraud detection engines, and IoT monitoring. These workloads require executing complex analytical SQL queries (aggregations, filters, multi-way joins) over streaming, semi-structured JSON documents. Aggregations compute totals and averages, and multi-way joins combine three or more tables. The system must return results with <strong>sub-second query latencies</strong> (each query finishes in under one second) and <strong>sub-second data freshness</strong> (new data is queryable within a second of arriving).</p>
 
         <p>Existing database categories fail when forced into this intersection:</p>
         <ul>
-          <li><strong>Cloud Data Warehouses (Snowflake, BigQuery):</strong> Built for batch or micro-batch ETL pipelines. Ingestion latency ranges from several minutes to hours, and per-query costs and concurrency limits prohibit high-QPS live application serving.</li>
-          <li><strong>Operational Relational Databases (PostgreSQL, MySQL):</strong> Excellent for OLTP point lookups, but lack vectorized columnar execution engines. Analytical scans over millions of rows saturate CPU cores and cause lock contention on live transactional tables.</li>
-          <li><strong>Search Engines (Elasticsearch, OpenSearch):</strong> Fast for keyword filtering, but highly inefficient at numeric aggregations (Doc Values require heavy memory) and completely incapable of executing distributed SQL joins without pre-denormalization.</li>
+          <li><strong>Cloud Data Warehouses (Snowflake, BigQuery):</strong> Built for batch or micro-batch ETL pipelines. Ingestion latency ranges from several minutes to hours, and per-query costs and concurrency limits (how many queries can run at once) make high-QPS (high queries-per-second) live application serving impractical.</li>
+          <li><strong>Operational Relational Databases (PostgreSQL, MySQL):</strong> Excellent for OLTP (online transaction processing, many small reads and writes) point lookups, but lack vectorized columnar execution engines. These process batches of column values at a time rather than one row at a time. Analytical scans over millions of rows saturate CPU cores and cause lock contention on live transactional tables.</li>
+          <li><strong>Search Engines (Elasticsearch, OpenSearch):</strong> Fast for keyword filtering, but highly inefficient at numeric aggregations (Doc Values, the per-field column store used for sorting and aggregation, require heavy memory) and completely incapable of executing distributed SQL joins without pre-denormalization.</li>
         </ul>
 
         <div class="note-box">
@@ -115,39 +120,35 @@
         <p>To decouple compute, storage, and ingestion, Rockset pioneered the <strong>Aggregator-Leaf-Tailer (ALT)</strong> architecture. Unlike monolithic database architectures where a single process handles writes, indexing, and queries, ALT splits responsibilities into three independently scalable tiers:</p>
 
         <div class="mermaid">
-flowchart TD
-  subgraph Sources ["Streaming &amp; Batch<br/>Data Sources"]
-    Kafka["Apache Kafka / Kinesis"]
-    CDC["Debezium CDC<br/>(Postgres/Mongo)"]
-    S3["Cloud Object Stores<br/>(S3/GCS)"]
+flowchart TB
+  subgraph Sources ["Data sources"]
+    Kafka["Kafka / Kinesis, Debezium CDC<br/>(Postgres, Mongo), S3 / GCS"]
   end
 
-  subgraph Tailers ["Tailer Tier<br/>(Stateless Ingestion)"]
-    T1["Tailer Worker 1<br/>• Smart Schema Inference<br/>• Document Shredding"]
-    T2["Tailer Worker 2<br/>• Smart Schema Inference<br/>• Document Shredding"]
+  subgraph Tailers ["Tailer tier<br/>(Stateless)"]
+    T1["Tailer 1<br/>shredding"]
+    T2["Tailer 2<br/>shredding"]
   end
   Sources --> Tailers
+  T1 ~~~ T2
 
-  subgraph Leaves ["Leaf Tier<br/>(Stateful Indexing &amp; Storage)"]
-    L1["Leaf Node 1<br/>• Embedded RocksDB<br/>• Converged Index<br/>• NVMe Cache"]
-    L2["Leaf Node 2<br/>• Embedded RocksDB<br/>• Converged Index<br/>• NVMe Cache"]
+  subgraph Leaves ["Leaf tier<br/>(Stateful)"]
+    L1["Leaf 1<br/>RocksDB"]
+    L2["Leaf 2<br/>RocksDB"]
   end
+  L1 ~~~ L2
   Tailers -->|Batch Writes| Leaves
 
-  subgraph CloudStorage ["Durable Shared<br/>Storage Tier"]
-    ObjStore["Cloud Object Storage (S3 / GCS)<br/>• Immutable SSTables<br/>• Shared Checkpoints"]
-    Compactor["Remote Compaction Fleet<br/>(Serverless Background Merging)"]
+  subgraph CloudStorage ["Shared storage"]
+    ObjStore["S3 / GCS<br/>SSTables"]
+    Compactor["Remote compactors"]
   end
   Leaves -->|Async Flush &amp; Replicate| ObjStore
   Compactor -->|Compacts SSTs| ObjStore
 
-  subgraph Aggregators ["Aggregator Tier<br/>(Stateless Query Engine)"]
-    A1["Aggregator Coordinator<br/>• ANSI SQL Parser<br/>• Optimizer &amp; Execution DAG"]
-  end
+  A1["Aggregator tier<br/>Stateless SQL engine"]
 
-  subgraph Clients ["Application Clients"]
-    App["Live Web / Mobile<br/>Applications"]
-  end
+  App["Application clients<br/>Web and mobile apps"]
 
   App -->|SQL Queries| A1
   A1 -->|Distributed Sub-Queries| L1
@@ -157,12 +158,12 @@ flowchart TD
 
       <section id="the-tailer-tier">
         <h2>3. The Tailer Tier: Continuous Streaming &amp; Smart Schemas</h2>
-        <p>The <strong>Tailer</strong> is the stateless entry point for external data streams. Tailers maintain persistent pull connections to sources (e.g., subscribing to Kafka partition offsets or polling AWS S3 event notifications).</p>
+        <p>The <strong>Tailer</strong> is the stateless entry point for external data streams. Tailers maintain persistent pull connections to sources. For example, a Tailer reads a Kafka topic from a saved offset (the position of the last message it processed within a partition), or polls AWS S3 event notifications to learn about new files.</p>
 
         <h3>Dynamic Type Inference: Smart Schemas</h3>
         <p>In traditional databases, developers must define a schema up-front (<code>CREATE TABLE</code>). When a developer introduces a new nested JSON field or sends mixed data types (e.g., <code>"age": 28</code> in one record and <code>"age": "28"</code> in another), standard databases reject the record or require schema migration downtime.</p>
 
-        <p>Rockset's Tailer implements <strong>Smart Schema</strong>: it accepts arbitrary, deeply nested semi-structured JSON without schema declarations. Each document is shredded into paths, and data types are bound dynamically at the value level. A document with mixed types is indexed cleanly without type coercion errors.</p>
+        <p>Rockset's Tailer implements <strong>Smart Schema</strong>: it accepts arbitrary, deeply nested semi-structured JSON without schema declarations. Each document is shredded into paths, and data types are bound dynamically at the value level. A document with mixed types is indexed without type-coercion errors (type coercion means converting a value, such as the string "28", into another type, such as the number 28, so it fits a fixed schema).</p>
       </section>
 
       <section id="the-leaf-tier">
@@ -172,19 +173,19 @@ flowchart TD
         <p>Under the hood, every shard on a Leaf node is powered by an embedded instance of <strong>RocksDB</strong>, Facebook's high-performance key-value store built on a Log-Structured Merge-tree (LSM-tree):</p>
 
         <ul>
-          <li><strong>Sequential Write Speed:</strong> LSM-trees convert random incoming document updates into sequential appends to an in-memory <code>MemTable</code> and Write-Ahead Log (WAL), providing high write throughput.</li>
-          <li><strong>The Converged Index:</strong> As records enter the Leaf, the engine does not merely store raw bytes. It shreds every field and writes simultaneously to a Row Store, Column Store, and Inverted Search Index—all mapped into RocksDB key-value pairs.</li>
+          <li><strong>Sequential Write Speed:</strong> LSM-trees convert random incoming document updates into sequential appends to an in-memory <code>MemTable</code> (a sorted buffer in memory) and a Write-Ahead Log (WAL, an on-disk log of every change written before it is applied), providing high write throughput.</li>
+          <li><strong>The Converged Index:</strong> As records enter the Leaf, the engine does not merely store raw bytes. It shreds every field (splits the document into one entry per field path) and writes it at the same time to a Row Store (all fields of a document together), a Column Store (all values of one field together), and an Inverted Search Index (maps each value to the documents that contain it). All three are stored as RocksDB key-value pairs.</li>
           <li><strong>Local NVMe Block Cache:</strong> Leaves maintain hot data blocks in local NVMe solid-state storage. Queries that hit the local cache bypass network hops entirely, executing in sub-millisecond time.</li>
         </ul>
       </section>
 
       <section id="the-aggregator-tier">
         <h2>5. The Aggregator Tier: Distributed Query Coordination</h2>
-        <p>The <strong>Aggregator</strong> tier is a stateless distributed SQL execution engine. When an application issues an ANSI SQL query:</p>
+        <p>The <strong>Aggregator</strong> tier is a stateless distributed SQL execution engine. When an application issues an ANSI SQL query (the standard SQL language used across most databases):</p>
 
         <ol>
           <li><strong>Parsing &amp; Logical Planning:</strong> The Aggregator validates SQL syntax, resolves collection names, and constructs a logical query tree.</li>
-          <li><strong>Cost-Based Optimization &amp; Predicate Push-down:</strong> The optimizer inspects available index statistics (from the Converged Index) to decide whether to evaluate a filter using the Inverted Index, a point lookup using the Row Index, or a vectorized scan using the Columnar Index.</li>
+          <li><strong>Cost-Based Optimization &amp; Predicate Push-down:</strong> A predicate is a filter condition such as <code>age &gt; 30</code>. Push-down means applying the filter as close to the data as possible, so less data moves over the network. The optimizer inspects available index statistics (from the Converged Index) to decide whether to evaluate a filter using the Inverted Index, a point lookup using the Row Index, or a vectorized scan using the Columnar Index.</li>
           <li><strong>Leaf Fan-Out:</strong> The Aggregator partitions the physical plan into distributed sub-queries and broadcasts them to the specific Leaf nodes holding relevant shards.</li>
           <li><strong>Stream Merging &amp; Final Aggregations:</strong> Leaves stream intermediate result batches back to the Aggregator. The Aggregator performs final global joins, sorts (<code>ORDER BY</code>), and limit evaluations before returning the payload to the client.</li>
         </ol>
@@ -197,11 +198,11 @@ flowchart TD
         <p>Rockset pioneered <strong>RocksDB-Cloud</strong>, extending the storage engine to treat cloud object storage (AWS S3) as its durable backing store:</p>
 
         <div class="note-box">
-          <strong>Storage-Compute Decoupling:</strong> When a Leaf node flushes its MemTable, the resulting immutable SSTable is written directly to AWS S3. Local NVMe disks function strictly as ephemeral read/write caches. If a Leaf node crashes, a replacement node can spin up in seconds, attach the existing SST manifests from S3, and begin serving queries immediately via zero-copy clone mechanisms.
+          <strong>Storage-Compute Decoupling:</strong> When a Leaf node flushes its MemTable, the resulting immutable SSTable is written directly to AWS S3. Local NVMe disks (fast solid-state drives) act only as temporary read and write caches. If a Leaf node crashes, a replacement node can start in seconds, attach the existing SST manifests (the lists of SST files that make up each shard) from S3, and begin serving queries at once. It does this with zero-copy clones, which point at the existing files instead of copying their bytes.
         </div>
 
         <h3>Remote Compaction</h3>
-        <p>In standard LSM-trees, background compactions (merging and deduplicating sorted runs across Level $L_i \to L_{i+1}$) consume 30–50% of CPU and IOPS bandwidth, causing severe "write stalls" and query latency tail spikes. Rockset offloads compactions to a dedicated, autoscaling fleet of <strong>Serverless Remote Compactors</strong>. Leaf query nodes remain 100% dedicated to serving low-latency user queries.</p>
+        <p>In standard LSM-trees, a compaction merges sorted files from one level into the next larger level (levels run from $L_i$ to $L_{i+1}$, each holding more data than the one before) and drops values that were overwritten. Compaction keeps reads fast, but it is heavy background work. It consumes 30–50% of CPU and IOPS (input/output operations per second) bandwidth, causing severe "write stalls" and query latency tail spikes. Rockset offloads compactions to a dedicated, autoscaling fleet of <strong>Serverless Remote Compactors</strong>. Leaf query nodes remain 100% dedicated to serving low-latency user queries.</p>
       </section>
 
       <section id="lifecycle-walkthrough">
@@ -233,7 +234,7 @@ flowchart TD
                 <td><strong>3. Shard Ingestion &amp; WAL</strong></td>
                 <td>Leaf Node (RocksDB)</td>
                 <td>&lt; 20 ms</td>
-                <td>Sequential append to MemTable and WAL; immediately queryable!</td>
+                <td>Sequential append to MemTable and WAL; immediately queryable.</td>
               </tr>
               <tr>
                 <td><strong>4. SQL Query Optimization</strong></td>

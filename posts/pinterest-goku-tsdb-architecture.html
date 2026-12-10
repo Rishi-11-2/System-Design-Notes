@@ -92,32 +92,47 @@
         </div>
       </section>
 
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: the terms in this article</div>
+        <ul>
+          <li><strong>Time-series database (TSDB):</strong> a database that stores values as they change over time, each tagged with the time it was recorded. Example: CPU use of one server, sampled every 10 seconds.</li>
+          <li><strong>OpenTSDB:</strong> an open-source TSDB that stores its data in HBase. <strong>HBase</strong> is a distributed database that runs on <strong>HDFS</strong> (the Hadoop Distributed File System).</li>
+          <li><strong>JVM garbage collection:</strong> the Java Virtual Machine periodically pauses a program to free memory it no longer uses. Long pauses delay queries.</li>
+          <li><strong>Write amplification:</strong> the storage engine writes far more bytes to disk than the application wrote. Compaction, which merges files, is one cause.</li>
+          <li><strong>Goku:</strong> Pinterest's in-memory TSDB, written in C++, that replaces OpenTSDB for operational metrics.</li>
+        </ul>
+      </div>
+
       <section id="gorilla-compression">
         <h2>2. Gorilla Compression Algorithms: 12x Memory Reduction</h2>
         <p>
-          To make storing billions of telemetry points entirely in RAM economically feasible, Goku implements the <strong>Facebook Gorilla Compression Algorithms</strong>:
+          To make storing billions of telemetry points entirely in RAM economically feasible, Goku implements the <strong>Facebook Gorilla compression algorithms</strong>. Gorilla is the method Facebook described in 2015 for its in-memory time-series database. It encodes each timestamp and each value as the difference from the previous one, so that regular data needs very few bits:
         </p>
 
         <div class="note-box">
           <h4>1. Timestamp Delta-of-Delta Compression</h4>
           <p>
-            Metrics typically arrive at regular intervals (e.g., every 10 seconds). The delta between consecutive timestamps $D = T_i - T_{i-1}$ is nearly constant. By computing the <em>delta-of-delta</em> $D' = D_i - D_{i-1}$:
+            Metrics typically arrive at regular intervals (e.g., every 10 seconds). The <em>delta</em> is the time gap between two consecutive timestamps: $D = T_i - T_{i-1}$. For regular data this gap is nearly constant. By computing the <em>delta-of-delta</em> $D' = D_i - D_{i-1}$:
           </p>
           <ul>
-            <li>If $D' = 0$, store a single bit <code>'0'</code>!</li>
+            <li>If $D' = 0$, store a single bit <code>'0'</code>.</li>
             <li>If $-63 \le D' \le 64$, store <code>'10'</code> followed by 7 bits.</li>
-            <li>Compacts standard 8-byte (64-bit) Unix timestamps down to an average of <strong>1.37 bits per timestamp</strong>!</li>
+            <li>Compacts standard 8-byte (64-bit) Unix timestamps down to an average of <strong>1.37 bits per timestamp</strong>.</li>
           </ul>
+          <div class="callout callout-tip">
+            <div class="callout-title">Added context: the other timestamp cases</div>
+            <p>The two cases above cover the most common data. The Gorilla paper also defines longer prefix codes for larger gaps, so a timestamp that breaks the schedule costs more bits but is still stored. See the <a href="https://engineering.fb.com/2017/02/03/core-data/beringei-a-high-performance-time-series-storage-engine/" target="_blank">Facebook Beringei engineering post</a>, which describes the open-source engine built on this work.</p>
+          </div>
 
           <h4>2. Floating-Point Value XOR Compression</h4>
           <p>
-            Consecutive metric values (e.g. CPU% or memory usage) are often identical or change only in lower-order bits:
+            Consecutive metric values (e.g. CPU% or memory usage) are often identical or change only in their lower-order bits (the rightmost bits of the binary number):
           </p>
           <ul>
-            <li>Compute bitwise XOR of current float with previous float: $X = V_i \oplus V_{i-1}$.</li>
-            <li>If $X = 0$, store a single bit <code>'0'</code>.</li>
-            <li>If $X \neq 0$, store variable-length bit-packed bits excluding redundant leading and trailing zeros.</li>
-            <li>Compacts 8-byte double precision floats down to an average of <strong>1.3 bytes per value</strong> (83% compression).</li>
+            <li>Compute the bitwise XOR (exclusive OR, which sets a bit to 1 only where the two inputs differ) of the current float and the previous float: $X = V_i \oplus V_{i-1}$.</li>
+            <li>If $X = 0$, the values are identical. Store a single bit <code>'0'</code>.</li>
+            <li>If $X \neq 0$, store only the meaningful bits in the middle of $X$. Leading and trailing zeros carry no information, so they are dropped. The encoder stores how many zeros were dropped and how many bits remain, so the decoder knows how much to read.</li>
+            <li>Compacts 8-byte double-precision floats (64-bit numbers) down to an average of <strong>1.3 bytes per value</strong> (83% compression).</li>
           </ul>
         </div>
       </section>
@@ -125,7 +140,7 @@
       <section id="goku-architecture">
         <h2>3. Goku In-Memory System Topology</h2>
         <p>
-          Goku is written in modern C++ to eliminate all JVM garbage collection pauses and provide bare-metal memory alignment:
+          Goku is written in modern C++ to eliminate all JVM garbage collection pauses and to control exactly how data is laid out in memory:
         </p>
 
         <div class="code-box">
@@ -159,9 +174,9 @@
           In modern telemetry, metrics are queried by multidimensional tags: <code>service=api AND host=ip-10-0-1-5 AND region=us-east-1</code>.
         </p>
         <ul>
-          <li><strong>Series ID Mapping:</strong> Every unique combination of metric name and tags is assigned a dense 32-bit integer <code>SeriesID</code>.</li>
-          <li><strong>Inverted Index with Roaring Bitmaps:</strong> Each tag key-value pair points to a Roaring Bitmap containing the SeriesIDs matching that tag.</li>
-          <li><strong>Bitwise AND Filtering:</strong> Querying multi-tag filters is reduced to sub-millisecond bitwise <code>AND</code> operations across bitmaps, retrieving thousands of matching time-series in under 1ms.</li>
+          <li><strong>Series ID Mapping:</strong> Every unique combination of metric name and tags is assigned a 32-bit integer <code>SeriesID</code>. The IDs are kept dense, meaning they fill a compact range of small numbers rather than being scattered, which keeps the bitmaps small.</li>
+          <li><strong>Inverted Index with Roaring Bitmaps:</strong> An inverted index maps each tag value to the series that have it. Each tag key-value pair points to a Roaring Bitmap (a compressed set of integers that is fast to combine) containing the SeriesIDs matching that tag.</li>
+          <li><strong>Bitwise AND Filtering:</strong> A query with several tags becomes a bitwise <code>AND</code> across the bitmaps. The result keeps only the IDs present in every bitmap, so it is the set of series that match all the tags. Goku reports this takes under 1 ms and returns thousands of matching time series.</li>
         </ul>
       </section>
 
@@ -171,8 +186,8 @@
           Goku's query engine is optimized for high-speed columnar data scans:
         </p>
         <ul>
-          <li><strong>SIMD Vectorization:</strong> Scanning and aggregating floating-point time slices (e.g. computing the 95th percentile CPU across 1,000 servers) utilizes AVX-512 vector instructions.</li>
-          <li><strong>Lock-Free Reader Concurrency:</strong> Time series segments are appended by a single ingestion worker and read lock-free via atomic length pointers, eliminating mutex contention.</li>
+          <li><strong>SIMD Vectorization:</strong> SIMD (single instruction, multiple data) means one CPU instruction works on several values at once. Scanning and aggregating floating-point time slices (e.g. computing the 95th percentile CPU across 1,000 servers) uses AVX-512, an x86 instruction set that handles 512 bits at a time.</li>
+          <li><strong>Lock-Free Reader Concurrency:</strong> One ingestion worker appends points to each series. Readers take no lock. They read a length value that the writer updates atomically (in one step that cannot be seen half done), so they only see points that are fully written. This removes mutex contention, where threads wait in line for a shared lock.</li>
         </ul>
       </section>
 
@@ -184,7 +199,7 @@
         <div class="note-box">
           <ul>
             <li><strong>Hot In-Memory Tier (0 to 24 Hours):</strong> Retains 1-second and 10-second high-resolution data in RAM for interactive real-time debugging and alerting. Sub-50ms latency.</li>
-            <li><strong>Cold S3 Tier (24 Hours to 1 Year):</strong> As segments age past 24 hours, background worker threads downsample data (roll up 10s intervals into 5-minute averages), pack compressed blocks, and upload them to Amazon S3.</li>
+            <li><strong>Cold S3 Tier (24 Hours to 1 Year):</strong> As segments age past 24 hours, background worker threads downsample data (reduce resolution by rolling up 10-second points into 5-minute averages), pack compressed blocks, and upload them to Amazon S3.</li>
           </ul>
         </div>
       </section>
@@ -230,7 +245,7 @@
           <ul>
             <li><strong>In-Memory TSDBs Beat Disk Engines for Dashboards:</strong> Serving live operational telemetry from RAM eliminates disk seek bottlenecks and delivers deterministic sub-50ms queries.</li>
             <li><strong>Gorilla Compression Makes RAM Affordable:</strong> Delta-of-delta timestamp encoding and floating-point XOR packing compress time-series data by over 12x, fitting billions of points into modest RAM pools.</li>
-            <li><strong>Bitmaps Accelerate Multi-Dimensional Tag Queries:</strong> Roaring Bitmaps transform complex metadata filtering into ultra-fast CPU bitwise operations.</li>
+            <li><strong>Bitmaps Accelerate Multi-Dimensional Tag Queries:</strong> Roaring Bitmaps turn complex metadata filtering into fast CPU bitwise operations.</li>
             <li><strong>Tier Storage by Data Age:</strong> Keep raw high-resolution metrics in memory for 24 hours, downsample older data, and archive to inexpensive cloud object storage (S3) for historical analytics.</li>
           </ul>
         </div>

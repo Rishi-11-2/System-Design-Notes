@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sharing Databases in Microservices: Anti-Pattern or Pragmatic Transition? — System Design Notes</title>
-  <meta name="description" content="Deep architectural analysis of shared database topologies: schema coupling, row-level locking bottlenecks, transaction boundaries, and the migration path to database-per-service.">
+  <meta name="description" content="Architectural analysis of shared database topologies: schema coupling, row-level locking bottlenecks, transaction boundaries, and the migration path to database-per-service.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -85,7 +85,7 @@
       <section id="the-shared-database-spectrum">
         <h2>1. The Shared Database Spectrum: The Core Dilemma</h2>
         <p>
-          In traditional monolithic architectures, the relational database serves as the ultimate source of truth, transactional anchor, and integration hub. Cross-domain queries, joins, and transactions are resolved seamlessly inside the database engine using SQL.
+          In traditional monolithic architectures, the relational database serves as the ultimate source of truth, transactional anchor, and integration hub. Cross-domain queries, joins, and transactions are resolved inside the database engine using SQL.
         </p>
         <p>
           When engineering organizations begin breaking monoliths into microservices, the easiest initial path is often to leave the shared database untouched while deploying separate application services that connect to the same schemas. While superficially convenient, <strong>sharing a database across multiple microservices is widely considered one of the most toxic architectural anti-patterns in distributed systems</strong>. It constructs an illusion of independence while entrenching profound, invisible data coupling.
@@ -136,7 +136,7 @@
 
         <h3>Bypassing Business Logic &amp; Domain Validation</h3>
         <p>
-          The most destructive symptom of a shared database is the circumvention of domain logic. If the Inventory Service contains business invariants (e.g. "reserve inventory, check expiry dates, apply warehouse safety margins"), but the Order Service writes directly to the <code>inventory_items</code> table via raw SQL, all domain rules are bypassed. Data corruption ensues, and debugging requires scouring multiple codebases to locate which service executed the bad query.
+          The most destructive symptom of a shared database is the circumvention of domain logic. If the Inventory Service contains business invariants (e.g. "reserve inventory, check expiry dates, apply warehouse safety margins"), but the Order Service writes directly to the <code>inventory_items</code> table via raw SQL, all domain rules are bypassed. Data corruption follows, and debugging requires searching multiple codebases to find which service ran the bad query.
         </p>
       </section>
 
@@ -146,16 +146,16 @@
           A shared database destroys operational isolation:
         </p>
         <ul>
-          <li><strong>Connection Pool Exhaustion:</strong> An unexpected traffic surge in the Marketing Analytics service can exhaust the primary database's <code>max_connections</code>, taking down the mission-critical Payment processing service.</li>
-          <li><strong>Table &amp; Row Lock Contention:</strong> A slow reporting query running <code>SELECT ... FOR UPDATE</code> or an unindexed query locking table pages blocks write transactions originating from critical customer-facing services.</li>
-          <li><strong>Single Point of Hardware Failure:</strong> If the shared database instance encounters disk corruption, CPU exhaustion, or an AWS RDS failover, every single service across the organization fails simultaneously.</li>
+          <li><strong>Connection Pool Exhaustion:</strong> A connection pool is a set of reusable database connections. An unexpected traffic surge in the Marketing Analytics service can use up the primary database's <code>max_connections</code> (the maximum number of simultaneous connections it allows), taking down the mission-critical Payment processing service.</li>
+          <li><strong>Table &amp; Row Lock Contention:</strong> A slow reporting query running <code>SELECT ... FOR UPDATE</code> (which locks the selected rows) or an unindexed query locking table pages blocks write transactions originating from critical customer-facing services.</li>
+          <li><strong>Single Point of Hardware Failure:</strong> If the shared database instance encounters disk corruption, CPU exhaustion, or an AWS RDS (Amazon Relational Database Service) failover, every service across the organization fails at the same time.</li>
         </ul>
       </section>
 
       <section id="pragmatic-exceptions">
         <h2>4. Pragmatic Exceptions &amp; Temporary Transitional States</h2>
         <p>
-          While dogmatically avoided as a permanent target architecture, shared databases can be pragmatically tolerated in strictly governed circumstances:
+          While dogmatically avoided as a permanent target architecture, shared databases can be pragmatically tolerated in tightly governed circumstances:
         </p>
 
         <div class="grid-3">
@@ -165,7 +165,7 @@
           </div>
           <div class="card">
             <div class="card-title">2. Strangler Fig Phase 1 Migration</div>
-            <p>During the initial weeks of carving a new service out of a monolith, sharing the database allows rapid deployment of application logic before tackling data migration.</p>
+            <p>A strangler fig migration replaces a monolith one piece at a time. During the initial weeks of carving a new service out of a monolith, sharing the database allows rapid deployment of application logic before tackling data migration.</p>
           </div>
           <div class="card">
             <div class="card-title">3. Logical Schema Segregation</div>
@@ -182,7 +182,7 @@
         <ol>
           <li><strong>Encapsulate Access Behind an API:</strong> Refactor all external direct SQL queries across codebases to route through Service A's REST/gRPC API.</li>
           <li><strong>Provision New Dedicated Database:</strong> Create an isolated database cluster owned exclusively by Service A.</li>
-          <li><strong>Dual-Write &amp; Change Data Capture (CDC):</strong> Use Debezium / Kafka Connect to stream historical and real-time CDC updates from the legacy table to the new database.</li>
+          <li><strong>Dual-Write &amp; Change Data Capture (CDC):</strong> A dual write means writing to two places at once. CDC reads a database's change log instead of its tables. Use Debezium and Kafka Connect (a framework that moves data between systems) to stream historical and real-time CDC updates from the legacy table to the new database.</li>
           <li><strong>Reconciliation &amp; Consistency Validation:</strong> Run continuous background diff scripts comparing primary and target datastores.</li>
           <li><strong>Switch Read Traffic &amp; Cut-Over:</strong> Direct all reads to the new database; switch writes; permanently drop the legacy table.</li>
         </ol>
@@ -191,7 +191,7 @@
       <section id="saga-vs-2pc">
         <h2>6. Distributed Consistency: 2PC vs. Sagas</h2>
         <p>
-          Once databases are separated, atomic ACID multi-table joins are eliminated. Distributed systems must choose between two consistency models:
+          ACID means atomicity (all or nothing), consistency (rules always hold), isolation (concurrent transactions do not interfere) and durability (committed data survives a crash). Once databases are separated, a single ACID transaction can no longer span them. Distributed systems must choose between two consistency models:
         </p>
 
         <table>
@@ -205,13 +205,13 @@
           <tbody>
             <tr>
               <td><strong>Two-Phase Commit (2PC / XA)</strong></td>
-              <td>Central coordinator locks resources across all databases before issuing commit.</td>
+              <td>Central coordinator locks resources across all databases before issuing commit. XA is the standard interface for this protocol.</td>
               <td><span class="badge badge-crit">Anti-Pattern</span> Extreme latency, blocking locks, single point of coordinator failure.</td>
             </tr>
             <tr>
               <td><strong>Saga Pattern (Orchestrated)</strong></td>
               <td>Central workflow coordinator issues sequential local transactions and triggers compensating rollbacks on failure.</td>
-              <td><span class="badge badge-info">Production Standard</span> Highly available, non-blocking, eventual consistency.</td>
+              <td><span class="badge badge-info">Production Standard</span> Highly available, non-blocking, eventual consistency (data across services catches up over time rather than instantly).</td>
             </tr>
             <tr>
               <td><strong>Saga Pattern (Choreographed)</strong></td>
@@ -235,7 +235,7 @@
 
       <div class="article-footer">
         <div class="footer-nav">
-          <a href="microservices-graceful-timeouts-resilience.html" class="prev-post">← Safely & Gracefully Handling Timeouts in Microservices</a>
+          <a href="microservices-graceful-timeouts-resilience.html" class="prev-post">← Safely &amp; Gracefully Handling Timeouts in Microservices</a>
           <a href="microservices-sync-vs-async-communication.html" class="next-post">Synchronous vs. Asynchronous Communication in Microservices →</a>
         </div>
       </div>
@@ -249,8 +249,8 @@
         <nav class="toc-list">
           <a href="#the-shared-database-spectrum" class="toc-link">1. The Shared Database Spectrum</a>
           <a href="#the-database-as-api-trap" class="toc-link">2. The Database-as-an-API Trap</a>
-          <a href="#concurrency-and-locking" class="toc-link">3. Concurrency, Locks & Blast Radii</a>
-          <a href="#pragmatic-exceptions" class="toc-link">4. Pragmatic Exceptions & Temporary Utility</a>
+          <a href="#concurrency-and-locking" class="toc-link">3. Concurrency, Locks &amp; Blast Radii</a>
+          <a href="#pragmatic-exceptions" class="toc-link">4. Pragmatic Exceptions &amp; Temporary Utility</a>
           <a href="#migration-to-isolated-db" class="toc-link">5. The Migration Protocol: Shared to Isolated</a>
           <a href="#saga-vs-2pc" class="toc-link">6. Distributed Consistency: 2PC vs. Sagas</a>
           <a href="#production-checklist" class="toc-link">7. Production Checklist</a>
