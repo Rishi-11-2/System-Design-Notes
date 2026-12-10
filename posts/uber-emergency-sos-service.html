@@ -105,7 +105,7 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Architectural Takeaway: Zero-Failure Architecture for Life-Critical Events</div>
-          <p>Unlike standard ride-hailing services (e.g., dynamic fare pricing, ETA predictions, or driver tipping) where occasional network dropouts or eventual consistency can be tolerated, an <strong>Emergency SOS Service is a life-critical distributed system</strong>. When a passenger or driver in distress activates the emergency button, the system cannot drop requests, stall behind backlogged batch jobs, or crash due to regional cloud infrastructure outages. The architecture must guarantee <strong>99.999% availability (Five Nines)</strong>, <strong>sub-second dispatch latency (&lt; 1,000ms)</strong>, dual-channel offline mobile fallbacks, real-time spatial reverse geocoding, and direct digital integration with <strong>Public Safety Answering Points (PSAPs / 911 via RapidSOS)</strong> paired with asynchronous <strong>Apache Kafka</strong> event fanout.</p>
+          <p>Unlike standard ride-hailing services (e.g., dynamic fare pricing, ETA predictions, or driver tipping) where occasional network dropouts or eventual consistency can be tolerated, an <strong>Emergency SOS Service is a life-critical distributed system</strong>. When a passenger or driver in distress activates the emergency button, the system cannot drop requests, stall behind backlogged batch jobs, or crash due to regional cloud infrastructure outages. The architecture must guarantee <strong>99.999% availability (Five Nines)</strong>, <strong>sub-second dispatch latency (&lt; 1,000ms)</strong>. It also needs dual-channel offline mobile fallbacks, real-time spatial reverse geocoding, and direct digital integration with <strong>Public Safety Answering Points (PSAPs / 911 via RapidSOS)</strong> paired with asynchronous <strong>Apache Kafka</strong> event fanout.</p>
         </div>
 
         <h2 id="executive-summary">1. Executive Summary &amp; The Life-Critical Paradigm</h2>
@@ -118,7 +118,7 @@
           <li>Mobile cellular connections in transit are notoriously volatile, oscillating rapidly between 5G, LTE, 3G, and total radio blackouts in tunnels or underpasses.</li>
         </ul>
 
-        <p>To deliver a bulletproof safety net, Uber engineered a multi-tiered architecture that combines client-side network redundancy, priority ingress routing, in-memory context synthesis, synchronous first-responder dispatch, and asynchronous event streaming. This case study dissects the architectural patterns and technical invariants behind Uber's Emergency SOS platform.</p>
+        <p>To deliver a reliable safety net, Uber engineered a multi-tiered architecture that combines client-side network redundancy, priority ingress routing, in-memory context synthesis, synchronous first-responder dispatch, and asynchronous event streaming. This case study dissects the architectural patterns and technical invariants behind Uber's Emergency SOS platform.</p>
 
         <h2 id="functional-requirements">2. Functional Requirements &amp; Safety Workflow</h2>
         <p>The Emergency SOS platform orchestrates complex multi-party safety workflows across passengers, drivers, backend services, external law enforcement agencies, and trusted family contacts:</p>
@@ -149,14 +149,27 @@
         <h2 id="non-functional-slos">3. Non-Functional Invariants &amp; SLOs</h2>
         <p>Because human safety is at stake, the platform is bounded by strict, auditable Service Level Objectives (SLOs):</p>
         <ul>
-          <li><strong>Availability: $99.999\%$ (Five Nines):</strong> Maximum allowable cumulative downtime across the global infrastructure is strictly under <strong>5.26 minutes per year</strong>. Single points of failure (SPOFs) are eliminated across every tier.</li>
+          <li><strong>Availability: $99.999\%$ (Five Nines):</strong> Maximum allowable cumulative downtime across the global infrastructure is less than <strong>5.26 minutes per year</strong>. Single points of failure (SPOFs) are eliminated across every tier.</li>
           <li><strong>Dispatch Latency: $P_{99} < 1,000\text{ ms}$:</strong> From the instant the user taps the SOS confirmation button on their smartphone, the digital emergency packet must be ingested, enriched, geocoded, and transmitted to the 911 dispatch broker in <strong>less than one second</strong>.</li>
-          <li><strong>Delivery Guarantee: Strictly At-Least-Once:</strong> Under zero circumstances may an SOS signal be dropped or silently swallowed. Multi-layered retry strategies, client-side fallback channels, and durable event logs ensure penetration through network degradations.</li>
-          <li><strong>Strict Idempotency:</strong> A panicked passenger repeatedly tapping the emergency button must not spawn multiple duplicate 911 CAD (Computer Aided Dispatch) tickets, which would confuse first responders and waste municipal emergency resources.</li>
+          <li><strong>Delivery Guarantee: At-Least-Once:</strong> Under zero circumstances may an SOS signal be dropped or silently swallowed. Multi-layered retry strategies, client-side fallback channels, and durable event logs ensure delivery despite network degradation.</li>
+          <li><strong>Idempotency:</strong> A panicked passenger repeatedly tapping the emergency button must not spawn multiple duplicate 911 CAD (Computer Aided Dispatch) tickets, which would confuse first responders and waste municipal emergency resources.</li>
         </ul>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: network and emergency-services terms</div>
+          <ul>
+            <li><strong>TCP and TLS:</strong> TCP is the transport protocol that delivers an ordered, reliable stream of bytes. TLS encrypts that stream.</li>
+            <li><strong>WebSocket:</strong> a connection that stays open, so the server can push messages to the app without a new request each time.</li>
+            <li><strong>HTTP 202 Accepted:</strong> the server has received the request and will process it later. It does not mean the work is finished.</li>
+            <li><strong>Edge proxy:</strong> a server at the network edge, close to the user, that receives requests first and forwards them to internal services.</li>
+            <li><strong>Token bucket:</strong> a rate limiter in which each client holds a bucket of tokens that refills over time. Each request takes one token, and a request that finds no token is rejected.</li>
+            <li><strong>Public Safety Answering Point (PSAP):</strong> a call centre that answers emergency calls for a region. In the US, 911 calls go to PSAPs.</li>
+            <li><strong>Computer Aided Dispatch (CAD):</strong> the software dispatchers use to open incidents and assign responders.</li>
+          </ul>
+        </div>
+
         <h2 id="client-resilience">4. Client-Side Resilience &amp; Dual-Channel Telemetry</h2>
-        <p>A mobile device in transit cannot assume reliable TCP/IP connectivity. Cellular handovers between radio towers, network congestion in urban canyons, or physical transit through tunnels routinely break active TCP sockets. Relying solely on standard REST APIs would result in catastrophic message loss.</p>
+        <p>A mobile device in transit cannot assume reliable TCP/IP connectivity. Cellular handovers between radio towers, network congestion in urban canyons, or physical transit through tunnels routinely break active TCP sockets. Relying solely on standard REST APIs would result in serious message loss.</p>
 
         <h3 id="cellular-data-channel">4.1 Primary Cellular Data Channel</h3>
         <p>When the rider or driver confirms an emergency SOS, the mobile application immediately captures current device telemetry and dispatches a prioritized HTTPS / gRPC request over TLS to the nearest Uber edge proxy:</p>
@@ -205,30 +218,25 @@
 
         <div class="diagram-wrapper">
           <div class="mermaid">
-flowchart TD
-  Rider["Rider / Driver Mobile App<br/>SOS Button Tap"] --> Gateway["Edge API Gateway<br/>Priority Queue & Rate-Limit Bypass"]
-  Gateway --> Orchestrator["SOS Orchestration Core<br/>Idempotency Lock & Redis Cache Fetch"]
-  
-  subgraph SyncFastTrack["Synchronous Fast-Track<br/>(< 500ms SLA)"]
-    direction TB
-    Orchestrator --> Geocode["Reverse Geocoding Service<br/>Spatial H3 Index (< 15ms)"]
-    Geocode --> RapidSOS["RapidSOS Emergency Broker API<br/>Direct Digital Push to 911 / PSAP"]
-    RapidSOS --> Persist["High-Durability Incident DB<br/>Cassandra / DynamoDB (Active State)"]
-  end
-
-  subgraph AsyncPipeline["Asynchronous Event Pipeline<br/>(Apache Kafka)"]
-    direction TB
-    Orchestrator --> Kafka["Kafka Topic: emergency.sos.triggered<br/>(acks=all, Replication Factor=3)"]
-    Kafka --> ContactConsumer["Emergency Contact Notifier<br/>Twilio SMS with Live Tracking URL"]
-    Kafka --> SOCConsumer["Safety Operations Center (SOC)<br/>24/7 Agent Dashboard & Voice Callback"]
-    Kafka --> StreamConsumer["Telemetry Streamer<br/>Elevates Driver App GPS to 1-sec Burst"]
-    Kafka --> AuditConsumer["Immutable Legal Audit Store<br/>Append-Only Compliance Ledger"]
-  end
+flowchart TB
+  Rider["Rider app<br/>SOS tap"] --> Gateway["Edge gateway<br/>Priority queue"]
+  Gateway --> Orchestrator["SOS orchestrator<br/>Idempotency lock"]
+  Orchestrator --> Geocode["Geocoding<br/>H3 index, under 15ms"]
+  Geocode --> RapidSOS["RapidSOS<br/>Push to 911"]
+  RapidSOS --> Persist["Incident DB<br/>Cassandra or DynamoDB"]
+          </div>
+          <div class="mermaid">
+flowchart LR
+  Orchestrator["SOS orchestrator"] --> Kafka["Kafka topic<br/>emergency.sos.triggered"]
+  Kafka --> ContactConsumer["Contact SMS"]
+  Kafka --> SOCConsumer["SOC dashboard"]
+  Kafka --> StreamConsumer["GPS streamer"]
+  Kafka --> AuditConsumer["Audit ledger"]
           </div>
         </div>
 
         <h3 id="sync-fast-track">6.1 Synchronous 911 Fast-Track (&lt; 500ms SLA)</h3>
-        <p>The synchronous path handles strictly what is required to get first responders rolling toward the vehicle:</p>
+        <p>The synchronous path handles only what is required to get first responders rolling toward the vehicle:</p>
         <ol>
           <li>Acquires an atomic distributed idempotency lock in Redis.</li>
           <li>Pulls cached trip metadata (vehicle plate, driver name, make/model) from in-memory Redis clusters.</li>
@@ -299,6 +307,18 @@ Track live vehicle location here: https://trip.uber.com/sos/live/9948201a?token=
         <h3 id="dynamic-gps-stream">9.3 Elevated 1-Second GPS Telemetry Streaming</h3>
         <p>Normally, the driver mobile application streams GPS breadcrumbs to Uber backends once every 4 seconds to conserve device battery and cellular data. Upon receiving the SOS trigger event, a push notification command elevates the driver app's telemetry loop to <strong>high-frequency 1-second bursts</strong>, ensuring that dispatchers track vehicle movements in near real time.</p>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: delivery and idempotency terms</div>
+          <ul>
+            <li><strong>At-least-once delivery:</strong> a message is retried until it is acknowledged. It may arrive more than once, but it is not lost.</li>
+            <li><strong>Idempotent operation:</strong> an operation that gives the same result however many times it is repeated, so retries and repeated taps have no extra effect.</li>
+            <li><strong>Idempotency key:</strong> an identifier sent with a request so the server can recognize a repeat.</li>
+            <li><strong>Redis SET with NX and EX:</strong> NX means "set only if the key does not already exist", and EX sets an expiry in seconds. Together they form a lock that releases itself after the expiry.</li>
+            <li><strong>Finite state machine (FSM):</strong> a fixed set of named states with a list of allowed moves between them.</li>
+            <li><strong>Apache Kafka:</strong> a distributed log that stores events in order, so many consumers can each read every event.</li>
+          </ul>
+        </div>
+
         <h2 id="idempotency-state-machine">10. Idempotency &amp; Incident State Machine</h2>
         <p>Handling panicked human behavior requires robust software design. In moments of terror, users repeatedly hammer buttons, and cellular network retries duplicate packets.</p>
 
@@ -321,50 +341,19 @@ Track live vehicle location here: https://trip.uber.com/sos/live/9948201a?token=
         <p>Every state transition is written to an append-only, immutable database ledger with nanosecond-precision timestamps for legal and regulatory compliance.</p>
 
         <h2 id="system-sequence-flow">11. End-to-End System Sequence Flow</h2>
-        <p>The complete end-to-end trace illustrates how synchronous dispatch and asynchronous event fanout cooperate seamlessly:</p>
+        <p>The complete end-to-end trace illustrates how synchronous dispatch and asynchronous event fanout work together:</p>
 
         <div class="diagram-wrapper">
           <div class="mermaid">
-sequenceDiagram
-  autonumber
-  actor User as Rider/Driver (In Distress)
-  participant App as Mobile App Client
-  participant Edge as Edge API Gateway
-  participant Core as SOS Orchestration Service
-  participant Redis as Redis Cache & Idempotency
-  participant Geocode as Spatial Reverse Geocoder
-  participant RapidSOS as RapidSOS 911 Broker API
-  participant Kafka as Apache Kafka Event Bus
-  participant SOC as 24/7 Safety Ops Center
-  participant Contacts as Emergency Contacts (SMS)
-
-  User->>App: 1. Tap Emergency SOS Confirmation
-  par Dual-Channel Trigger
-    App->>App: 2a. Trigger Native OS Phone Dialer (Call 911)
-  and
-    App->>Edge: 2b. POST /safety/sos/trigger (Priority Ingress)
-  end
-
-  Edge->>Core: 3. Forward to SOS Orchestrator (Rate Limit Bypassed)
-  Core->>Redis: 4. Atomic Lock (SET NX) & Fetch Trip Context
-  Redis-->>Core: 5. Return Vehicle, Driver & Passenger Profiles
-  Core->>Geocode: 6. Convert (Lat, Lon) to Street Address (< 15ms)
-  Geocode-->>Core: 7. "4th & Market St, San Francisco, CA"
-  
-  par Synchronous 911 Dispatch (< 500ms SLA)
-    Core->>RapidSOS: 8a. POST /v1/emergencies (Digital Packet)
-    RapidSOS-->>Core: 9a. 200 OK (Routed to SF Police Dispatch CAD)
-  and Asynchronous Event Streaming
-    Core->>Kafka: 8b. Produce emergency.sos.triggered (acks=all)
-  end
-
-  Core-->>Edge: 10. HTTP 202 Accepted { incident_id: "inc_90214" }
-  Edge-->>App: 11. Render "Help Dispatched & 911 Connected" UI
-
-  par Kafka Consumer Fanout
-    Kafka->>Contacts: 12. Send SMS with Live GPS Tracking Link
-    Kafka->>SOC: 13. Spawn Urgent Ticket on 24/7 Agent Dashboard
-  end
+flowchart TB
+  A["1. Rider taps SOS<br/>Phone dialer opens 911 in parallel"] --> B["2. Edge gateway forwards packet<br/>Rate limit bypassed"]
+  B --> C["3. SOS core takes Redis lock<br/>and fetches trip context"]
+  C --> D["4. Reverse geocode location"]
+  D --> E["5a. Send packet to RapidSOS"]
+  D --> F["5b. Produce event to Kafka"]
+  E --> G["6a. RapidSOS routes to PSAP"]
+  F --> H["6b. Consumers notify contacts and SOC"]
+  D --> I["7. Return HTTP 202 Accepted<br/>with incident ID"]
           </div>
         </div>
 

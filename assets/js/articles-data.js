@@ -555,7 +555,7 @@ const ARTICLES_DATA = [
     "categorySlug": "in-memory-redis",
     "badge": "Storage Engine",
     "pdfSource": "Docs/DragonflyDB_BPlus_Tree_Sorted_Set_Technical_Breakdown.pdf",
-    "excerpt": "Why DragonflyDB replaces Redis SkipLists with in-memory B+ Trees, 3.2-byte vs 37-byte pointer overhead, 256-byte cache-line aligned leaf nodes, 40% memory reduction, and 5x to 24x throughput scaling.",
+    "excerpt": "Why DragonflyDB replaces Redis SkipLists with in-memory B+ Trees, 3.7-byte vs 37-byte per-entry overhead, 256-byte cache-line aligned leaf nodes, 40% memory reduction, and up to 24x throughput on 8 threads.",
     "tags": [
       "DragonflyDB",
       "Redis",

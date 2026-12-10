@@ -105,7 +105,7 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Architectural Takeaway: Decoupling Understanding from Retrieval</div>
-          <p>Standard search engines (Elasticsearch, Apache Solr) are optimized for inverted index lookups and TF-IDF/BM25 text scoring, but they are completely blind to multi-entity grammatical intent. In food aggregation platforms, queries are non-homogeneous composite strings containing dishes, restaurant brands, cuisines, locations, and conversational filler words. Firing raw strings directly into Elasticsearch triggers catastrophic relevance failures where title-boosted full-text matches promote restaurants whose names match stop-words or dish names over actual user targets. By introducing an <strong>Intent Identification Detour</strong> microservice powered by <strong>Byte Pair Encoding (BPE)</strong>, <strong>domain-trained Word2Vec</strong>, and <strong>BiLSTM + CRF sequence tagging</strong>, Zomato converts arbitrary strings into structured entity filters, routing targeted queries to discrete indexes and dramatically improving search precision.</p>
+          <p>Standard search engines (Elasticsearch, Apache Solr) are optimized for inverted index lookups and TF-IDF/BM25 text scoring, but they are completely blind to multi-entity grammatical intent. In food aggregation platforms, queries are non-homogeneous composite strings containing dishes, restaurant brands, cuisines, locations, and conversational filler words. Sending raw strings directly to Elasticsearch causes serious relevance failures. Title-boosted full-text matches promote restaurants whose names match stop-words or dish names over the places the user wanted. To fix this, Zomato added an <strong>Intent Identification Detour</strong> microservice. It uses <strong>Byte Pair Encoding (BPE)</strong>, <strong>domain-trained Word2Vec</strong> and <strong>BiLSTM + CRF sequence tagging</strong> to turn arbitrary strings into structured entity filters. Targeted queries then go to separate indexes, which improves search precision.</p>
         </div>
 
         <h2 id="executive-summary">1. Executive Summary &amp; The Core Dilemma</h2>
@@ -152,7 +152,19 @@
           </div>
         </div>
 
-        <p>Because users interact via a free-form input field, they seamlessly combine multiple entities into a single query string without standard delimiters (e.g., <code>"Pizza Dominos"</code> or <code>"MCD Burger"</code>). The search engine must deduce which token represents a merchant and which token represents an item on that merchant's menu.</p>
+        <p>Because users interact via a free-form input field, they combine multiple entities into a single query string without standard delimiters (e.g., <code>"Pizza Dominos"</code> or <code>"MCD Burger"</code>). The search engine must deduce which token represents a merchant and which token represents an item on that merchant's menu.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: search terms used in this article</div>
+          <ul>
+            <li><strong>Inverted index:</strong> a lookup table that maps each word to the list of documents containing it. Search engines use it to find matches quickly.</li>
+            <li><strong>TF-IDF and BM25:</strong> scoring formulas that rate a document higher when it contains a query word often (term frequency) and when that word is rare across the collection (inverse document frequency). BM25 is the common modern version.</li>
+            <li><strong>Field boost:</strong> a multiplier on the score of matches in one field. A boost of 10 on the title means a title match counts ten times as much as a description match.</li>
+            <li><strong>Elasticsearch and Solr:</strong> open-source search servers built on inverted indexes.</li>
+            <li><strong>Gross merchandise value (GMV):</strong> the total value of orders placed through a marketplace.</li>
+            <li><strong>Speech-to-text (STT):</strong> software that converts spoken audio into written text.</li>
+          </ul>
+        </div>
 
         <h2 id="naive-search-failures">3. Naive Search Engine Failure Modes (Elasticsearch / Solr)</h2>
         <p>To understand why pure information retrieval models fail, consider how distributed search engines like Elasticsearch and Solr are architecturally configured in production systems.</p>
@@ -164,7 +176,7 @@
           <li><strong><code>food_menu</code> Index:</strong> Each document represents an individual menu item linked to a parent restaurant via <code>restaurant_id</code>. Document fields include <code>dish_name</code>, <code>description</code>, <code>price</code>, and <code>ingredients</code>.</li>
         </ul>
 
-        <p>In an inverted index, searching a document collection evaluates text relevance using term matching (BM25 or TF-IDF). Search engineers configure field weights (boosting) so that matches in high-importance fields score exponentially higher than matches in secondary fields:</p>
+        <p>In an inverted index, searching a document collection evaluates text relevance using term matching (BM25 or TF-IDF). Search engineers configure field weights (boosting) so that matches in high-importance fields score much higher than matches in secondary fields:</p>
 
         <div class="callout callout-warning">
           <div class="callout-title">Standard Field Weighting Configuration</div>
@@ -173,7 +185,7 @@
         </div>
 
         <h3 id="best-coffee-dilemma">3.2 The "Best Coffee Near Me" Failure Mode</h3>
-        <p>While field boosting works seamlessly for single-entity queries (such as searching exclusively for a brand name like <code>"Burger King"</code>), it produces severe relevance degradation when users submit composite queries.</p>
+        <p>While field boosting works well for single-entity queries (such as searching exclusively for a brand name like <code>"Burger King"</code>), it produces severe relevance degradation when users submit composite queries.</p>
 
         <p>Consider what occurs when a user fires the query <code>"best coffee near me"</code> directly into Elasticsearch with title boosting enabled ($w_{\text{title}} = 10$):</p>
         <ol>
@@ -186,7 +198,7 @@
               <li><strong>Result 3:</strong> <em>"Bar Best"</em> (matches title token: "best")</li>
             </ul>
           </li>
-          <li><strong>The Catastrophic Flaw:</strong> The user did not want a restaurant whose registered name includes the word "Best". The user wanted a high-rated cafe serving quality coffee in close physical proximity. The search engine completely misconstrued the intent because it treated semantic qualifiers and entity targets as flat text tokens.</li>
+          <li><strong>The main flaw:</strong> The user did not want a restaurant whose registered name includes the word "Best". The user wanted a high-rated cafe serving quality coffee in close physical proximity. The search engine completely misconstrued the intent because it treated semantic qualifiers and entity targets as flat text tokens.</li>
         </ol>
 
         <h2 id="voice-search-inflection">4. The Voice Search Inflection: Conversational &amp; Verbose Inputs</h2>
@@ -259,8 +271,21 @@
           <li><strong>Syntactic Equivalence:</strong> <code>"MCD Burger"</code> and <code>"MCD ke Burger"</code> communicate identical commercial intent: the user wants a burger specifically from McDonald's.</li>
           <li><strong>Regional Culinary Synonyms:</strong> In North India, <code>"rajma rice"</code> and <code>"rajma chawal"</code> refer to the exact same dish (<em>chawal</em> is the Hindi word for rice). A robust model must project both phrases to identical semantic coordinates.</li>
           <li><strong>Phonetic Transliteration Variations:</strong> Because Indian food names are transliterated phonetically into the Latin script, spellings diverge wildly: <em>rumali roti</em> vs. <em>roomali roti</em>.</li>
-          <li><strong>Speech-to-Text Token Concatenation:</strong> Speech recognition models frequently concatenate adjacent words without spaces (e.g., <code>"friedrice"</code> instead of <code>"fried rice"</code>). Naive tokenization by whitespace (<code>string.split(" ")</code>) fails catastrophically on these compound tokens.</li>
+          <li><strong>Speech-to-Text Token Concatenation:</strong> Speech recognition models frequently concatenate adjacent words without spaces (e.g., <code>"friedrice"</code> instead of <code>"fried rice"</code>). Naive tokenization by whitespace (<code>string.split(" ")</code>) fails badly on these compound tokens.</li>
         </ul>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: machine learning terms used in this section</div>
+          <ul>
+            <li><strong>Named Entity Recognition (NER):</strong> labelling spans of text as entities such as a restaurant, a dish or a place.</li>
+            <li><strong>Embedding:</strong> a list of numbers (a vector) that represents a word so that words with similar meanings get similar vectors.</li>
+            <li><strong>Softmax:</strong> a function that turns a model's raw scores for a token into probabilities across all possible tags.</li>
+            <li><strong>LSTM (long short-term memory):</strong> a recurrent neural network cell that reads a sequence one token at a time and keeps a memory of earlier tokens.</li>
+            <li><strong>BIO tags:</strong> each token is labelled B (beginning of an entity), I (inside an entity) or O (outside any entity).</li>
+            <li><strong>Out-of-vocabulary (OOV) word:</strong> a word that never appeared in the training data.</li>
+            <li><strong>Continuous Bag-of-Words (CBOW) and Skip-Gram:</strong> the two ways Word2Vec is trained. CBOW predicts a word from its neighbours. Skip-Gram predicts the neighbours from a word.</li>
+          </ul>
+        </div>
 
         <h2 id="nlp-pipeline-architecture">7. The Machine Learning Pipeline: From Characters to Entities</h2>
         <p>To overcome these challenges, Zomato built a sequence tagging pipeline combining subword tokenization, dense vector embeddings, and recurrent deep learning:</p>
@@ -268,16 +293,16 @@
         <div class="diagram-wrapper">
           <div class="mermaid">
 flowchart TD
-  RawQuery["Raw User Query String<br/>e.g. 'Jack's Aloo Tikki Burger'"] --> BPE["1. Byte Pair Encoding (BPE)<br/>Subword Tokenization (Handles OOV & Compounding)"]
+  RawQuery["Raw User Query String<br/>e.g. 'Jack's Aloo Tikki Burger'"] --> BPE["1. Byte Pair Encoding (BPE)<br/>Subword Tokenization (Handles OOV and Compounding)"]
   BPE --> W2V["2. Domain Word2Vec Model<br/>Dense Embeddings (Vector Dimension = 128 to 256)"]
-  W2V --> BiLSTM["3. Bi-directional LSTM (BiLSTM)<br/>Encodes Past (Forward) & Future (Backward) Context"]
+  W2V --> BiLSTM["3. Bi-directional LSTM (BiLSTM)<br/>Encodes Past (Forward) and Future (Backward) Context"]
   BiLSTM --> CRF["4. Conditional Random Fields (CRF)<br/>Enforces Valid Global Sequence Transitions (BIO Tagging)"]
-  CRF --> ExtractedEntities["Structured Entity Output<br/>{ Restaurant: 'Jack\'s', Dish: 'Aloo Tikki Burger' }"]
+  CRF --> ExtractedEntities["Structured Entity Output<br/>Restaurant: Jack's<br/>Dish: Aloo Tikki Burger"]
           </div>
         </div>
 
         <h3 id="subword-bpe">7.1 Byte Pair Encoding (BPE) for Subword Tokenization</h3>
-        <p>Traditional NLP tokenizers split text strings strictly on whitespace boundaries. In food search, this fails whenever speech recognition omits spaces (<code>"friedrice"</code>) or encounters rare compound regional dishes. <strong>Byte Pair Encoding (BPE)</strong> is an unsupervised subword tokenization algorithm that builds a vocabulary by iteratively merging the most frequently co-occurring byte or character pairs in the training corpus.</p>
+        <p>Traditional NLP tokenizers split text strings only on whitespace boundaries. In food search, this fails whenever speech recognition omits spaces (<code>"friedrice"</code>) or encounters rare compound regional dishes. <strong>Byte Pair Encoding (BPE)</strong> is an unsupervised subword tokenization algorithm that builds a vocabulary by iteratively merging the most frequently co-occurring byte or character pairs in the training corpus.</p>
 
         <div class="callout callout-tip">
           <div class="callout-title">Why BPE Excels at Food Domain Tokenization</div>
@@ -303,7 +328,7 @@ flowchart TD
         <p>Because "rajma chawal" and "rajma rice" appear in identical contexts across hundreds of Punjabi restaurant menus, their vector dot products are maximized. This geometric proximity allows downstream models to recognize culinary synonyms without maintaining manual alias dictionaries.</p>
 
         <h3 id="bilstm-context">7.3 Bi-directional Long Short-Term Memory (BiLSTM)</h3>
-        <p>While Word2Vec provides rich static semantic representations, words change meaning depending on surrounding sentence context. In the query <code>"Jack's Aloo Tikki Burger"</code>, whether <em>"Jack's"</em> is a restaurant brand or a menu item depends entirely on the tokens that follow it. A standard unidirected recurrent neural network or LSTM reads tokens strictly from left to right, computing hidden state $\vec{h}_t$ from previous tokens $x_1, \dots, x_t$. This means that when reading <em>"Jack's"</em> at $t=1$, the model has zero knowledge of the subsequent tokens.</p>
+        <p>While Word2Vec provides rich static semantic representations, words change meaning depending on surrounding sentence context. In the query <code>"Jack's Aloo Tikki Burger"</code>, whether <em>"Jack's"</em> is a restaurant brand or a menu item depends entirely on the tokens that follow it. A standard unidirected recurrent neural network or LSTM reads tokens only from left to right, computing hidden state $\vec{h}_t$ from previous tokens $x_1, \dots, x_t$. This means that when reading <em>"Jack's"</em> at $t=1$, the model has zero knowledge of the subsequent tokens.</p>
 
         <p>A <strong>Bi-directional LSTM (BiLSTM)</strong> resolves this by processing the sequence in two opposing directions simultaneously:</p>
         <ul>
@@ -336,7 +361,7 @@ flowchart TD
 
         <p>$$P(y \mid x) = \frac{\exp\left( \sum_{t=1}^T \left( P_{t, y_t} + A_{y_{t-1}, y_t} \right) \right)}{\sum_{\tilde{y}} \exp\left( \sum_{t=1}^T \left( P_{t, \tilde{y}_t} + A_{\tilde{y}_{t-1}, \tilde{y}_t} \right) \right)}$$</p>
 
-        <p>Using the Viterbi dynamic programming algorithm, the CRF decodes the globally optimal tag sequence that satisfies grammatical transitions across the entire query.</p>
+        <p>Using the Viterbi algorithm (a dynamic programming method that finds the best-scoring path without trying every possible sequence), the CRF decodes the globally optimal tag sequence that satisfies grammatical transitions across the entire query.</p>
 
         <h2 id="production-detour-architecture">8. Production Architecture: The "Intent Detour"</h2>
         <p>With the machine learning model trained, Zomato integrated the inference pipeline into its live production search architecture by introducing the <strong>Intent Detour Pattern</strong>.</p>
@@ -371,20 +396,19 @@ flowchart TD
           <div class="mermaid">
 sequenceDiagram
   autonumber
-  actor User as User Mobile App
-  participant SearchSvc as Search Core Service
-  participant NLPGateway as Intent Inference Gateway (EC2 / Flask)
-  participant ES as Elasticsearch Cluster
+  actor User
+  participant SearchSvc as Search
+  participant NLPGateway as NLP
+  participant ES as Index
 
-  User->>SearchSvc: 1. Submit query "Jack's Aloo Tikki Burger"
-  Note over SearchSvc,NLPGateway: The Intent Detour
-  SearchSvc->>NLPGateway: 2. POST /intent/extract {query: "Jack's Aloo Tikki Burger"}
-  NLPGateway->>NLPGateway: Runs BPE -> Word2Vec -> BiLSTM + CRF
-  NLPGateway-->>SearchSvc: 3. Return Entities: {restaurant: "Jack's", dish: "Aloo Tikki Burger"}
-  Note over SearchSvc,ES: Targeted Multi-Index Query
-  SearchSvc->>ES: 4. Query 'restaurants' where title="Jack's" AND 'food_menu' where dish="Aloo Tikki Burger"
-  ES-->>SearchSvc: 5. Return ranked matching documents
-  SearchSvc->>User: 6. Render Results: "Jack's" outlet on top with "Aloo Tikki Burger" badge highlighted
+  User->>SearchSvc: 1. Send query
+  Note over SearchSvc,NLPGateway: Intent detour
+  SearchSvc->>NLPGateway: 2. Extract entities
+  NLPGateway->>NLPGateway: BPE, Word2Vec, BiLSTM, CRF
+  NLPGateway-->>SearchSvc: 3. Restaurant and dish
+  SearchSvc->>ES: 4. Targeted query
+  ES-->>SearchSvc: 5. Ranked matches
+  SearchSvc->>User: 6. Show results
           </div>
         </div>
 
@@ -511,7 +535,7 @@ sequenceDiagram
           <ol>
             <li><strong>Search Engines Are Inverted Index Stores, Not Language Models:</strong> Distributed search engines like Elasticsearch and Solr excel at high-throughput token matching, boolean filtering, and BM25 document scoring. Expecting a retrieval engine to infer human grammatical intent from unstructured multi-entity strings is an architectural antipattern. Retrieval and query understanding must be separated into distinct architectural tiers.</li>
             <li><strong>The Intent Detour Pattern:</strong> Inserting an inference gateway between the client search service and the storage cluster decouples query comprehension from document retrieval. This allows ML teams to retrain models, update embedding spaces, and add entity types without altering underlying database schemas or reindexing millions of catalog documents.</li>
-            <li><strong>Domain-Specific Pre-Training Outperforms Massive Generic Models:</strong> Large foundational language models frequently miss hyperlocal culinary nuances. Training Word2Vec directly on restaurant menus, regional dish names, and review logs produces domain embeddings that capture localized culinary geometry (e.g., $\vec{v}(\text{rajma chawal}) \approx \vec{v}(\text{rajma rice})$) with a microscopic footprint (&lt; 50 MB) that can be served at sub-10ms latencies.</li>
+            <li><strong>Domain-Specific Pre-Training Outperforms Massive Generic Models:</strong> Large foundational language models frequently miss hyperlocal culinary nuances. Training Word2Vec directly on restaurant menus, regional dish names, and review logs produces domain embeddings that capture localized culinary geometry (e.g., $\vec{v}(\text{rajma chawal}) \approx \vec{v}(\text{rajma rice})$) with a small footprint (&lt; 50 MB) that can be served at sub-10ms latencies.</li>
             <li><strong>Subword Tokenization Solves Transliteration and Speech Errors:</strong> Byte Pair Encoding (BPE) provides an elegant, unsupervised mechanism to handle spelling variations (<em>rumali</em> vs. <em>roomali</em>), speech-to-text token concatenation (<code>"friedrice"</code>), and out-of-vocabulary compound dishes without requiring manual regex dictionaries or exhaustive human curation.</li>
           </ol>
         </div>

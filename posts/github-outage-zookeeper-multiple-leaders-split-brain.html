@@ -105,7 +105,7 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Consensus Failure Abstract</div>
-          <p>Distributed coordination engines like <strong>Apache ZooKeeper</strong>, <strong>etcd</strong>, and <strong>Consul</strong> are mathematically engineered to guarantee that at any given moment in time, exactly <strong>one authoritative leader</strong> exists. In this critical GitHub infrastructure outage, an asymmetric network partition combined with a lease-expiration timing race condition caused a catastrophic breakdown of this invariant: <strong>two ZooKeeper nodes simultaneously believed they were the legitimate, quorum-backed cluster leader</strong>. As clients connected to both leaders, GitHub’s service discovery and database routing layers received conflicting master assignments, routing production writes to two different MySQL databases concurrently.</p>
+          <p>Distributed coordination engines like <strong>Apache ZooKeeper</strong>, <strong>etcd</strong>, and <strong>Consul</strong> are designed to guarantee that at any moment, exactly <strong>one authoritative leader</strong> exists. In this GitHub infrastructure outage, an asymmetric network partition (packets flow in one direction but not the other) combined with a timing race around lease expiry (a lease is a time-limited right to act as leader) broke that rule. <strong>Two ZooKeeper nodes simultaneously believed they were the legitimate, quorum-backed cluster leader</strong>. Clients connected to both leaders. GitHub’s service discovery and database routing layers therefore received conflicting master assignments, and production writes went to two different MySQL databases at the same time.</p>
         </div>
 
         <h2 id="zookeeper-role-at-github">1. The Role of ZooKeeper in GitHub’s Core Topology</h2>
@@ -118,7 +118,21 @@
 
         <div class="callout callout-warning">
           <div class="callout-title">⚠️ The Absolute Prerequisite: Single Leader Invariant</div>
-          <p>ZooKeeper relies on the <strong>Zab (ZooKeeper Atomic Broadcast)</strong> consensus protocol. Zab requires that all writes pass through a single primary leader. The leader assigns a monotonically increasing 64-bit transaction ID ($zxid$), where the upper 32 bits represent the <em>epoch</em> and the lower 32 bits represent the <em>counter</em>. If multiple leaders emerge with diverging epochs, consensus collapses.</p>
+          <p>ZooKeeper relies on the <strong>Zab (ZooKeeper Atomic Broadcast)</strong> consensus protocol. Zab requires that all writes pass through a single primary leader. The leader assigns a monotonically increasing 64-bit transaction ID ($zxid$), where the upper 32 bits represent the <em>epoch</em> and the lower 32 bits represent the <em>counter</em>. If multiple leaders emerge with diverging epochs, consensus breaks down.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Quorum:</strong> a strict majority of the voting nodes. In a 5-node cluster a quorum is 3 nodes, so any two quorums share at least one node.</li>
+            <li><strong>Epoch:</strong> a number that increases each time a new leader is elected. Messages from an older epoch can be recognized and rejected.</li>
+            <li><strong>z-node:</strong> a data node in the ZooKeeper tree. An <em>ephemeral</em> z-node is deleted automatically when the session that created it ends, which is how a lock held by a dead client is released.</li>
+            <li><strong>Lease:</strong> a right to act as leader that is valid only until a deadline. The holder must renew it before it expires.</li>
+            <li><strong>Split-brain:</strong> two parts of a system both act as the active authority at the same time, so their changes conflict.</li>
+            <li><strong>Garbage collection (GC) pause:</strong> a short freeze of a program while its runtime cleans up memory. The process cannot react during the freeze, so its lease can expire without it noticing.</li>
+            <li><strong>ProxySQL:</strong> a proxy in front of MySQL servers that sends each query to a chosen backend. Its routing table says which server is the writable master.</li>
+            <li><strong>Orchestrator:</strong> a tool that monitors MySQL replication topologies and promotes a new master when the current one fails.</li>
+          </ul>
         </div>
 
         <h2 id="how-multiple-leaders-formed">2. The Failure Cascade: How Multiple Leaders Emerged</h2>
@@ -166,14 +180,14 @@
             <rect x="500" y="220" width="280" height="90" rx="4" fill="var(--bg-card)" stroke="var(--border-color)" stroke-width="1"/>
             <text x="515" y="245" font-size="11" font-weight="700" fill="var(--accent)">New Routing Output:</text>
             <text x="515" y="265" font-size="10" fill="var(--text-muted)">• Serves Master = MySQL-B to Client Cluster 2</text>
-            <text x="515" y="285" font-size="10" fill="var(--text-muted)">• Both MySQL-A and MySQL-B accept writes!</text>
+            <text x="515" y="285" font-size="10" fill="var(--text-muted)">• Both MySQL-A and MySQL-B accept writes.</text>
           </svg>
         </div>
 
         <h2 id="step-by-step-divergence-mechanism">3. Step-by-Step Divergence Mechanism</h2>
         <ol>
-          <li><strong>Asymmetric Flapping:</strong> A network switch dropped outbound packets from Leader 1 to Nodes 3, 4, 5, but allowed inbound packets or dropped them intermittently.</li>
-          <li><strong>Election of Leader 2:</strong> Nodes 3, 4, and 5 timed out waiting for Leader 1’s heartbeat. Because they numbered 3 out of 5 nodes, they successfully formed a strict majority quorum ($\frac{5}{2} + 1 = 3$), bumped the epoch to $e_2$, and elected <strong>Node 3 as New Leader</strong>.</li>
+          <li><strong>Asymmetric Flapping:</strong> A network switch dropped outbound packets from Leader 1 to Nodes 3, 4 and 5. Inbound packets still arrived, or were dropped only intermittently. “Flapping” means the link kept failing and recovering.</li>
+          <li><strong>Election of Leader 2:</strong> Nodes 3, 4, and 5 timed out waiting for Leader 1’s heartbeat. Because they numbered 3 out of 5 nodes, they successfully formed a strict majority quorum ($\lfloor \frac{5}{2} \rfloor + 1 = 3$), bumped the epoch to $e_2$, and elected <strong>Node 3 as New Leader</strong>.</li>
           <li><strong>The Old Leader's Delusion:</strong> Leader 1 had a longer socket timeout / GC pause and had not yet acknowledged its loss of quorum. It continued accepting read queries and serving cached leadership leases to clients connected to Partition A.</li>
           <li><strong>Client Divergence:</strong>
             <ul>
@@ -185,17 +199,19 @@
         </ol>
 
         <h2 id="the-fencing-token-solution">4. The Fencing Token Solution</h2>
-        <p>In distributed systems design, relying on a client or leader to "know" when its lease has expired is a fatal flaw. Networks can delay packets indefinitely, and garbage collection (GC) pauses can freeze a process for seconds after its lease expires.</p>
+        <p>In distributed systems design, relying on a client or leader to "know" when its lease has expired is a serious flaw. Networks can delay packets indefinitely, and garbage collection (GC) pauses can freeze a process for seconds after its lease expires.</p>
 
         <div class="callout callout-note">
           <div class="callout-title">📐 The Fencing Token Pattern (Martin Kleppmann)</div>
-          <p>Every time a consensus service grants a leadership lease or assigns a database master, it must issue a strictly monotonically increasing <strong>Fencing Token</strong> (e.g., ZooKeeper epoch + transaction ID):</p>
+          <p>Every time a consensus service grants a leadership lease or assigns a database master, it must issue a monotonically increasing <strong>Fencing Token</strong> (e.g., ZooKeeper epoch + transaction ID):</p>
           $$T_1 = (\text{epoch}: 1, \text{tx}: 104) \quad \longrightarrow \quad T_2 = (\text{epoch}: 2, \text{tx}: 1)$$
-          <p><strong>The Storage Layer Invariant:</strong> The storage tier (MySQL, ProxySQL, or storage server) must record the highest fencing token it has ever observed. If a client submits a write request with token $T_1$, but the storage layer has already observed $T_2$ ($T_1 < T_2$), the storage layer <strong>strictly rejects the write</strong>:</p>
+          <p><strong>The Storage Layer Invariant:</strong> The storage tier (MySQL, ProxySQL, or storage server) must record the highest fencing token it has ever observed. If a client submits a write request with token $T_1$, but the storage layer has already observed $T_2$ ($T_1 < T_2$), the storage layer <strong>rejects the write</strong>:</p>
           $$\text{if } T_{\text{incoming}} \le T_{\text{max\_observed}} \implies \text{REJECT (STALE\_EPOCH)}$$
+          <p>In plain terms, the storage layer keeps the highest token it has seen so far. Each write carries the token of the leader that sent it, and any write with an equal or older token is refused. A former leader that wakes up after a pause therefore cannot write with an outdated token.</p>
         </div>
 
         <h2 id="production-hardening-guidelines">5. Hardening ZooKeeper in Production</h2>
+        <p>The settings in the example below control how quickly ZooKeeper notices a dead or slow peer. <code>tickTime</code> is the basic heartbeat interval in milliseconds. <code>initLimit</code> and <code>syncLimit</code> are counted in ticks: <code>initLimit</code> is how long a follower may take to connect and catch up with the leader, and <code>syncLimit</code> is how far a follower may fall behind before it is dropped.</p>
         <pre><code class="language-text">1. Strict 3-Datacenter Topology:
    └── Never split a 5-node cluster evenly between 2 datacenters (e.g. 3 in East, 2 in West).
    └── If the WAN cuts, the 2-node side stalls, but if the 3-node side network flaps, multiple leaders emerge.

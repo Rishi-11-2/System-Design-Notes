@@ -74,7 +74,7 @@
         </div>
         <h1>Atlassian April 2022 Mega Outage: Why a Communication Gap Caused a 14-Day Downtime for 775 Customers</h1>
         <p class="lead-text">
-          On April 5, 2022, 775 enterprise businesses logged into Jira, Confluence, and Opsgenie only to be met with dead endpoints. What began as a routine maintenance task to disable a deprecated Marketplace app cascaded into a catastrophic 14-day global outage. Explore the engineering anatomy of this disaster: how identical UUID namespaces and script parameter misunderstandings triggered irreversible multi-service deprovisioning, and why the complete absence of bulk restoration tooling forced manual database surgery across two grueling weeks.
+          On April 5, 2022, 775 enterprise businesses logged into Jira, Confluence, and Opsgenie only to be met with dead endpoints. What began as a routine maintenance task to disable a deprecated Marketplace app cascaded into a 14-day global outage. Explore the engineering anatomy of this disaster: how identical UUID namespaces and script parameter misunderstandings triggered irreversible multi-service deprovisioning, and why the complete absence of bulk restoration tooling forced manual database surgery across two long weeks.
         </p>
       </header>
 
@@ -85,9 +85,9 @@
         </p>
         <div class="note-box">
           <ul>
-            <li><strong>Affected Scope:</strong> 775 cloud enterprise tenants (representing ~0.3% of Atlassian’s customer base, but disproportionately large enterprise organizations).</li>
+            <li><strong>Affected Scope:</strong> 775 cloud enterprise customers, covering 883 sites in total (representing ~0.3% of Atlassian’s customer base, but disproportionately large enterprise organizations).</li>
             <li><strong>Products Knocked Offline:</strong> Jira Software, Jira Service Management, Confluence, Opsgenie, Statuspage, and Atlassian Access.</li>
-            <li><strong>Duration:</strong> April 5, 2022 to April 19, 2022 (full restoration took 336 hours).</li>
+            <li><strong>Duration:</strong> from April 5, 2022 at 07:38 UTC to April 18, 2022 at 23:57 UTC, when the last affected sites were restored (about 328 hours).</li>
             <li><strong>Data Loss:</strong> Zero customer data lost. All data remained encrypted and stored on Amazon EBS and RDS snapshots, yet systems were completely unreachable and non-functional.</li>
           </ul>
         </div>
@@ -117,12 +117,26 @@
 │   ./deactivate-site.sh --ids [Site_1, Site_2, ... Site_775]              │
 │                                                                          │
 │ RESULT: The script invoked the Tenant Site Deprovisioning API,           │
-│         deleting all 775 cloud tenant environments instead of the app!   │
+│         deleting all 775 cloud tenant environments instead of the app.   │
 └──────────────────────────────────────────────────────────────────────────┘</div>
 
         <p>
           The administrative script accepted a generic list of IDs. Because Atlassian utilized uniform, raw UUIDs without type prefixes (e.g. <code>b4e2f910-482a-4a88-8422-92a0e5b901a1</code>), the script could not discern whether the parameter represented an App ID, an Organization ID, or a Customer Site ID.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Tenant:</strong> one customer's isolated copy of a cloud product, with its own sites, users and data. A <em>site</em> is one Atlassian Cloud address such as a company's Jira instance.</li>
+            <li><strong>Marketplace add-on:</strong> a third-party or partner extension installed into a product. The add-on was deactivated in this incident, which was the intended action.</li>
+            <li><strong>UUID (universally unique identifier):</strong> a long random string such as <code>b4e2f910-482a-4a88-8422-92a0e5b901a1</code>. Two different kinds of object can share the same format, so the format alone does not show what an ID refers to.</li>
+            <li><strong>Deprovisioning:</strong> removing a tenant's resources and access from the platform.</li>
+            <li><strong>Soft delete:</strong> marking a record as deleted without erasing it, so it can be recovered. A <em>tombstone</em> is the marker left behind.</li>
+            <li><strong>Multi-tenant shard:</strong> one database cluster that holds many tenants, separated by a <code>tenant_id</code> column or by a separate schema for each tenant.</li>
+            <li><strong>Point-in-time recovery (PITR):</strong> restoring a database to its state at an earlier moment, usually from a snapshot plus the change log.</li>
+            <li><strong>Lucene:</strong> the open-source search library that Confluence uses to build its search index.</li>
+            <li><strong>Four-eyes principle:</strong> a rule that a sensitive action needs approval from a second person.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="soft-delete-cascade">
@@ -135,22 +149,22 @@
         </p>
 
         <div class="mermaid">
-flowchart TD
-  Script[Admin Script: Deactivate Site IDs] --> Provisioning[Identity &amp; Tenant Provisioning API]
-  Provisioning -->|Mark Site Tombstoned| TenantDB[(Global Tenant Directory)]
-  Provisioning -->|Publish SiteDeactivated Event| Bus[Kafka / SQS Event Bus]
-  
-  Bus --> Routing[Global API Gateway / DNS Router]
-  Bus --> Jira[Jira Microservice Fleet]
-  Bus --> Conf[Confluence Microservice Fleet]
-  Bus --> Auth[Atlassian Access / SAML SSO]
-  Bus --> Storage[S3 Attachment Storage Layer]
+flowchart TB
+  Script["Admin script<br/>deactivates site IDs"] --> Provisioning["Identity and tenant<br/>provisioning API"]
+  Provisioning -->|"Mark site tombstoned"| TenantDB[("Global tenant directory")]
+  Provisioning -->|"Publish SiteDeactivated"| Bus["Kafka or SQS<br/>event bus"]
 
-  Routing -->|Drop Virtual Host Mapping| 404[Return HTTP 404 / 410 Gone]
-  Jira -->|Detach RDS Tenant Schema| JiraDB[(RDS Multi-Tenant Shards)]
-  Conf -->|Drop Space Permissions &amp; Lucene Index| ConfDB[(Confluence RDS Shards)]
-  Auth -->|Revoke OAuth / Invalidate User Tokens| SSO[Okta / Azure AD Invalidation]
-  Storage -->|Mark S3 Objects Orphaned| S3[(Customer File Buckets)]
+  Bus --> Routing["API gateway<br/>and DNS router"]
+  Bus --> Jira["Jira<br/>microservices"]
+  Bus --> Conf["Confluence<br/>microservices"]
+  Bus --> Auth["Atlassian Access<br/>(SAML SSO)"]
+  Bus --> Storage["S3 attachment<br/>storage"]
+
+  Routing -->|"Drop host mapping"| 404["HTTP 404 or 410 Gone"]
+  Jira -->|"Detach tenant schema"| JiraDB[("RDS shards")]
+  Conf -->|"Drop space permissions<br/>and Lucene index"| ConfDB[("RDS shards")]
+  Auth -->|"Revoke OAuth tokens"| SSO["Okta and Azure AD<br/>sessions invalidated"]
+  Storage -->|"Mark S3 objects orphaned"| S3[("Customer file buckets")]
         </div>
 
         <p>
@@ -194,14 +208,14 @@ AWS RDS Aurora Multi-Tenant Cluster (Shard 42)
 │ 400,000 Jira Issues   │ 2,500,000 Issues (404) │ 120,000 Issues        │
 ├───────────────────────┴────────────────────────┴───────────────────────┤
 │ Point-In-Time Snapshot cannot be restored over live Shard 42!         │
-│ Overwriting Shard 42 would destroy all new writes to Tenant A and C!    │
+│ Overwriting Shard 42 would destroy all new writes to Tenant A and C.    │
 └────────────────────────────────────────────────────────────────────────┘</div>
 
         <p>
           Why point-in-time recovery (PITR) could not be executed directly:
         </p>
         <ol>
-          <li>If Atlassian restored the entire RDS snapshot from before the script execution, it would revert the database state for the <strong>thousands of active, unaffected customers</strong> sharing those same shards, destroying hours of their legitimate business transactions!</li>
+          <li>If Atlassian restored the entire RDS snapshot from before the script execution, it would revert the database state for the <strong>thousands of active, unaffected customers</strong> sharing those same shards, destroying hours of their legitimate business transactions.</li>
           <li>Therefore, to recover Tenant B:
             <ul>
               <li>Spin up a separate, temporary Aurora RDS cluster from the historical snapshot.</li>
@@ -213,7 +227,7 @@ AWS RDS Aurora Multi-Tenant Cluster (Shard 42)
           </li>
         </ol>
         <p>
-          Restoring a single tenant took between <strong>2 and 8 hours</strong>. Multiplying this by 775 tenants across a finite pool of authorized senior database administrators resulted in the grueling 14-day recovery window.
+          Restoring a single tenant took between <strong>2 and 8 hours</strong>. Multiplying this by 775 tenants across a finite pool of authorized senior database administrators resulted in the long 14-day recovery window.
         </p>
       </section>
 
@@ -350,7 +364,7 @@ flowchart LR
             <li><strong>Deletion Without Tested Rollback Is Technical Debt:</strong> If your system features an automated, high-speed deletion or deprovisioning pipeline, you must invest proportional engineering effort into an automated rollback pipeline.</li>
             <li><strong>Design for Blast Radius Minimization:</strong> Administrative tooling must assume human error. Hard limits on batch sizes, canary deactivations, and circuit breakers prevent a single miskeyed argument from taking down hundreds of enterprise accounts.</li>
             <li><strong>Shared Multi-Tenant Storage Amplifies Recovery Friction:</strong> Logical tenant isolation on shared physical database shards makes point-in-time snapshot recovery exponentially complex. Design logical tenant-level snapshotting and export tools from day one.</li>
-            <li><strong>Embed Semantic Type Hints in Identifiers:</strong> Raw UUIDs are an invitation to catastrophic parameter confusion. Prefixing identifiers with their entity domain (e.g. <code>tenant_</code>, <code>app_</code>) eliminates cross-parameter errors at the API gateway layer.</li>
+            <li><strong>Embed Semantic Type Hints in Identifiers:</strong> Raw UUIDs invite serious parameter confusion. Prefixing identifiers with their entity domain (e.g. <code>tenant_</code>, <code>app_</code>) eliminates cross-parameter errors at the API gateway layer.</li>
           </ul>
         </div>
       </section>

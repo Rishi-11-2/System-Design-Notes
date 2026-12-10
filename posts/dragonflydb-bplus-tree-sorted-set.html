@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Why DragonflyDB Uses B+ Trees Instead of SkipLists for Sorted Sets — System Design Notes</title>
-  <meta name="description" content="Architectural breakdown of why DragonflyDB replaced Redis SkipLists with in-memory B+ Trees for Sorted Sets: 40% memory reduction, 5x to 24x throughput scaling, 3.2-byte vs 37-byte pointer overhead, 256-byte cache-line aligned leaf nodes, and million ZADD benchmarks.">
+  <meta name="description" content="Architectural breakdown of why DragonflyDB replaced Redis SkipLists with in-memory B+ Trees for Sorted Sets: 40% memory reduction, about 3.4x single-thread and up to 24x 8-thread throughput, 3.7-byte vs 37-byte per-entry overhead, 256-byte cache-line aligned leaf nodes, and million ZADD benchmarks.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -105,12 +105,24 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Takeaway: Hardware Symbiosis Over Algorithmic Dogma</div>
-          <p>DragonflyDB is an ultra-high-throughput, drop-in replacement for Redis offering up to <strong>25x total throughput</strong>. While Redis has historically implemented its critical <strong>Sorted Set (<code>zset</code>)</strong> using a pointer-heavy <strong>SkipList</strong>, DragonflyDB replaces SkipLists with an <strong>in-memory B+ Tree</strong> featuring fixed <strong>256-byte leaf nodes</strong>. This architectural shift slashes structural metadata overhead from <strong>~37 bytes down to ~3.2 bytes per entry (an 11x reduction)</strong>, yielding a <strong>40% reduction in memory consumption</strong> and a <strong>500% (5x single-thread, 24x multi-thread) improvement in throughput</strong> by aligning perfectly with CPU L1/L2 cache line boundaries.</p>
+          <p>DragonflyDB is an ultra-high-throughput, drop-in replacement for Redis offering up to <strong>25x total throughput</strong>. While Redis has historically implemented its critical <strong>Sorted Set (<code>zset</code>)</strong> using a pointer-heavy <strong>SkipList</strong>, DragonflyDB replaces SkipLists with an <strong>in-memory B+ Tree</strong> featuring fixed <strong>256-byte leaf nodes</strong>. This architectural shift cuts structural metadata overhead from <strong>~37 bytes down to ~3.7 bytes per entry (about a 10x reduction)</strong>. It also yields a <strong>~40% reduction in memory consumption</strong>. Throughput rises by about <strong>3.4x on one thread and about 24x on 8 threads</strong> (benchmark table in section 8), because the 256-byte nodes line up with CPU cache-line boundaries.</p>
         </div>
 
         <h2 id="executive-summary">1. Executive Summary &amp; The Core Dilemma</h2>
         <p>In distributed in-memory data systems, the Sorted Set is one of the most heavily exercised primitives. Historically, software engineers accepted the SkipList as the de facto standard implementation for in-memory sorted sets because of its conceptual simplicity and lock-free concurrent navigation properties.</p>
         <p>However, modern computer hardware has evolved. CPU execution frequencies have reached physical limits, while memory access latencies have remained comparatively stagnant—a phenomenon known as the <em>memory wall</em>. In this hardware reality, pointer-heavy data structures that induce random heap indirection waste significant CPU clock cycles on memory pipeline stalls. DragonflyDB proves that by substituting SkipLists with an in-memory B+ Tree optimized for 64-byte CPU cache lines, an in-memory database can dramatically reduce both RAM footprint and execution latency simultaneously.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>ZADD and QPS:</strong> ZADD is the Redis command that adds a member with a score to a sorted set. QPS means queries per second. The benchmarks count one ZADD as one query.</li>
+            <li><strong>B+ tree:</strong> a balanced search tree whose nodes hold many sorted keys. Only the leaf nodes store the data, and the wide nodes keep the tree shallow.</li>
+            <li><strong>Cache line:</strong> the block of memory (64 bytes on most modern CPUs) that the processor loads into its cache in one step. L1, L2 and L3 are the cache levels, from the smallest and fastest (L1) to the largest and slowest (L3).</li>
+            <li><strong>Heap and jemalloc:</strong> separately allocated objects live on the heap, a general pool of memory. jemalloc is the allocator library Redis uses to hand out that memory.</li>
+            <li><strong>SIMD:</strong> single instruction, multiple data. One CPU instruction compares several values at once.</li>
+            <li><strong>Shared-nothing:</strong> each thread owns its own slice of data and does not share memory with other threads, so it does not need locks to reach that data.</li>
+          </ul>
+        </div>
 
         <h2 id="redis-sorted-sets">2. Redis Sorted Set Mechanics</h2>
 
@@ -118,7 +130,7 @@
         <p>The Redis <strong>Sorted Set (<code>zset</code>)</strong> is an essential data structure used across modern web-scale architectures for real-time leaderboards, priority scheduling queues, rate-limiting token buckets, and geographic proximity lookups. It provides two fundamental invariants:</p>
         <ul>
           <li><strong>Set Uniqueness:</strong> Every member string in the set must be unique. Inserting an existing member updates its score rather than creating a duplicate.</li>
-          <li><strong>Score Ordering:</strong> Every member is paired with a 64-bit IEEE 754 floating-point <code>score</code>. All reads and range extractions (such as <code>ZRANGEBYSCORE</code> or <code>ZREVRANK</code>) retrieve elements strictly ordered by score. If two members share identical scores, they are sorted lexicographically by member byte string.</li>
+          <li><strong>Score Ordering:</strong> Every member is paired with a 64-bit IEEE 754 floating-point <code>score</code>. All reads and range extractions (such as <code>ZRANGEBYSCORE</code> or <code>ZREVRANK</code>) retrieve elements in score order. If two members share identical scores, they are sorted lexicographically by member byte string.</li>
         </ul>
 
         <h3 id="listpack-skiplist-threshold">2.2 The Dual-Engine Threshold: Listpack vs. SkipList</h3>
@@ -179,7 +191,7 @@
         <p>Because node levels are randomly generated up to level 32, every node allocates a variable-length <code>level[]</code> array on the heap. When measured in production across millions of active entries, the geometric distribution ($p = 0.25$) results in an <strong>average structural overhead of ~37 bytes per node</strong>.</p>
         <p>Adding this structural metadata to the 16-byte payload yields:</p>
         $$\text{Total Memory Per Redis Entry} = 16\text{ bytes (payload)} + 37\text{ bytes (metadata)} \approx \mathbf{53\text{ bytes}}$$
-        <p>This means that <strong>nearly 70% of the memory consumed by a Redis SkipList node is pure structural overhead</strong> dedicated solely to maintaining backward pointers, forward pointers, and level span counters!</p>
+        <p>This means that <strong>nearly 70% of the memory consumed by a Redis SkipList node is pure structural overhead</strong> dedicated solely to maintaining backward pointers, forward pointers, and level span counters.</p>
 
         <h2 id="dragonflydb-bplus-tree">5. DragonflyDB's Innovation: In-Memory B+ Tree</h2>
 
@@ -197,9 +209,9 @@
         <h3 id="architecture-diagram">5.2 SkipList vs. B+ Tree Architectural Comparison</h3>
         <div class="diagram-wrapper">
           <div class="mermaid">
-flowchart TD
+flowchart TB
   subgraph RedisSkipList["Redis SkipList Architecture<br/>(High Pointer Fragmentation)"]
-    direction LR
+    direction TB
     N1["Node 1<br/>Data: 16B<br/>Overhead: 37B"] -->|Level 2 Forward| N4["Node 4<br/>Data: 16B<br/>Overhead: 37B"]
     N1 -->|Level 1 Forward| N2["Node 2<br/>Data: 16B<br/>Overhead: 37B"]
     N2 -->|Level 1 Forward| N4
@@ -207,20 +219,22 @@ flowchart TD
     N2 -->|Level 0 Forward| N3["Node 3<br/>Data: 16B<br/>Overhead: 37B"]
     N3 -->|Level 0 Forward| N4
   end
-
+          </div>
+          <div class="mermaid">
+flowchart TB
   subgraph DragonflyBPlus["DragonflyDB In-Memory B+ Tree<br/>(Contiguous 256-Byte Chunks)"]
     direction TB
     Root["B+ Tree Inner Node<br/>(Routing Keys)"]
-    Root --> Leaf1["Leaf Node 1 (256 Bytes)<br/>[16 Contiguous Entries &bull; 0 Pointer Tax]"]
-    Root --> Leaf2["Leaf Node 2 (256 Bytes)<br/>[16 Contiguous Entries &bull; 0 Pointer Tax]"]
-    Root --> Leaf3["Leaf Node 3 (256 Bytes)<br/>[16 Contiguous Entries &bull; 0 Pointer Tax]"]
+    Root --> Leaf1["Leaf Node 1 (256 Bytes)<br/>16 entries, no pointers"]
+    Root --> Leaf2["Leaf Node 2 (256 Bytes)<br/>16 entries, no pointers"]
+    Root --> Leaf3["Leaf Node 3 (256 Bytes)<br/>16 entries, no pointers"]
   end
           </div>
           <div class="diagram-caption">Figure 1: Architectural comparison: Redis scattered pointer-chasing SkipList vs. DragonflyDB contiguous 256-byte B+ Tree leaf nodes.</div>
         </div>
 
         <h2 id="mathematical-proof">6. The Mathematical Overhead Proof (1,000-Entry Model)</h2>
-        <p>The source analysis provides a rigorous mathematical derivation proving why DragonflyDB's B+ Tree achieves an 11x reduction in metadata overhead. Consider a production Sorted Set holding <strong>1,000 entries</strong>:</p>
+        <p>The source analysis provides a derivation showing why DragonflyDB's B+ Tree achieves about a 10x reduction in metadata overhead. Consider a production Sorted Set holding <strong>1,000 entries</strong>:</p>
 
         <div class="callout callout-important">
           <div class="callout-title">Mathematical Step-by-Step Derivation</div>
@@ -236,10 +250,10 @@ flowchart TD
               $$\text{Total Memory} = 77 \text{ nodes} \times 256 \text{ bytes/node} = \mathbf{19,712 \text{ bytes}}$$
             </li>
             <li><strong>Average Memory Consumed Per Entry:</strong>
-              $$\text{Memory Per Entry} = \frac{19,712 \text{ bytes}}{1,000 \text{ entries}} = \mathbf{19.2 \text{ bytes per entry}}$$
+              $$\text{Memory Per Entry} = \frac{19,712 \text{ bytes}}{1,000 \text{ entries}} = \mathbf{19.7 \text{ bytes per entry}}$$
             </li>
             <li><strong>Net Structural Metadata Overhead:</strong>
-              $$\text{Overhead} = 19.2 \text{ bytes (total)} - 16.0 \text{ bytes (essential payload)} = \mathbf{3.2 \text{ bytes per entry}}$$
+              $$\text{Overhead} = 19.7 \text{ bytes (total)} - 16.0 \text{ bytes (essential payload)} = \mathbf{3.7 \text{ bytes per entry}}$$
             </li>
           </ol>
         </div>
@@ -266,19 +280,19 @@ flowchart TD
             <tr>
               <td><strong>DragonflyDB B+ Tree</strong></td>
               <td>16.0 bytes</td>
-              <td><strong>~3.2 bytes</strong></td>
-              <td><strong>~19.2 bytes</strong></td>
-              <td><strong>20% of payload (11.5x lower!)</strong></td>
+              <td><strong>~3.7 bytes</strong></td>
+              <td><strong>~19.7 bytes</strong></td>
+              <td><strong>23% of payload (about 10x lower)</strong></td>
             </tr>
           </tbody>
         </table>
 
         <h2 id="hardware-symbiosis">7. Hardware Symbiosis: CPU Cache Lines vs. Pointer Chasing</h2>
-        <p>Why does DragonflyDB's B+ Tree deliver a <strong>500% (5x) throughput increase</strong> in addition to saving memory? The secret lies in hardware sympathy with modern CPU cache architectures:</p>
+        <p>Why does DragonflyDB's B+ Tree deliver a <strong>3.4x single-thread throughput increase</strong> in addition to saving memory? The secret lies in hardware sympathy with modern CPU cache architectures:</p>
         <ul>
           <li><strong>The 64-Byte CPU Cache Line Invariant:</strong> Modern x86-64 and ARM processors do not fetch individual bytes from system RAM. Instead, they fetch data in fixed <strong>64-byte chunks</strong> called cache lines. Fetching data from L1 cache takes ~1 nanosecond, while fetching from main memory (DRAM) takes 60 to 100 nanoseconds—two orders of magnitude slower.</li>
           <li><strong>The SkipList Pointer-Chasing Trap:</strong> In Redis, every <code>zskiplistNode</code> is allocated independently on the heap via <code>jemalloc</code>. These nodes are scattered across disparate virtual memory addresses. When traversing a SkipList across 10 levels, the CPU must dereference 10 separate pointers. Almost every pointer dereference misses the L1/L2/L3 cache, forcing the CPU execution pipeline to stall for hundreds of cycles waiting for DRAM fetches.</li>
-          <li><strong>B+ Tree Cache Locality &amp; SIMD Symbiosis:</strong> A DragonflyDB leaf node is exactly <strong>256 bytes</strong>, which maps perfectly to <strong>exactly four 64-byte CPU cache lines</strong> ($4 \times 64 = 256\text{ bytes}$):
+          <li><strong>B+ Tree Cache Locality &amp; SIMD Symbiosis:</strong> A DragonflyDB leaf node is exactly <strong>256 bytes</strong>, which maps exactly to <strong>four 64-byte CPU cache lines</strong> ($4 \times 64 = 256\text{ bytes}$):
             <ul>
               <li>When the CPU accesses the start of a leaf node, hardware cache prefetchers automatically load the entire 256-byte chunk into L1/L2 cache.</li>
               <li>Performing a binary search across the 16 elements inside the leaf node executes entirely within ultra-fast L1 cache registers with <strong>zero DRAM stalls</strong>.</li>
@@ -338,7 +352,7 @@ flowchart TB
           </tbody>
         </table>
 
-        <p>Notice that even when restricted to a <strong>single execution thread</strong>, DragonflyDB processes <strong>12,000 QPS compared to Redis's 3,500 QPS</strong>—a ~3.5x throughput leap directly attributable to cache-friendly B+ Tree node layout. When scaled across 8 CPU cores using Dragonfly's shared-nothing multi-threaded engine, throughput climbs to <strong>83,000 QPS</strong>.</p>
+        <p>Notice that even when restricted to a <strong>single execution thread</strong>, DragonflyDB processes <strong>12,000 QPS compared to Redis's 3,500 QPS</strong>—a ~3.4x throughput leap directly attributable to cache-friendly B+ Tree node layout. When scaled across 8 CPU cores using Dragonfly's shared-nothing multi-threaded engine, throughput climbs to <strong>83,000 QPS</strong>.</p>
 
         <h3 id="memory-benchmark">8.2 Memory Consumption Scaling</h3>
         <p>Memory benchmarks validate the mathematical overhead derivations:</p>

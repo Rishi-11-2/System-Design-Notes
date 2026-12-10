@@ -102,7 +102,7 @@
         </p>
         <div class="note-box">
           <p>
-            DynamoDB strictly caps single-partition throughput at <strong>1,000 Write Capacity Units (WCU) per second</strong>.
+            DynamoDB caps single-partition throughput at <strong>1,000 Write Capacity Units (WCU) per second</strong>.
           </p>
           <p>
             If 2,000 orders or status updates per second hit a single trending restaurant or high-density delivery zone using <code>restaurant_id</code> as the partition key, DynamoDB rejects mutations with <code>ProvisionedThroughputExceededException</code>, causing failed orders and dropped telemetry.
@@ -118,27 +118,32 @@
 
         <div class="code-box">
 ┌────────────────────────────────────────────────────────────────────────┐
-│                        SHARDED COUNTER WRITE PATH                      │
+│                       SHARDED COUNTER WRITE PATH                       │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. New Order Placed for Restaurant R101                                │
-│ 2. Worker generates random integer: S = rand(0, M-1) (e.g., M = 10)    │
-│ 3. Atomic Increment in DynamoDB:                                       │
+│ 1. New order placed for restaurant R101                                │
+│ 2. Worker picks a random shard: S = rand(0, M-1), with M = 10          │
+│ 3. Atomic increment on the item for that shard:                        │
 │    UPDATE counters_table                                               │
 │    SET count = count + 1                                               │
-│    WHERE PK = "R101#2026-01-16T19:30" AND SK = "shard#3"              │
+│    WHERE PK = "R101#2026-01-16T19:30#3"                                │
 └────────────────────────────────────────────────────────────────────────┘
 
 ┌────────────────────────────────────────────────────────────────────────┐
-│                        SHARDED COUNTER READ PATH                       │
+│                       SHARDED COUNTER READ PATH                        │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. Query all M shards for the time bucket:                             │
-│    SELECT count FROM counters_table WHERE PK = "R101#2026-01-16T19:30" │
-│ 2. Parallel batch fetch returns M items in &lt; 4ms                       │
-│ 3. Total Count = SUM(shard[0] + shard[1] + ... + shard[M-1])          │
+│ 1. Build the M keys for the time bucket:                               │
+│    "R101#2026-01-16T19:30#0" ... "R101#2026-01-16T19:30#9"             │
+│ 2. BatchGetItem fetches all M items in parallel (under 4ms)            │
+│ 3. Total count = shard[0] + shard[1] + ... + shard[M-1]                │
 └────────────────────────────────────────────────────────────────────────┘</div>
         <p>
-          By spreading writes across $M = 10$ independent physical partitions, maximum write throughput scales linearly to <strong>10,000 WCU per second</strong> per restaurant, completely eliminating write throttling.
+          By spreading writes across $M = 10$ independent physical partitions, maximum write throughput scales linearly to <strong>10,000 WCU per second</strong> per restaurant (10 partitions at 1,000 WCU each). A single restaurant's writes are no longer capped by one partition's limit.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: why the shard number goes in the partition key</div>
+          <p>DynamoDB chooses the physical partition from the <strong>partition key (PK)</strong> value. All items with the same PK share one partition, so they share its 1,000 WCU per second limit. Putting the shard number only in the <strong>sort key (SK)</strong> would leave every shard on the same partition. Adding a suffix to the partition key spreads the writes, as AWS recommends in its <a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html" target="_blank" rel="noopener">write sharding guide</a>.</p>
+          <p>An <strong>atomic increment</strong> changes the stored number in one indivisible step, so concurrent writers do not overwrite each other's updates. The cost of sharding is on the read side: a reader must fetch all M keys and add the results.</p>
+        </div>
       </section>
 
       <section id="bucket-tiling">
@@ -158,7 +163,7 @@
       <section id="streams-pipeline">
         <h2>5. DynamoDB Streams CDC Pipeline</h2>
         <p>
-          Counters are updated asynchronously using event-driven Change Data Capture (CDC):
+          Counters are updated asynchronously. The pipeline reads the table's change stream (Change Data Capture, or CDC) rather than adding the counts inside the order request:
         </p>
         <div class="code-box">
 [ Order Service ] ──► [ Orders DynamoDB Table ]
@@ -174,9 +179,19 @@
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                   AGGREGATES DYNAMODB TABLE                            │
-│ PK: {restaurant_id}#{YYYY-MM-DD-HH:mm} | SK: {shard_id}                │
+│ PK: {restaurant_id}#{YYYY-MM-DD-HH:mm}#{shard_id}                      │
 │ Attributes: order_count, prep_time_sum, ttl_timestamp                  │
 └────────────────────────────────────────────────────────────────────────┘</div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this section</div>
+          <ul>
+            <li><strong>Change Data Capture (CDC):</strong> a method that reads every insert, update and delete from a database's change log and passes each one on as an event.</li>
+            <li><strong>DynamoDB Streams:</strong> AWS's built-in change log for a DynamoDB table. It keeps each change for 24 hours.</li>
+            <li><strong>AWS Lambda and Apache Flink:</strong> Lambda runs small functions in response to events. Flink is a stream-processing engine for continuous event streams. Either one can batch the events and apply the increments.</li>
+            <li><strong>Debezium:</strong> an open-source CDC tool that reads change logs from relational databases such as MySQL and PostgreSQL.</li>
+            <li><strong>Hot partition:</strong> a physical partition that receives far more traffic than the others, so it hits its throughput limit while the rest of the table is idle.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="ttl-cleanup">
@@ -191,7 +206,7 @@
           <ul>
             <li>Every aggregate record is tagged with an attribute <code>ttl_timestamp = unix_epoch(now + 2 hours)</code>.</li>
             <li>DynamoDB's internal background sweep identifies expired records and purges them automatically from storage.</li>
-            <li><strong>Zero Cost &amp; Zero WCU Consumption:</strong> Native TTL deletions consume 0 Write Capacity Units and carry zero financial cost, keeping the aggregations table lean and high-performing indefinitely.</li>
+            <li><strong>Zero WCU Consumption:</strong> Native TTL deletions consume 0 Write Capacity Units, so they add no write charge, keeping the aggregations table lean and high-performing indefinitely.</li>
           </ul>
         </div>
       </section>
