@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Scale from Zero to Millions of Users</h1>
         <p class="article-subtitle">A scaling ladder from one server to a multi-tier, multi-region system. Follow the bottleneck as traffic grows, then add load balancing, replicas, caches, queues, CDNs, and partitioning only when the workload calls for them.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>18 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Never introduce distributed complexity ahead of the constraint it removes. Every scaling primitive—load balancers, read replicas, caches, CDNs, stateless tiers, queues, and sharding—solves one specific saturation point while creating a new operational trade-off.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 1: Scale from Zero to Millions of Users.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 1: Scale from Zero to Millions of Users.</p>
 
 <section id="single-server-baseline">
   <h2>1. Single-server baseline &amp; DNS resolution</h2>
@@ -108,7 +108,7 @@
     <li><strong>Direct HTTP/TLS Request:</strong> The client opens a TCP connection + TLS handshake directly to the single web server IP and sends HTTP verbs (<code>GET</code>, <code>POST</code>) over port 443.</li>
     <li><strong>Server Response:</strong> The monolith queries local storage or embedded database processes and returns HTML or JSON payloads directly.</li>
   </ol>
-  <p>This baseline fails along two independent axes: <strong>compute saturation</strong> (CPU/RAM exhausted by concurrent request threads) and <strong>storage contention</strong> (buffer pool thrashing between OS page cache, app runtime heap, and database B-trees).</p>
+  <p>This baseline fails along two independent axes: <strong>compute saturation</strong> (too many concurrent requests for one machine's CPU and RAM) and <strong>resource contention</strong> (the web application and the database compete for the same memory, CPU and disk, so each slows the other down).</p>
 </section>
 
 <section id="database-separation-scaling">
@@ -135,7 +135,7 @@
   <ul>
     <li><strong>Vertical scaling (scale-up):</strong> Adding CPU cores, RAM, and NVMe IOPS to one box. Zero application code changes, strong ACID locality, but hits hard physical hardware ceilings, exponential pricing curves, and leaves a single point of failure (SPOF).</li>
     <li><strong>Primary-replica replication:</strong> Because typical web workloads have $10\times$–$100\times$ more reads than writes (e.g., feed browsing vs. posting), route all mutations (<code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>) to the <strong>Primary (Master)</strong> DB and stream binlogs/WAL asynchronously to multiple <strong>Read Replicas (Slaves)</strong>.</li>
-    <li><strong>Replication failure recovery:</strong> If a replica crashes, traffic shifts seamlessly to surviving replicas and a replacement node replays the WAL stream. If the primary dies cleanly, a synchronous or most-caught-up replica is promoted via consensus/orchestrator—potentially losing unshipped async writes or requiring manual reconciliation.</li>
+    <li><strong>Replication failure recovery:</strong> If a replica crashes, traffic shifts to surviving replicas and a replacement node replays the WAL stream. If the primary dies, a synchronous or most-caught-up replica is promoted via consensus/orchestrator—potentially losing unshipped async writes or requiring manual reconciliation.</li>
   </ul>
 </section>
 
@@ -144,7 +144,7 @@
   <p>Users never hit web servers directly once multiple application instances exist; they resolve DNS to the <strong>public IP of a Load Balancer (LB)</strong>. Web servers listen only on private VPC IPs (<code>10.0.0.x</code>), hardening the attack surface.</p>
   <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
+flowchart TB
     C["Users (Web / Mobile)"] -->|"DNS -> Public IP"| LB["Load Balancer (TLS Termination)"]
     LB -->|"Private Subnet"| W1["Web Server 1"]
     LB -->|"Private Subnet"| W2["Web Server 2"]

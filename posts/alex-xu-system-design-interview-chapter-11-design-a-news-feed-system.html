@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design a News Feed System</h1>
         <p class="article-subtitle">Build separate publish and read paths, then choose fanout-on-write, fanout-on-read, or a hybrid to balance feed freshness against work per post.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>18 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -96,9 +96,9 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>At feed scale, pre-computing timelines at write time gives sub-10ms reads for ordinary users but crashes under celebrity fanout amplification ($10^7$ followers); pre-computing only <code>&lt;post_id, user_id&gt;</code> tuples paired with a Hybrid Push/Pull split resolves the celebrity hotkey problem cleanly.</p>
+          <p>At feed scale, pre-computing timelines at write time gives sub-10ms reads for ordinary users but crashes under celebrity fanout amplification ($10^7$ followers); pre-computing only <code>&lt;post_id, user_id&gt;</code> tuples paired with a Hybrid Push/Pull split resolves the celebrity hotkey problem.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 11: Design a News Feed System.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 11: Design a News Feed System.</p>
 
 <section id="scope-and-capacity-math">
   <h2>1. Scale, QPS &amp; feed payload estimation</h2>
@@ -108,7 +108,7 @@
     <li><strong>Feed Reads:</strong> Each active user opens/refreshes their home feed $5\text{ times/day}$ $\implies 5 \times 10^7\text{ reads/day} \approx \frac{5 \times 10^7}{86,400} \approx 600\text{ Read QPS}$ (Peak $\sim 1,200\text{ QPS}$).</li>
     <li><strong>Social Graph assumption:</strong> Users follow up to $5,000$ friends/creators; average follower fanout ~300, skewed heavily by mega-celebrities with $10\text{ million}+$ followers.</li>
   </ul>
-  <p>Notice the trap: even a modest $600\text{ Read QPS}$ turns into $600 \times 5,000 = 3,000,000\text{ DB queries/second}$ if implemented via naive runtime SQL joins across a <code>follows</code> table!</p>
+  <p>Notice the trap: even a modest $600\text{ Read QPS}$ turns into $600 \times 5,000 = 3,000,000\text{ DB queries/second}$ if implemented via naive runtime SQL joins across a <code>follows</code> table.</p>
 </section>
 
 <section id="two-primary-flows">
@@ -132,7 +132,7 @@ flowchart LR
   <ol>
     <li>Author sends <code>POST /v1/me/feed</code> (<code>content</code>, <code>media_urls</code>, Bearer Auth).</li>
     <li>Load Balancer routes to Web Server $\to$ checks Auth &amp; Rate Limiter.</li>
-    <li><strong>Post Service</strong> persists payload cleanly in durable <strong>Post DB</strong> (plus media on CDN/S3) and warms <strong>Post Cache</strong>.</li>
+    <li><strong>Post Service</strong> persists payload in durable <strong>Post DB</strong> (plus media on CDN/S3) and warms <strong>Post Cache</strong>.</li>
     <li><strong>Fanout Service</strong> queries active follower IDs from the Social Graph DB and injects <code>(post_id, author_id)</code> into follower timelines inside the <strong>News Feed Cache</strong> asynchronously via Fanout Worker queues.</li>
     <li><strong>Notification Service</strong> triggers push alerts to subscribed followers if configured.</li>
   </ol>
@@ -140,7 +140,7 @@ flowchart LR
   <h3>Flow 2: News Feed Retrieval Walkthrough (<code>GET /v1/me/feed</code>)</h3>
   <ol>
     <li>Reader calls <code>GET /v1/me/feed?cursor=...</code> $\to$ routed through Load Balancer + Auth.</li>
-    <li><strong>News Feed Service</strong> fetches the caller’s pre-computed list of recent <code>(post_id, user_id)</code> IDs from the Redis <strong>News Feed Cache</strong> ($&lt; 2\text{ ms}$!).</li>
+    <li><strong>News Feed Service</strong> fetches the caller’s pre-computed list of recent <code>(post_id, user_id)</code> IDs from the Redis <strong>News Feed Cache</strong> ($&lt; 2\text{ ms}$).</li>
     <li><strong>Batch Hydration:</strong> Feeds those IDs in parallel <code>MGET</code> calls to <strong>Post Cache</strong> (for post text + image CDN URLs) and <strong>User Cache</strong> (for author username + avatar URL), assembling full JSON cards completely in RAM.</li>
   </ol>
 </section>
@@ -156,7 +156,7 @@ flowchart LR
       <tbody>
         <tr><td><strong>Fanout-on-Write (Push)</strong></td><td>When user posts, push <code>post_id</code> to <em>every</em> follower’s News Feed Cache immediately in background queues.</td><td>Reads are $O(1)$ pre-computed cache hits (~5 ms); zero runtime graph joins.</td><td><strong>Hotkey / Celebrity problem:</strong> If a celebrity with 20M followers tweets, fanout workers issue 20M Redis writes—causing severe feed lag &amp; wasted RAM writing feeds for inactive accounts.</td></tr>
         <tr><td><strong>Fanout-on-Read (Pull)</strong></td><td>Do zero fanout on post. When reader loads feed, query recent posts from all $N$ followed authors and $K$-way merge-sort live.</td><td>Zero wasted write work for inactive followers; completely immune to celebrity tweet storms.</td><td>Slow read path (must query/merge hundreds of friend timelines per page load); violates sub-50ms SLA at scale.</td></tr>
-        <tr><td><strong>Hybrid (Twitter / Instagram)</strong></td><td>Use <strong>Push</strong> for regular users ($&lt; \text{threshold followers}$); skip fanout for celebrities and let readers <strong>Pull</strong> celebrity posts at read time and merge!</td><td>Combines $O(1)$ read speed for 99% of posts with zero celebrity fanout lag!</td><td>Moderately higher News Feed Service assembly complexity merging cached feed IDs + celebrity inbox lists.</td></tr>
+        <tr><td><strong>Hybrid (Twitter / Instagram)</strong></td><td>Use <strong>Push</strong> for regular users ($&lt; \text{threshold followers}$); skip fanout for celebrities and let readers <strong>Pull</strong> celebrity posts at read time and merge.</td><td>Combines $O(1)$ read speed for 99% of posts with zero celebrity fanout lag.</td><td>Moderately higher News Feed Service assembly complexity merging cached feed IDs + celebrity inbox lists.</td></tr>
       </tbody>
     </table>
   </div>
@@ -190,15 +190,15 @@ flowchart TB
         <li><code>Counters Cache</code>: Dedicated atomic counters for likes, replies, views.</li>
       </ul>
     </li>
-    <li><strong>Memory sizing verification:</strong> $10\text{M users} \times 1,000\text{ entries} \times 16\text{ bytes} \approx 160\text{ GB}$ RAM total—easily distributed across a tiny 8-node Redis shard cluster!</li>
+    <li><strong>Memory sizing verification:</strong> $10\text{M users} \times 1,000\text{ entries} \times 16\text{ bytes} \approx 160\text{ GB}$ RAM total—easily distributed across a tiny 8-node Redis shard cluster.</li>
   </ul>
 </section>
 
 <section id="pagination-and-ranking">
   <h2>5. Cursor pagination, inactive users &amp; ranking notes</h2>
   <ul>
-    <li><strong>Skip inactive followers during Push:</strong> Check <code>last_login_ts</code> inside Fanout Workers—never push to followers who haven’t opened the app in 30 days; fall back to pull/backfill cleanly when they return.</li>
-    <li><strong>Cursor Pagination vs. Offset (<code>LIMIT/OFFSET</code>):</strong> Never paginate live feeds using integer page offsets (<code>page=2</code>)—new incoming posts shift indices downward, causing duplicate items between Page 1 and Page 2! Pass an opaque <strong>cursor</strong> (<code>max_post_id</code> or <code>last_seen_ts</code>) so <code>SELECT ... WHERE id &lt; cursor LIMIT 20</code> stays rock-solid.</li>
+    <li><strong>Skip inactive followers during Push:</strong> Check <code>last_login_ts</code> inside Fanout Workers—never push to followers who haven’t opened the app in 30 days; fall back to pull/backfill when they return.</li>
+    <li><strong>Cursor Pagination vs. Offset (<code>LIMIT/OFFSET</code>):</strong> Never paginate live feeds using integer page offsets (<code>page=2</code>)—new incoming posts shift indices downward, causing duplicate items between Page 1 and Page 2. Pass an opaque <strong>cursor</strong> (<code>max_post_id</code> or <code>last_seen_ts</code>) so <code>SELECT ... WHERE id &lt; cursor LIMIT 20</code> stays rock-solid.</li>
     <li><strong>Ranked vs. Chronological:</strong> For ML-ranked feeds, fetch a bounded chronological candidate pool (e.g., top 500 posts across cache + celebrity merges), run lightweight feature hydration + ranking scoring, and slice top 20 per request.</li>
   </ul>
 </section>

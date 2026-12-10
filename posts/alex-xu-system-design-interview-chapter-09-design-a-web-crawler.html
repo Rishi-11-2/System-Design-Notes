@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design a Web Crawler</h1>
         <p class="article-subtitle">Organize crawling around a durable URL frontier, polite per-host scheduling, deduplication, fetch workers, and a pipeline that stores pages and discovers new links.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>20 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>A production crawler is a polite, prioritized scheduling pipeline rather than a recursive BFS loop. Its dual-tier URL Frontier separates priority scheduling from strict per-host serialization, while Bloom filters and DNS caching eliminate network and deduplication bottlenecks.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 9: Design a Web Crawler.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 9: Design a Web Crawler.</p>
 
 <section id="scope-and-estimation">
   <h2>1. Scale &amp; back-of-the-envelope capacity</h2>
@@ -134,7 +134,7 @@ flowchart TB
   <ol>
     <li><strong>Seed URLs:</strong> Partitioned geographically or by topic category (<code>news</code>, <code>edu</code>, <code>gov</code>) to reach diverse subgraphs rapidly.</li>
     <li><strong>HTML Downloader &amp; DNS Resolver:</strong> Fetches raw HTML; resolves hostnames against cached DNS entries so standard recursive DNS queries never block threads.</li>
-    <li><strong>Content Parser &amp; Content Seen?:</strong> Validates HTML structure asynchronously. Computes content digests (<code>SHA-1</code> / SimHash) against stored hashes—skipping storage and re-extraction for the ~$29\%$ of web pages cloned identically across mirror URLs!</li>
+    <li><strong>Content Parser &amp; Content Seen?:</strong> Validates HTML structure asynchronously. Computes content digests (<code>SHA-1</code> / SimHash) against stored hashes—skipping storage and re-extraction for the ~$29\%$ of web pages cloned identically across mirror URLs.</li>
     <li><strong>Link Extractor &amp; URL Filter:</strong> Normalizes relative paths to canonical URLs (<code>/about</code> $\to$ <code>https://host/about</code>), drops blacklisted TLDs, huge binaries (<code>.zip</code>, <code>.mp4</code>), and tracking parameters.</li>
     <li><strong>URL Seen? Storage:</strong> Tracks billions of visited URLs via a compact <strong>Bloom Filter</strong> in RAM backed by an on-disk hash set. (Storing 1B URLs as raw strings wastes $\sim 100\text{ GB}$+; Bloom filters pack billions of memberships inside gigabytes with bounded configurable false-positive rate.)</li>
   </ol>
@@ -195,7 +195,7 @@ flowchart TB
   <ul>
     <li><strong>Spider / Crawler Traps:</strong> Infinite dynamically generated URLs (e.g., infinite next-month calendar links <code>/cal/2099/05/01</code>, cyclic directory symlinks, unbounded session query params <code>?a=1&amp;a=1...</code>). Mitigate via hard URL max-length caps ($&lt; 2,000\text{ chars}$), max directory depth ceilings, regex loop detection, and manual domain blocklists.</li>
     <li><strong>Data Noise Filtering:</strong> Exclude ad networks, malware hosts, and boilerplates (<code>&lt;script&gt;</code>, navigation menus) via content heuristics before indexing.</li>
-    <li><strong>Modular Extensibility:</strong> Plug post-download modules (PNG Downloader, Web Monitor checking page diffs, Phishing/Copyright Scanner) cleanly onto the Content Parser / Content Storage stage without changing Frontier scheduling.</li>
+    <li><strong>Modular Extensibility:</strong> Plug post-download modules (PNG Downloader, Web Monitor checking page diffs, Phishing/Copyright Scanner) onto the Content Parser / Content Storage stage without changing Frontier scheduling.</li>
   </ul>
 </section>
 

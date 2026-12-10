@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design YouTube</h1>
         <p class="article-subtitle">Separate control APIs from video bytes. Upload directly to storage, process through a durable transcoding pipeline, then serve the right rendition from a nearby CDN.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>21 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Keep application APIs strictly off the media data path: clients upload directly to regional Blob Storage via pre-signed URLs and stream adaptive HLS/MPEG-DASH segments from edge CDNs, while a DAG-orchestrated transcoding fleet splits raw GOP chunks across parallel workers and slashes costs via on-demand encoding for long-tail videos.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 14: Design YouTube.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 14: Design YouTube.</p>
 
 <section id="scope-and-cdn-cost-math">
   <h2>1. Scale, storage &amp; CDN egress cost math</h2>
@@ -106,8 +106,8 @@
   <ul>
     <li><strong>DAU:</strong> $5\text{ million users}$.</li>
     <li><strong>Views:</strong> Average user watches $5\text{ videos/day}$.</li>
-    <li><strong>Upload Volume:</strong> $10\%$ of DAU upload $1\text{ video/day}$ ($5 \times 10^5\text{ uploads/day}$) at average $300\text{ MB/video}$ (post-encode footprint across multi-resolution variants) $\implies 500,000 \times 300\text{ MB} = 150\text{ TB/day}$ net new blob storage!</li>
-    <li><strong>CDN Egress Cost Reality Check:</strong> Assume $5\text{M DAU} \times 5\text{ videos} \times 0.02\text{ \$/GB}$ (say 1 GB per video view across 10 min HD) $\implies 5\text{M} \times 5 \times 1\text{ GB} \times \$0.02 = \$500,000\text{ per day}$! Bandwidth egress dominates video economics completely—motivating adaptive bitrates, smart caching, and ISP peering.</li>
+    <li><strong>Upload Volume:</strong> $10\%$ of DAU upload $1\text{ video/day}$ ($5 \times 10^5\text{ uploads/day}$) at average $300\text{ MB/video}$ (post-encode footprint across multi-resolution variants) $\implies 500,000 \times 300\text{ MB} = 150\text{ TB/day}$ net new blob storage.</li>
+    <li><strong>CDN Egress Cost Reality Check:</strong> Serving every view from a CDN costs about 2 US cents per GB. With an average video of $0.3\text{ GB}$: $5\text{M users} \times 5\text{ videos} \times 0.3\text{ GB} \times 0.02\text{ USD/GB} = 150{,}000\text{ USD per day}$. Bandwidth is the dominant cost of a video platform, which is why adaptive bitrates, smart caching and ISP peering matter so much.</li>
   </ul>
 </section>
 
@@ -116,7 +116,7 @@
   <p>Separate the <strong>Control Plane</strong> (API servers, metadata DB/cache, auth) from the <strong>Data Plane</strong> (multi-gigabyte raw streams never pass through web app servers):</p>
   <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
+flowchart TB
     Creator["Creator Browser / App"] -->|"1. Request Upload Ticket (Metadata)"| API["API Servers"] --> MetaDB["Metadata DB & Cache"]
     API -.->|"2. Pre-Signed S3 URL"| Creator
     Creator -->|"3. Direct Upload Raw Bytes"| S3Orig["Original Raw Blob Storage (S3)"]
@@ -130,26 +130,26 @@ flowchart LR
 
   <h3>Two Parallel Sub-Flows</h3>
   <ul>
-    <li><strong>Video Upload Flow:</strong> While the client streams raw bytes directly to S3 Original Storage in parallel chunks via a Pre-Signed URL, API Servers concurrently persist video metadata (<code>title, user_id, visibility</code>) in the Metadata DB. Once S3 commits all chunks, Transcoding Servers pull the file asynchronously; upon completion, a <strong>Completion Handler</strong> updates Metadata DB (<code>status = READY</code>) and pushes a completion notification!</li>
-    <li><strong>Video Streaming Flow (HLS / MPEG-DASH):</strong> Rather than downloading one monolithic 2 GB <code>.mp4</code> before playback starts, the client fetches a tiny text manifest listing 2–10 second segments across multiple bitrates (<code>360p, 720p, 1080p, 4K</code>). As cellular signal fluctuates mid-commute, the player dynamically requests subsequent chunks from the nearest Edge CDN PoP at the highest sustainable bitrate with zero rebuffering!</li>
+    <li><strong>Video Upload Flow:</strong> While the client streams raw bytes directly to S3 Original Storage in parallel chunks via a Pre-Signed URL, API Servers concurrently persist video metadata (<code>title, user_id, visibility</code>) in the Metadata DB. Once S3 commits all chunks, Transcoding Servers pull the file asynchronously; upon completion, a <strong>Completion Handler</strong> updates Metadata DB (<code>status = READY</code>) and pushes a completion notification.</li>
+    <li><strong>Video Streaming Flow (HLS / MPEG-DASH):</strong> Rather than downloading one monolithic 2 GB <code>.mp4</code> before playback starts, the client fetches a tiny text manifest listing 2–10 second segments across multiple bitrates (<code>360p, 720p, 1080p, 4K</code>). As cellular signal fluctuates mid-commute, the player dynamically requests subsequent chunks from the nearest Edge CDN PoP at the highest sustainable bitrate with zero rebuffering.</li>
   </ul>
 </section>
 
 <section id="dag-transcoding-architecture">
   <h2>3. Video transcoding &amp; DAG Resource Manager architecture</h2>
   <p>Why transcode raw uploads at all? (1) Raw camera containers (<code>MOV</code>, uncompressed streams) waste $10\times$ storage/bandwidth; (2) Web/iOS/Android browsers need heterogeneous codecs (<code>H.264, VP9, AV1</code>); (3) Adaptive streaming requires pre-cut discrete bitrates.</p>
-  <p>Inside each video sits a sequence of independent self-contained frames called a <strong>GOP (Group of Pictures)</strong>—providing natural parallelism boundaries!</p>
+  <p>A video stream is made of <strong>GOPs (Groups of Pictures)</strong>: short runs of frames, usually a few seconds long, that can be decoded and played on their own. Because each GOP is independent, a video can be cut at GOP boundaries and the pieces encoded in parallel.</p>
   <div class="diagram-wrapper">
   <div class="mermaid">
 flowchart TB
-    Raw["Uploaded Raw Video"] --> Pre["Preprocessor (Split Video at GOP Boundaries + Build DAG)"]
-    Pre --> RM["Resource Manager (Task Queue -> Task Scheduler -> Worker Pool)"]
-    RM -->|"Inspect Stream"| Insp["Task: Video/Audio/Container Inspector"]
-    Insp --> VE["Video Encoders (360p / 720p / 1080p per GOP)"]
-    Insp --> AE["Audio Encoders (AAC / Opus)"]
+    Raw["Uploaded Raw Video"] --> Pre["Preprocessor<br/>(Split Video at GOP Boundaries + Build DAG)"]
+    Pre --> RM["Resource Manager<br/>(Task Queue -> Task Scheduler -> Worker Pool)"]
+    RM -->|"Inspect Stream"| Insp["Task: Video/Audio/Container<br/>Inspector"]
+    Insp --> VE["Video Encoders<br/>(360p / 720p / 1080p per GOP)"]
+    Insp --> AE["Audio Encoders<br/>(AAC / Opus)"]
     Insp --> TH["Thumbnail Generator"]
     Insp --> WM["Watermark / Subtitles"]
-    VE & AE & TH & WM --> Merge["Merger (Reassemble + Pack HLS/DASH Segments)"]
+    VE & AE & TH & WM --> Merge["Merger<br/>(Reassemble + Pack HLS/DASH Segments)"]
     Merge -->|"Commit Chunks"| EncS3["Encoded Storage"]
     Merge -->|"Notify"| CompQ["Completion Queue"] --> CompH["Completion Handler"] --> MDB["Update Metadata DB"]
   </div>
@@ -157,7 +157,7 @@ flowchart TB
 </div>
   <ul>
     <li><strong>Why a DAG (Directed Acyclic Graph) Pipeline?</strong> Different creators/tiers require custom workflows (watermarks for paid creators, skipping 4K for 480p uploads, extracting thumbnails in parallel with audio). Configuring transcoding steps declaratively as a DAG executes independent branches concurrently while strictly ordering dependencies.</li>
-    <li><strong>Resource Manager Internals:</strong> Coordinates three internal queues (<code>Task Queue</code> holding priority GOP jobs, <code>Worker Queue</code> tracking idle worker capacity, and <code>Running Queue</code>) via a <code>Task Scheduler</code> matching idle Task Workers to jobs and writing intermediate results cleanly to Temporary Storage before the <code>Merger</code> finalizes files.</li>
+    <li><strong>Resource Manager Internals:</strong> Coordinates three internal queues (<code>Task Queue</code> holding priority GOP jobs, <code>Worker Queue</code> tracking idle worker capacity, and <code>Running Queue</code>) via a <code>Task Scheduler</code> matching idle Task Workers to jobs and writing intermediate results to Temporary Storage before the <code>Merger</code> finalizes files.</li>
   </ul>
 </section>
 
@@ -181,12 +181,12 @@ flowchart TB
 
 <section id="cost-saving-optimizations">
   <h2>5. Long-tail cost optimization &amp; ISP co-location</h2>
-  <p>YouTube follows a steep power-law distribution ($5\%$ of popular videos drive $90\%+$ of global watch minutes; $80\%+$ of uploaded videos receive single-digit views):</p>
+  <p>Video popularity follows a <strong>long-tail distribution</strong>: a small number of popular videos get most of the views, while most videos are watched rarely. That suggests several cost savings:</p>
   <ol>
-    <li><strong>Cache only popular videos at expensive Edge CDNs:</strong> Let long-tail unpopular videos fall back cleanly to centralized origin storage servers—preventing cold tail content from evicting hot caches and paying redundant CDN replication fees.</li>
-    <li><strong>Skip encoding long-tail bitrates upfront:</strong> Pre-encode only the highest-viewed / popular videos across all 8 resolutions (<code>144p..4K</code>); encode unpopular or short/low-traffic clips <strong>lazily on-demand</strong> when requested!</li>
+    <li><strong>Cache only popular videos at expensive Edge CDNs:</strong> Let long-tail unpopular videos fall back to centralized origin storage servers—preventing cold tail content from evicting hot caches and paying redundant CDN replication fees.</li>
+    <li><strong>Skip encoding long-tail bitrates upfront:</strong> Pre-encode only the highest-viewed / popular videos across all resolutions (<code>144p</code> to <code>4K</code>); encode unpopular or short/low-traffic clips <strong>lazily on-demand</strong> when requested.</li>
     <li><strong>Region-specific bitrate tailoring:</strong> Do not store 4K streams in edge PoPs serving bandwidth-constrained regions where 98% of devices stream <code>360p/480p</code>.</li>
-    <li><strong>Own Edge Infrastructure / ISP Peering (Open Connect model):</strong> At massive scale, rent/build direct caching boxes co-located inside major Telecom/ISP hubs—reducing third-party commercial CDN bills from $\$0.02/\text{GB}$ down by orders of magnitude!</li>
+    <li><strong>Own Edge Infrastructure / ISP Peering (Open Connect model):</strong> At massive scale, rent/build direct caching boxes co-located inside major Telecom/ISP hubs—cutting the cost of delivery far below the roughly 2 US cents per GB charged by commercial CDNs.</li>
   </ol>
 </section>
 

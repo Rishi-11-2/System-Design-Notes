@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design a Notification System</h1>
         <p class="article-subtitle">Route notification events through durable queues, preference checks, channel-specific workers, and external providers, with retries and delivery state built into the design.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>17 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Never dispatch external push, SMS, or email calls synchronously inside product services. Decouple ingestion behind persistent channel queues, verify user opt-in settings and templates early, persist states in a Notification Log to survive outages, and embrace at-least-once delivery backed by idempotent dedupe.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 10: Design a Notification System.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 10: Design a Notification System.</p>
 
 <section id="channel-mechanics">
   <h2>1. Channel protocols: APNS, FCM, SMS &amp; Email</h2>
@@ -153,19 +153,14 @@ CREATE TABLE notification_settings (
   <div class="diagram-wrapper">
   <div class="mermaid">
 flowchart TB
-    Services["Upstream Microservices 1..N (Auth, Billing, Orders)"] --> API["Notification Service Fleet"]
-    API -->|"Fetch Contact / Opt-In"| Cache["Redis Metadata Cache"]
-    Cache -.-> DB["User & Settings DB"]
-    API -->|"Write Pending Audit Record"| LogDB["Notification Log DB"]
-    API -->|"Partitioned Topic per Channel"| Q1["iOS Push Queue (Kafka / RabbitMQ)"]
-    API --> Q2["Android Push Queue"]
-    API --> Q3["SMS Queue"]
-    API --> Q4["Email Queue"]
-    Q1 --> W1["Workers (Read Template + Rate Limit + Call Provider)"] --> APNS["APNS"]
-    Q2 --> W2["Workers"] --> FCM["FCM"]
-    Q3 --> W3["Workers"] --> Twilio["Twilio / SMS"]
-    Q4 --> W4["Workers"] --> SendGrid["SendGrid / SES"]
-    APNS & FCM & Twilio & SendGrid -.->|"Status Callbacks"| Tracker["Notification Tracking Service"]
+    Services["Upstream services<br/>(auth, billing, orders)"] --> API["Notification service"]
+    API -->|"look up contact info<br/>and opt-in settings"| Cache["Cache + user/settings DB"]
+    API -->|"record as PENDING"| LogDB[("Notification log DB")]
+    API -->|"one queue per channel"| Q["Channel queues<br/>iOS push · Android push · SMS · email"]
+    Q --> W["Workers per channel<br/>(render template, rate limit, retry)"]
+    W --> P["Providers<br/>APNs · FCM · Twilio · SendGrid/SES"]
+    P --> Dev["User devices and inboxes"]
+    P -.->|"delivery status callbacks"| Track["Tracking / analytics"]
   </div>
   <div class="diagram-caption">Figure 10.1: Isolated per-channel Kafka queues prevent slow/down providers (e.g. SMS carrier outage) from stalling push or email workers.</div>
 </div>
@@ -178,9 +173,9 @@ flowchart TB
   <p>A critical requirement in alerts (e.g., 2FA OTPs, fraud warnings): <strong>no notification may silently disappear</strong> if a worker crashes mid-dispatch. Persist every notification payload and state transition (<code>PENDING</code>, <code>SENT</code>, <code>DELIVERED</code>, <code>FAILED</code>) into a durable <strong>Notification Log DB</strong> alongside a durable message queue commit log before calling third-party APIs.</p>
 
   <h3>Exactly-once delivery vs. Deduplication (<code>event_id</code>)</h3>
-  <p>True <em>exactly-once delivery</em> across independent external third-party HTTP providers is impossible: Twilio may accept an SMS, enqueue it to a carrier, and crash or lose the TCP ACK packet before confirming to your worker! Your worker will retry, causing duplicate delivery.</p>
+  <p>True <em>exactly-once delivery</em> across independent external third-party HTTP providers is impossible: Twilio may accept an SMS, enqueue it to a carrier, and crash or lose the TCP ACK packet before confirming to your worker. Your worker will retry, causing duplicate delivery.</p>
   <ul>
-    <li><strong>Best defense (Client/Worker Deduplication):</strong> Attach a deterministic unique <code>event_id</code> to every upstream request. Before dispatching, the worker runs a fast check in Redis / Notification Log DB (<code>SETNX dedup:{event_id} 1 EX 86400</code>). If already recorded, drop the duplicate cleanly; if unseen, deliver and update status.</li>
+    <li><strong>Best defense (Client/Worker Deduplication):</strong> Attach a deterministic unique <code>event_id</code> to every upstream request. Before dispatching, the worker runs a fast check in Redis / Notification Log DB (<code>SETNX dedup:{event_id} 1 EX 86400</code>). If already recorded, drop the duplicate; if unseen, deliver and update status.</li>
     <li><strong>Bounded Exponential Retries + Dead-Letter Queue (DLQ):</strong> When a provider returns 5xx/timeout, re-enqueue with exponential backoff (<code>10s, 30s, 2m, 10m</code>). On permanent failures (<code>400 Bad Device Token</code>, email hard bounce), invalidate the stale device token in the DB immediately rather than hammering APNS. Exhausted messages route to a DLQ for operator alerting.</li>
   </ul>
 </section>

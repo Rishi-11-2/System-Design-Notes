@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Large-Scale System Design Case Studies — Rate Limiter, TinyURL, Notification &amp; Crawler — System Design Notes</title>
-  <meta name="description" content="Lossless coverage of all 11 real-world System Design case studies from Arpit Bhayani System Design Notes (Pages 104-184): E-Commerce Product Listing, Rate Limiter, Notification Service, Realtime Abuse Masker, Tinder Proximity Feed, Twitter Trends, URL Shortener with Base62 Ticket Ranges, PasteBin, Real-Time Fraud Detection, Recommendation Engine, and Distributed Web Crawler.">
+  <meta name="description" content="All 11 system design case studies from the System Design Notes (pages 104–184), each explained with its lesson, capacity maths and design decisions.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -104,136 +104,346 @@
     <div class="article-container">
       <article class="prose">
 <div class="callout callout-note">
-  <div class="callout-title">📌 Lossless Compression — System Design Notes (Pages 104–184)</div>
-  <p>Complete lossless extraction of all <strong>11 production case studies</strong> from pages 104–184 of <em>System Design Notes</em> (Arpit Bhayani, Asli Engineering), restoring the 4 case studies omitted from earlier summaries (<em>E-Commerce Listing</em>, <em>Realtime Abuse Masker</em>, <em>Tinder Feed</em>, and <em>Twitter Trends</em>) alongside every exact schema, capacity calculation, latency insight, and ML pipeline across all 11 systems.</p>
+  <div class="callout-title">About these notes</div>
+  <p>A readable write-up of the eleven case studies on pages 104–184 of <em>System Design Notes</em>. Each case opens with its <strong>lesson</strong>, the one idea it was chosen to teach. Then come the requirements, the capacity maths and the design decisions, each with its reason.</p>
+  <p>Boxes titled <strong>Added context</strong> hold standard background that is not in the original notes. It was added so the page reads on its own.</p>
 </div>
 
 <h2 id="ecommerce-listing">Case Study 1: Designing E-Commerce Product Listing (Pages 104–108)</h2>
-<p><strong>Motive:</strong> Start minimally with only required components rather than premature enterprise infrastructure. Scope: 100 items allowing shop owner CRUD and fast customer browsing (payments out of scope).</p>
+<p><strong>Lesson:</strong> start with only the components you actually need, and add more only when the load demands it.</p>
+<p><strong>Requirements.</strong> A small shop with about 100 products. The shop owner can add, edit and delete products; customers browse them quickly. Payments are out of scope.</p>
+<p><strong>Capacity check.</strong> 100 items × about 1 KB each = 100 KB of data. That fits trivially in one relational table, <code>products</code>. A few stateless REST API servers sit behind one load balancer at <code>api.mystore.com</code>, and that is the whole first version.</p>
+<p><strong>Two kinds of user, two kinds of load.</strong> Split the customer-facing storefront from the owner's admin UI. Early on, both can call the same catalogue backend. Looking at each one's load shows the imbalance: customers browsing generate far more reads than the owner's occasional writes.</p>
+<p><strong>How it grows:</strong></p>
 <ul>
-  <li><strong>Capacity Reality Check:</strong> $100\text{ items} \times 1\text{ KB} = 100\text{ KB}$ total catalog data—fits trivially on a <strong>single relational SQL table</strong> (<code>products</code>) served by stateless REST API servers behind a single DNS Load Balancer (<code>api.mystore.com</code>).</li>
-  <li><strong>UI Separation &amp; Load Asymmetry:</strong> Separate Customer Storefront Frontend from Shop Owner Admin UI (both hitting the shared Catalog Backend Service initially in early startups). Analyzing per-component load reveals Customer Catalog reads completely outnumber Admin writes.</li>
-  <li><strong>Scaling Iteration:</strong> Add a <strong>Catalog Read Replica</strong> to handle high browse read traffic while keeping writes on Primary, plus a read-through cache invalidated automatically whenever the Admin UI updates a catalog row.</li>
+  <li>Add a <strong>read replica</strong> of the catalogue database to absorb browse traffic, keeping writes on the primary.</li>
+  <li>Add a <strong>cache</strong> in front of catalogue reads. Invalidate an entry whenever the owner edits that product in the admin UI, so customers never see stale data for long.</li>
 </ul>
 
 <h2 id="rate-limiter">Case Study 2: Designing a Distributed Rate Limiter (Pages 109–114)</h2>
-<p><strong>Motive:</strong> Understand that <em>more architectural boxes does not mean a better system</em>—eliminate unnecessary network hops inside hot request paths.</p>
+<p><strong>Lesson:</strong> more boxes do not make a better system. Every extra service in the request path adds network hops and latency.</p>
+<p><strong>What it does.</strong> Before any real work happens, each incoming request is checked against a limit, for example "100 requests per minute per user". If the caller is over the limit, the request is rejected with HTTP <code>429 Too Many Requests</code>.</p>
+<p><strong>Where the counts live.</strong> A key-value store with automatic expiry is a natural fit, so use Redis. Keys look like <code>user_id → count</code>, <code>ip → count</code> or <code>api_token → count</code>, each with a TTL equal to the time window.</p>
+
+<h3>Service or library?</h3>
+<div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart LR
+  subgraph A["Option 1: separate rate-limiter service"]
+    direction LR
+    C1["Client"] --> API1["API server"]
+    API1 -->|"extra hop 1"| LB["Load balancer"]
+    LB -->|"extra hop 2"| RL["Rate-limiter service"]
+    RL --> R1[("Redis")]
+  end
+  subgraph B["Option 2: rate-limiter library (preferred)"]
+    direction LR
+    C2["Client"] --> API2["API server<br/>with rate-limit library"]
+    API2 --> R2[("Redis shards")]
+  end
+  </div>
+  <div class="diagram-caption">Figure 2.1: A separate service adds two network hops to every request in the system; a library talks to Redis directly.</div>
+</div>
 <ul>
-  <li><strong>First Line of Defense &amp; Key-Value Fit:</strong> Every request inspects sliding/fixed counters against configurable limits before backend compute runs, returning HTTP <code>429</code> on excess. Store keys with auto-expiration TTLs in in-memory <strong>Redis</strong> (<code>user_id -&gt; count</code>, <code>ip -&gt; count</code>, <code>token -&gt; count</code>).</li>
-  <li><strong>Critical Network Hop Trade-Off:</strong>
-    <ul>
-      <li><em>Dedicated RL Microservice + LB:</em> Exposes clean HTTP endpoint, but injects <strong>2 extra network hops</strong> on every API request in your entire system!</li>
-      <li><em>Embedded Rate Limiter Library (Preferred low-latency path):</em> Package RL logic directly as a library inside API/proxy servers querying the sharded Redis Rate Limiter DB directly—saving 2 network hops at the cost of coupling clients to Redis topology.</li>
-    </ul>
-  </li>
-  <li><strong>Capacity &amp; Why Sharding &gt; Replicas:</strong> $100\text{M users} \times 20\text{ bytes/record (16B key + 4B count)} \approx 2,000\text{ MB} \approx 2\text{ GB}$ RAM—tiny storage! Traffic is write-heavy counters rather than reads, so <strong>skip Read Replicas</strong> and <strong>shard Redis across nodes ($S_1, S_2, S_3$)</strong> strictly to scale compute throughput!</li>
-  <li><strong>Developer Admin Console:</strong> Provide a tiny low-throughput internal console exposing key counts, blocked request rates, CPU/RAM metrics, and manual counter resets during incidents.</li>
+  <li><strong>A separate rate-limiter service behind its own load balancer</strong> gives a clean HTTP endpoint. But every API request in your whole system now pays for two extra network hops.</li>
+  <li><strong>A library embedded in each API server or proxy (preferred)</strong> checks Redis directly, saving those two hops. The cost is that every API server now needs to know how the Redis cluster is laid out.</li>
 </ul>
 
+<h3>Capacity: why shard instead of adding replicas</h3>
+<p>100 million users × 20 bytes per record (a 16-byte key plus a 4-byte count) ≈ 2 GB. That easily fits in memory. The problem is not size but <em>traffic</em>: every request <em>writes</em> (increments a counter). Read replicas only help with reads, so skip them and <strong>shard Redis across several nodes</strong> to spread the writes.</p>
+<p><strong>Admin console.</strong> Add a small internal dashboard showing counts per key, how many requests are being blocked, Redis CPU and memory, and a button to reset a counter during an incident.</p>
+
 <h2 id="notification">Case Study 3: Designing a Notification Service (Pages 115–121)</h2>
-<p><strong>Motive:</strong> Extensibility and uncovered hidden requirements (bulk fanout, priority starvation, and campaign dedupe).</p>
+<p><strong>Lesson:</strong> design for extension, and dig out the requirements nobody states up front: sending to millions at once, urgent messages getting stuck behind bulk ones, and never sending the same campaign twice.</p>
+
+<h3>Templates and providers</h3>
+<p>Store message templates such as <code>Hello {{user_name}}, get {{discount}}% off!</code> in a small relational database (the <em>Notification Meta DB</em>). The actual delivery goes through external providers:</p>
 <ul>
-  <li><strong>Templates + High-Latency Channel Providers:</strong> Store structured templates (<code>Hello {{user_name}}, get {{discount}}% off!</code>) in a single-node RDBMS <strong>Notification Meta DB</strong>. External APIs (SES, Mailgun, OneSignal Push, Twilio/Msg91 SMS) incur long WAN latency—synchronous Control Server execution blocks and collapses under concurrent traffic or provider downtime.</li>
-  <li><strong>Two Asynchronous Bulk Iteration Designs:</strong>
-    <ul>
-      <li><em>Approach 1 (Bottleneck):</em> Notification Control Service pulls queue messages directly or iterates millions of DB rows synchronously—starving interactive API triggers.</li>
-      <li><em>Approach 2 (Decoupled):</em> <code>SCS 2 (User Iterator)</code> queries read-replicas by user cohort criteria and pushes single <code>&lt;user_id, body, channel&gt;</code> tuples into <code>SCS 1 (Notification Emitter SQS Queue)</code> consumed cleanly by dumb retryable workers!</li>
-    </ul>
+  <li><strong>Email:</strong> Amazon SES, Mailgun.</li>
+  <li><strong>Push notifications:</strong> OneSignal.</li>
+  <li><strong>SMS:</strong> Twilio, MSG91.</li>
+</ul>
+<p>These providers are slow and sometimes down. If the service that receives a "send" request also calls the provider and waits, it ties up threads, slows to a crawl under load, and fails whenever a provider has an outage. So sending must be asynchronous.</p>
+
+<h3>Sending to millions: two designs</h3>
+<ul>
+  <li><strong>Design 1 (bottleneck):</strong> the main Notification service itself loops over millions of user rows, or pulls from the queue itself. That long-running loop starves the interactive "send this one notification now" API calls.</li>
+  <li><strong>Design 2 (decoupled):</strong> split the work into separate pieces:
+    <ol>
+      <li>A <strong>User Iterator</strong> service (SCS&nbsp;2 in the notes) queries a read replica for everyone matching the campaign's criteria.</li>
+      <li>For each user it puts one small message on a queue: <code>&lt;user_id, message body, channel&gt;</code>. This is the <strong>notification emitter queue</strong> (SCS&nbsp;1 in the notes, e.g. on Amazon SQS).</li>
+      <li>Simple, stateless <strong>workers</strong> take messages off the queue and call the provider. If a worker fails, the message is simply retried.</li>
+    </ol>
   </li>
-  <li><strong>Priority Queues Against Starvation:</strong> Split single queues into dedicated isolated queues by urgency (<code>P1: Appointment Reminders</code>, <code>P2: Transactional</code>, <code>P3: Marketing</code>) with separate worker fleets so million-user promo campaigns never delay time-sensitive alerts.</li>
-  <li><strong>Campaign Deduplication Tracker:</strong> Sending the same promo twice destroys user trust. Store <code>(user_id, campaign_id)</code> pairs ($100\text{M} \times 8\text{ B} = 800\text{ MB}$ per campaign $\implies 5\text{ campaigns} \approx 4\text{ GB}$) inside a shardable in-memory <strong>Redis Bloom Filter Tracker</strong> (archiving old campaigns periodically).</li>
+</ul>
+<div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+  Trigger["Campaign trigger"] --> Iter["User Iterator<br/>(reads users from a replica)"]
+  Iter -->|"one message per user"| Q1["P1 queue<br/>appointment reminders"]
+  Iter --> Q2["P2 queue<br/>transactional"]
+  Iter --> Q3["P3 queue<br/>marketing"]
+  Q1 --> W1["Worker pool 1"]
+  Q2 --> W2["Worker pool 2"]
+  Q3 --> W3["Worker pool 3"]
+  W1 & W2 & W3 --> Prov["Email / Push / SMS providers"]
+  </div>
+  <div class="diagram-caption">Figure 3.1: Separate queues and worker pools per priority, so a huge marketing blast never delays urgent messages.</div>
+</div>
+
+<h3>Priority queues against starvation</h3>
+<p>With a single queue, a 10-million-user marketing blast sits in front of a time-critical appointment reminder. So use <strong>separate queues by urgency</strong>, each with its own pool of workers: P1 for appointment reminders, P2 for transactional messages, P3 for marketing.</p>
+
+<h3>Never send the same campaign twice</h3>
+<p>Receiving the same promotion twice annoys users and erodes trust. So record which (user, campaign) pairs have already been sent:</p>
+<ul>
+  <li>100 million users × 8 bytes per entry = 800 MB per campaign. With 5 live campaigns that is about 4 GB.</li>
+  <li>Keep it in an in-memory tracker in Redis (the notes suggest a Bloom filter). It can be sharded if it grows, and old campaigns are archived periodically.</li>
 </ul>
 
 <h2 id="abuse-masker">Case Study 4: Designing a Realtime Abuse Masker (Pages 122–127)</h2>
-<p><strong>Motive:</strong> <em>Not everything needs to be a microservice!</em> Scope: mask profanity in real-time WebSocket/Socket.IO live-stream chat rooms (<code>max 100 participants/room</code> over RTMP video + persistent WebSocket chat).</p>
-<ul>
-  <li><strong>Approach 1 (Tokenize &amp; HashSet Lookup — Rejected):</strong> Loading banned words into a HashSet and splitting every chat sentence into token lists allocates excessive garbage memory and slows repeated string hashes.</li>
-  <li><strong>Approach 2 (In-Memory Trie Traversal — Chosen $O(n)$):</strong> Download the banned-word dictionary from S3 into server RAM on startup and compile an in-memory <strong>Trie</strong>. Scan each incoming chat message character-by-character once ($O(n)$); on non-alphabet delimiter or end-of-string (EOS) after a terminal match (<code>"mondays are ****."</code>), mask the slice in-place without extra string allocations.</li>
-  <li><strong>Why NOT an External HTTP Masker Service?</strong> Adding a separate HTTP Abuse Masker microservice forces TCP 3-way handshakes / persistent network socket RTTs onto every single chat line (<code>"no DB natively exposes a Trie"</code>). Run the compiled Trie directly in-process inside the WebSocket server! Let Product Managers update dictionary files via an <strong>Abuse Admin UI $\to$ S3</strong>, synced dynamically by chat servers.</li>
-</ul>
-
-<h2 id="tinder-feed">Case Study 5: Designing Tinder Proximity &amp; Swipe Feed (Pages 128–133)</h2>
-<p><strong>Motive:</strong> Handling geospatial proximity queries efficiently without over-provisioning extra databases or storing unbounded arrays.</p>
-<div class="diagram-wrapper">
-  <div class="mermaid">
-flowchart LR
-  App["Mobile App (Pings lat/long every 30s)"] --> GeoDB["Location Tracker Redis (Location-Sharded)"]
-  Social["Google/FB/Twitter Enrichers via Kafka"] --> ProfDB["Profile DB (MongoDB / DynamoDB)"]
-  App -->|"Trigger When Local Stack Low"| FeedAPI["Feed API"]
-  FeedAPI -->|"Async Job"| MQ["Message Queue"] --> Gen["Feed Generator"]
-  GeoDB & ProfDB & BF["Redis Swiped Bloom Filter"] --> Gen --> FeedDB["Feed & Swipe DynamoDB (user_id, candidate_id, is_interested)"]
-  FeedAPI -->|"Check Mutual Right-Swipe"| MatchDB["Match DB (user_a, user_b, match_id)"]
-  </div>
-  <div class="diagram-caption">Figure 5.1: Tinder Feed combining location-sharded geo-pings, Redis Bloom Filter swipe deduplication, and unified Feed/Swipe DynamoDB state.</div>
+<p><strong>Lesson:</strong> not everything needs to be a microservice.</p>
+<p><strong>Requirements.</strong> In live-stream chat rooms (at most 100 people per room), replace banned words with asterisks in real time, so a message comes out as, for example, "mondays are ****." The video travels over RTMP and chat over a persistent WebSocket connection (via Socket.IO).</p>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: terms</div>
+  <p><strong>RTMP</strong> (Real-Time Messaging Protocol) is a TCP-based protocol mostly used to send live video from the streamer to the streaming servers. <strong>Socket.IO</strong> is a library for real-time, two-way, event-based messaging, usually running over WebSockets.</p>
 </div>
-<ul>
-  <li><strong>Location &amp; Interest Capture:</strong> Client pings <code>(lat, long)</code> every <code>30s</code>: $12\text{ B (32-bit user + 64-bit coords)} \times 50\text{M users} = 600\text{ MB}$ total! Data size is small, <strong>yet we shard Redis strictly by location region</strong> to absorb continuous geo-spatial radius read/write queries. Enrich non-uniform social login attributes asynchronously (<code>Auth -> Kafka -> Enrichers -> MongoDB/DynamoDB Profile DB</code>).</li>
-  <li><strong> exhaustion-Triggered Async Generation:</strong> Instead of maintaining counters on every backend swipe, let the mobile app trigger background feed regeneration whenever cached local cards run low.</li>
-  <li><strong>Feed Schema Discipline:</strong> Store one item row per candidate <code>(&lt;user_id (hash), candidate_id (range), created_at, is_interested&gt;)</code>—<em>never embed the whole user feed inside one single MongoDB list array</em>, which bloats document size and slows serialization!</li>
-  <li><strong>Zero Duplicate Swipes &amp; Mutual Matching:</strong> Embed <code>is_interested</code> directly inside the Feed row instead of provisioning a second Swipes DB: when <code>A</code> swipes right on <code>B</code>, flip <code>is_interested = true</code> and inspect row <code>&lt;B, A&gt;</code>—if mutual, insert <code>(user_a, user_b, match_id)</code> into <strong>Match DB</strong> for chat! Consult a <strong>Redis Bloom Filter</strong> during Feed Generation so previously swiped profiles never re-appear ($100\%$ guaranteed NO).</li>
-</ul>
 
-<h2 id="twitter-trends">Case Study 6: Designing Twitter Trends &amp; News Clustering (Pages 134–139)</h2>
-<p><strong>Motive:</strong> Building multi-stage large-scale pipelines (<code>350,000 tweets/min</code>) ranking trending hashtags, entities, and clustered breaking news articles globally.</p>
+<h3>Approach 1: split into words and look each up in a hash set (rejected)</h3>
+<p>Load the banned words into a hash set, split every chat message into words, and check each one. It works, but every message creates a new list of word strings and hashes each word. That produces a lot of short-lived garbage and repeated work at chat speed.</p>
+
+<h3>Approach 2: walk an in-memory trie (chosen)</h3>
 <ol>
-  <li><strong>Raw Stream &amp; Spam Sanitation (<code>Kafka 1 -&gt; Filter -&gt; Kafka 2</code>):</strong> Stream incoming tweets through Cassandra + Kafka. Strip replies, low-quality spam, sensitive posts, and single-user burst bots before trending analysis so bad actors cannot game trends.</li>
-  <li><strong>News Clustering Pipeline:</strong> Extract URLs from tweets matching allowlisted trusted domains $\to$ crawl article metadata via URL Fetcher $\to$ classify onto taxonomy hierarchies (<code>sports -&gt; cricket -&gt; BGT/WPL</code>) in Elasticsearch $\to$ execute <strong>K-Means + TF-IDF</strong> feature clustering ranked by recency &amp; cluster size to extract top headline, reference image, and keywords per cluster.</li>
-  <li><strong>Entity Scoring (<code>NER + WordNet</code>):</strong> Tag clean tweets into domain/location entities (catching events like <code>IND vs AUS</code>, not merely <code>#hashtags</code>), aggregate time-window counters, rank via <strong>frequency + widespreadness score</strong>, and join entities with clustered news articles via the <strong>Trends Enricher</strong> into <code>Trends DB (&lt;time_window, location, trends&gt;)</code>.</li>
+  <li>On startup, each chat server downloads the banned-word list from S3 and builds a <strong>trie</strong> (prefix tree) in memory.</li>
+  <li>For each message, walk through it one character at a time, following the trie as you go. That is a single pass, so the cost is <em>O(n)</em> for a message of length <em>n</em>.</li>
+  <li>When the trie reaches the end of a banned word <em>and</em> the next character is a non-letter (space, punctuation) or the end of the message, overwrite that word with asterisks in place. No extra strings are created.</li>
 </ol>
 
-<h2 id="tinyurl">Case Study 7: Designing a URL Shortener (Pages 140–150)</h2>
-<p><strong>Motive:</strong> Eliminating collisions and sequence predictability at <code>100M URLs/month</code> (<code>~12.8 GB/month</code> KV payload @ <code>128 B/row</code>) through custom randomized Base62 encoding + Range-Partitioned Ticket Servers:</p>
+<h3>Why not a separate masking service?</h3>
+<p>No database offers a trie as a query type, so the masking logic is code either way. Putting it behind an HTTP service would add a network round trip (and possibly a TCP handshake) to <em>every chat line</em>. Instead, run the trie inside the WebSocket chat server itself. To update the word list, product managers use an <strong>Abuse Admin UI</strong> that writes the dictionary to S3, and chat servers periodically reload it.</p>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context</div>
+  <p>The standard algorithm for matching many patterns in one pass is <strong>Aho–Corasick</strong>. It is a trie with extra "failure links", so after a partial match fails the scan can continue without going back, and it stays linear in the length of the text.</p>
+</div>
+
+<h2 id="tinder-feed">Case Study 5: Designing Tinder Proximity &amp; Swipe Feed (Pages 128–133)</h2>
+<p><strong>Lesson:</strong> handle location queries efficiently without adding extra databases, and never store an ever-growing list inside a single record.</p>
+<div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+  App["Mobile app"] -->|"location every 30 s"| Geo[("Location store<br/>Redis, sharded by region")]
+  Login["Social login<br/>Google / Facebook / Twitter"] -->|"via Kafka + enrichers"| Prof[("Profile DB<br/>MongoDB / DynamoDB")]
+  App -->|"few cards left"| FeedAPI["Feed API"]
+  FeedAPI -->|"async job"| MQ["Queue"] --> Gen["Feed generator"]
+  Geo --> Gen
+  Prof --> Gen
+  BF[("Already-swiped<br/>Bloom filter (Redis)")] --> Gen
+  Gen --> Feed[("Feed + swipe table<br/>DynamoDB")]
+  FeedAPI -->|"on right swipe:<br/>check for mutual like"| Match[("Match DB")]
+  </div>
+  <div class="diagram-caption">Figure 5.1: Location pings, profiles and a swipe Bloom filter feed the generator; the feed table doubles as the swipe record.</div>
+</div>
+
+<h3>Capturing location and profile data</h3>
 <ul>
-  <li><strong>Why Naive Hashing &amp; Sequential IDs Fail:</strong> Raw <code>SHA-256</code> hashes exceed concise SMS link limits and can collide upon truncation; sequential integer URLs (<code>uni-url/1729</code>) leak volume and let scrapers enumerate your entire DB trivially.</li>
-  <li><strong>Custom 6-Bit Encoding + Permutation Table:</strong> Map 62 alphanumeric chars (<code>a-z, A-Z, 0-9</code>) over 6-bit padded binary integers (example: <code>79 = 000001 001111 -> "bp"</code>) using a <strong>randomized character lookup table</strong> known only server-side.</li>
-  <li><strong>Range-Partitioned Ticket Servers (<code>500,000</code> Ranges):</strong> Avoid single-host counter saturation (<code>100M/mo ~= 3M/day ~= 2k/min avg</code>) by splitting a 48-bit keyspace ($2^{48} \approx 5.62 \times 10^{14}$, bounded nicely to 3–8 short chars starting past <code>100,000</code>) into ~<code>500,000</code> ranges of <code>1.2e9</code> IDs each across replicated Ticket DBs. API servers pick any Ticket DB &amp; active range <em>at random</em> and issue atomic <code>SELECT/UPDATE current = current + 1</code> commits—yielding zero collisions and unguessable pseudo-random sequence leaps! (64-bit extension supports $1.84 \times 10^{19} \approx 15\text{ billion years}$.)</li>
-  <li><strong>Redirect &amp; Analytics Pipeline:</strong> Read hot links via Redis cache (<code>301 redirect</code> to target URL) while shipping request headers (<code>IP, OS, User-Agent, geo</code>) asynchronously via <strong>Kafka</strong> into user-sharded <strong>Elasticsearch/MongoDB</strong> backing Kibana customer dashboards.</li>
+  <li>The app sends the user's latitude/longitude every 30 seconds. Each record is about 12 bytes (a 4-byte user ID and 8 bytes of coordinates). For 50 million users that is only about 600 MB.</li>
+  <li>The data is small, but it is constantly written and constantly queried by radius ("who is within 10 km?"). So the location store (Redis) is <strong>sharded by geographic region</strong> to spread that query load.</li>
+  <li>Profile details from social logins vary from user to user. After login, an event goes through Kafka to "enricher" workers that fill in the profile in MongoDB or DynamoDB in the background.</li>
 </ul>
 
-<h2 id="pastebin">Case Study 8: Designing PasteBin / GitHub Gist (Pages 151–157)</h2>
-<p><strong>Motive:</strong> <em>Do not store derivables in your database</em>, and verify with real math whether caching giant blobs helps or hurts.</p>
+<h3>Generating the feed</h3>
 <ul>
-  <li><strong>Why S3 + RDBMS Beats DB Blobs:</strong> <code>10M writes/mo</code> $\times 10\text{ MB max} = 100\text{ TB/mo}$ written; <code>1:50</code> write-to-read yields <code>5 PB/month</code> read egress! Storing only lightweight metadata in RDBMS (<code>uid (36B) + name (120B) + flags/timestamps (12B) = 168 B</code> $\implies 1.68\text{ GB/mo}$) keeps transactional tables lean while raw text lives at <code>s3://gist-paste/{owner_id}/{uid}</code>.</li>
-  <li><strong>Don't Store Derivable Columns:</strong> Notice we store zero <code>s3_path</code> column inside Meta DB—reconstruct the exact S3 object URI cleanly from <code>owner_id</code> + <code>uid</code>!</li>
-  <li><strong>Skip Caching 10 MB Pastes by Default:</strong> Paying expensive RAM to cache 10 MB text blobs when per-file read frequency is modest wastes memory—serve direct S3 fetches cleanly unless traffic telemetry proves hot spots.</li>
-  <li><strong>Lifecycle &amp; Analytics:</strong> Enforce <code>expiration</code> timestamps lazily at read time (<code>HTTP 404</code>), sweep expired DB+S3 records via daily batch cleanup jobs, schedule Meta DB backups to S3, and stream request telemetry through Kafka $\to$ Elasticsearch/Kibana with an Archiver offloading analytics older than <code>6 months</code>.</li>
+  <li><strong>Let the app ask for more.</strong> Instead of the backend tracking every swipe to decide when to refill, the app keeps a local stack of profile cards. When the stack runs low, it asks the Feed API to generate more in the background.</li>
+  <li><strong>One row per candidate.</strong> Store each suggestion as its own row: <code>&lt;user_id (partition key), candidate_id (sort key), created_at, is_interested&gt;</code>. Never keep a user's whole feed as one ever-growing array inside a single MongoDB document. That document would keep growing and get slower to read and write.</li>
+</ul>
+
+<h3>Swipes and matches without a second database</h3>
+<ul>
+  <li>The feed row already has an <code>is_interested</code> column, so it doubles as the swipe record. When A swipes right on B, set <code>is_interested = true</code> on row <code>&lt;A, B&gt;</code>.</li>
+  <li>Then look up row <code>&lt;B, A&gt;</code>. If B already swiped right on A, it is a match: insert <code>(user_a, user_b, match_id)</code> into the <strong>Match DB</strong>, which unlocks chat.</li>
+  <li>While generating new feeds, check a <strong>Bloom filter</strong> of profiles the user has already swiped on. A Bloom filter never wrongly says "not swiped", so a previously swiped profile never reappears. Occasionally it wrongly says "already swiped" and skips a fresh profile, which is harmless here.</li>
+</ul>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: how Tinder actually does it</div>
+  <p>Tinder's engineering blog describes "geosharding": the world is divided into cells using Google's S2 library, each group of cells maps to its own Elasticsearch index, and a search only touches the cells inside the user's distance setting.</p>
+</div>
+
+<h2 id="twitter-trends">Case Study 6: Designing Twitter Trends &amp; News Clustering (Pages 134–139)</h2>
+<p><strong>Lesson:</strong> how to build a multi-stage pipeline over a large stream (about 350,000 tweets per minute) that ranks trending topics and groups related news articles.</p>
+<div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+  Tw["Incoming tweets"] --> K1["Kafka: raw tweets"]
+  K1 --> F["Spam and quality filter"] --> K2["Kafka: clean tweets"]
+  K2 --> NER["Entity tagger<br/>(NER + WordNet)"] --> Cnt["Windowed counters<br/>+ trend scoring"]
+  K2 --> URL["Extract links to<br/>trusted news sites"] --> Fetch["URL fetcher"] --> Cls["Topic classifier<br/>+ clustering"]
+  Cnt --> Enr["Trends enricher"]
+  Cls --> Enr
+  Enr --> DB[("Trends DB<br/>time window, location, trends")]
+  </div>
+  <div class="diagram-caption">Figure 6.1: Clean the stream first, then score entities and cluster news in parallel, then join them into trends.</div>
+</div>
+<ol>
+  <li><strong>Clean the stream first.</strong> Tweets flow through Kafka (and are stored in Cassandra). A filter stage removes replies, spam, low-quality and sensitive posts, and bursts from a single account. Only then are they written to a second Kafka topic. Filtering early stops bots and bad actors from gaming the trends.</li>
+  <li><strong>Cluster the news.</strong> Pull out links that point to a list of trusted news domains. A URL fetcher downloads each article's metadata. A classifier files it into a topic hierarchy, e.g. <code>sports → cricket → BGT/WPL</code> (Border-Gavaskar Trophy, Women's Premier League), stored in Elasticsearch. Articles are then grouped with <strong>K-means clustering over TF-IDF features</strong>. Clusters are ranked by recency and size, and from each cluster you pick a headline, an image and keywords.</li>
+  <li><strong>Score entities, not just hashtags.</strong> Use NER and WordNet to tag each clean tweet with the things it mentions, such as places, teams and events. That way an event like "IND vs AUS" is caught even when people don't use a hashtag. Count mentions in time windows and rank by a score combining <strong>how often</strong> an entity is mentioned and <strong>how widespread</strong> it is (many different users and places, not one loud account).</li>
+  <li><strong>Join and store.</strong> A <strong>Trends Enricher</strong> attaches the matching news clusters to each trending entity and writes the result to a <strong>Trends DB</strong> keyed by <code>&lt;time_window, location&gt;</code>.</li>
+</ol>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: terms</div>
+  <ul>
+    <li><strong>TF-IDF:</strong> scores a word higher the more often it appears in a document and lower the more documents it appears in, so distinctive words stand out.</li>
+    <li><strong>K-means:</strong> groups items into <em>k</em> clusters by repeatedly assigning each item to the nearest cluster centre and moving the centres.</li>
+    <li><strong>NER (named-entity recognition):</strong> finds names of people, places, organisations and events in text.</li>
+    <li><strong>WordNet:</strong> a dictionary-like database of English that groups synonyms, useful for treating different words for the same thing as one entity.</li>
+    <li>Twitter's own trend detection favours topics whose volume is <em>spiking</em> compared with their normal level, rather than topics that are simply always popular.</li>
+  </ul>
+</div>
+
+<h2 id="tinyurl">Case Study 7: Designing a URL Shortener (Pages 140–150)</h2>
+<p><strong>Lesson:</strong> generate short codes that never collide and cannot be guessed in sequence. The tools are a custom base-62 style encoding and ID ranges handed out by ticket servers.</p>
+<p><strong>Scale.</strong> 100 million new URLs per month. At 128 bytes per row that is about 12.8 GB of new data per month. In rate terms, 100M/month ≈ 3.3M/day ≈ 2,300 per minute on average.</p>
+
+<h3>Why the obvious approaches fail</h3>
+<ul>
+  <li><strong>Hash the long URL</strong> (e.g. SHA-256): the hash is far too long for a short link (think SMS). Truncating it to a few characters makes collisions likely.</li>
+  <li><strong>Use a plain counter</strong> (<code>short.ly/1729</code>, <code>short.ly/1730</code>…): codes are short and unique, but they reveal how many links you have. They also let anyone scrape every link by counting upwards.</li>
+</ul>
+
+<h3>Encoding a number as a short code</h3>
+<p>Take a numeric ID, write it in binary, pad it to a multiple of 6 bits, and turn each 6-bit group into one character. Example from the notes: 79 = <code>1001111</code> in binary, padded to <code>000001 001111</code>, which gives the groups 1 and 15. With a lookup table where <code>a = 0, b = 1, …</code>, that becomes <code>"bp"</code>.</p>
+<p>The trick is that the character table is <strong>shuffled and known only to the server</strong>. Consecutive IDs therefore produce codes that look unrelated to each other.</p>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context</div>
+  <p>A 6-bit group can hold 64 different values, while there are only 62 letters and digits (a–z, A–Z, 0–9). So either two more URL-safe symbols are added (base64url uses <code>-</code> and <code>_</code>), or the two spare values are never used.</p>
+</div>
+
+<h3>Ticket servers with ID ranges</h3>
+<p>A single counter server would be both a bottleneck and a single point of failure. Instead:</p>
+<ol>
+  <li>Use a 48-bit ID space ($2^{48} \approx 2.8 \times 10^{14}$ IDs). With 6 bits per character, a 48-bit ID is at most 8 characters. Starting IDs above 100,000 means even the first codes are at least 3 characters long.</li>
+  <li>Split the ID space into about 500,000 <strong>ranges</strong>, and store each range's current counter in replicated <strong>Ticket DBs</strong>.</li>
+  <li>To create a short URL, an API server picks a ticket DB and one of its active ranges <strong>at random</strong>. It then atomically increments that range's counter (<code>UPDATE ... SET current = current + 1</code> and read the new value).</li>
+</ol>
+<p>Every ID is used once, so there are no collisions. And because each request jumps to a random range, the sequence of codes you see from outside looks random. If 48 bits ever runs out, a 64-bit space ($\approx 1.84 \times 10^{19}$ IDs) would last about 15 billion years at this rate.</p>
+<div class="diagram-wrapper">
+  <div class="mermaid">
+flowchart TB
+  Req["POST /shorten"] --> API["API server"]
+  API -->|"pick a random range"| T1[("Ticket DB 1<br/>ranges 1..N")]
+  API -.->|"or"| T2[("Ticket DB 2<br/>ranges N+1..2N")]
+  T1 -->|"current = current + 1"| ID["New numeric ID"]
+  ID --> Enc["Encode with secret<br/>6-bit character table"]
+  Enc --> Store[("URL store<br/>code → long URL")]
+  </div>
+  <div class="diagram-caption">Figure 7.1: Random range selection gives unique, hard-to-guess codes without a single hot counter.</div>
+</div>
+
+<h3>Redirects and analytics</h3>
+<ul>
+  <li>Hot links are served from a Redis cache: look up the code, then reply with a <code>301</code> redirect to the long URL.</li>
+  <li>For analytics, each click's details (IP, OS, user agent, location) are sent asynchronously through <strong>Kafka</strong> into Elasticsearch or MongoDB, sharded by customer. Kibana dashboards are built on top for customers.</li>
+</ul>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: 301 vs 302</div>
+  <p>A <code>301</code> (permanent) redirect may be cached by the browser. Repeat clicks then skip your servers, which saves load but means those clicks never reach your analytics. A <code>302</code> (temporary) redirect is normally not cached, so every click is counted, at the cost of more traffic.</p>
+</div>
+
+<h2 id="pastebin">Case Study 8: Designing PasteBin / GitHub Gist (Pages 151–157)</h2>
+<p><strong>Lesson:</strong> don't store anything you can derive, and do the arithmetic before deciding whether a cache helps.</p>
+
+<h3>Capacity: why the text goes to S3</h3>
+<ul>
+  <li><strong>Writes:</strong> 10 million pastes per month × up to 10 MB each = up to 100 TB written per month.</li>
+  <li><strong>Reads:</strong> at 1 write to 50 reads, that is up to 5 PB read per month.</li>
+  <li><strong>Metadata only:</strong> an ID (36 B) + name (120 B) + flags and timestamps (12 B) = 168 B per paste, so 10M pastes ≈ 1.68 GB per month.</li>
+</ul>
+<p>So keep the small metadata in a relational database and the paste text itself in S3 at <code>s3://gist-paste/{owner_id}/{uid}</code>.</p>
+
+<h3>Design decisions</h3>
+<ul>
+  <li><strong>Don't store derivable data.</strong> There is no <code>s3_path</code> column, because the path can be rebuilt from <code>owner_id</code> and <code>uid</code>. Storing it would waste space and risk the two getting out of sync.</li>
+  <li><strong>Don't cache by default.</strong> Spending expensive RAM on 10 MB pastes that are each read only occasionally is a poor trade. Serve them straight from S3, and add caching only if metrics show particular pastes are hot.</li>
+  <li><strong>Expiry.</strong> Check the expiry time when a paste is read and return <code>404</code> if it has passed. A daily batch job then deletes expired rows and S3 objects.</li>
+  <li><strong>Operations.</strong> Back up the metadata DB to S3 on a schedule. Send request logs through Kafka to Elasticsearch/Kibana for analytics, with an archiver moving data older than 6 months to cheaper storage.</li>
 </ul>
 
 <h2 id="fraud-detection">Case Study 9: Designing Real-Time Fraud Detection (Pages 158–165)</h2>
-<p><strong>Motive:</strong> Combining sub-<code>200 ms</code> online classification with distributed Big Data ML training pipelines:</p>
+<p><strong>Lesson:</strong> combine a fast online check (under 200 ms, while the payment waits) with offline, large-scale model training.</p>
 <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
-  User["Payment Request"] --> BankAPI["Bank Transaction API"] -->|"Sync Check (Under 200ms)"| FraudSvc["Fraud Detection HTTP Service (Loaded Random Forest Model)"]
-  FraudSvc -->|"Legit"| Allowed["ALLOWED -> Process TXN"]
-  FraudSvc -->|"Flagged"| Blocked["HOLD -> Escalate CS Executive Call Customer"]
-  CSDB["Customer Support Dispute DB"] & TxnDB["Transaction DB (No FKs, Sharded)"] -->|"Spark ETL"| S3Data["S3 Historical Training Dataset"]
-  S3Data -->|"Spark + MLlib"| RFModel["Serialized Random Forest Model on S3"] -.->|"Load into RAM"| FraudSvc
+flowchart TB
+  User["Payment request"] --> Bank["Bank transaction API"]
+  Bank -->|"synchronous check, under 200 ms"| Fraud["Fraud detection service<br/>(model loaded in memory)"]
+  Fraud -->|"looks legitimate"| OK["ALLOWED: process payment"]
+  Fraud -->|"looks suspicious"| Hold["HOLD: support agent<br/>calls the customer"]
+  CS[("Customer support<br/>dispute DB")] -->|"Spark ETL"| Train[("Training data on S3")]
+  Txn[("Transaction DB<br/>sharded, no foreign keys")] -->|"Spark ETL"| Train
+  Train -->|"Spark MLlib training"| Model["New random forest<br/>model file on S3"]
+  Model -.->|"loaded on deploy"| Fraud
   </div>
-  <div class="diagram-caption">Figure 9.1: Bank Fraud pipeline combining synchronous 200ms Random Forest classification with offline Spark MLlib model retraining.</div>
+  <div class="diagram-caption">Figure 9.1: Online path (top) decides in real time; offline path (bottom) retrains the model from confirmed fraud cases.</div>
 </div>
 <ul>
-  <li><strong>Transaction Schema &amp; State Machine:</strong> Shard Transactions DB cleanly by dropping foreign keys (<code>source_acc, target_acc, ip, location, target_bank, status: INITIATED | BLOCKED | FRAUD | ALLOWED | DONE | FAILED</code>).</li>
-  <li><strong>Synchronous <code>&lt; 200 ms</code> Inference:</strong> Bank API extracts HTTP metadata and sends a sync RPC to the Fraud Detection Service holding a serialized <strong>Random Forest Classifier</strong> (voting across diverse trees built from <code>(loc+time)</code>, <code>(loc+bank)</code>, <code>(time+user+bank)</code>) directly in process memory. Suspected fraud freezes execution and escalates to a Customer Support executive call before commit or abort.</li>
-  <li><strong>Offline Distributed Training:</strong> Spark jobs join disputed tickets from <code>CS DB</code> with <code>Transaction DB</code> records onto S3, run <code>Spark MLlib</code> to train updated Decision Trees, and publish fresh model files back to S3.</li>
+  <li><strong>Transactions table.</strong> Stores source account, target account, IP, location, target bank and a status that moves through <code>INITIATED → BLOCKED / FRAUD / ALLOWED → DONE / FAILED</code>. Foreign keys are dropped so the table can be sharded.</li>
+  <li><strong>Online check.</strong> When a payment arrives, the bank API collects request metadata and makes a synchronous call to the fraud service. That service keeps a trained <strong>random forest</strong> model in memory, so scoring needs no network or disk access and fits the 200 ms budget. The trees in the forest look at combinations such as location + time, location + bank, and time + user + bank, and vote. If the vote says fraud, the payment is frozen and a support agent calls the customer before it is completed or cancelled.</li>
+  <li><strong>Offline training.</strong> Spark jobs join confirmed disputes from the customer-support DB with the matching transactions and write the result to S3. <strong>Spark MLlib</strong> trains new decision trees on it, and the new model file is published to S3 for the fraud service to load.</li>
 </ul>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context</div>
+  <p>A <strong>random forest</strong> is many decision trees, each trained on a random sample of the data and a random subset of features. The forest's answer is the majority vote, which is more robust than any single tree.</p>
+</div>
 
 <h2 id="recommendation">Case Study 10: Designing a Recommendation Engine (Pages 166–173)</h2>
-<p><strong>Motive:</strong> Moving from broken naive "Most Popular" suggestions (recommending already-bought phones or 1,50,000 INR laptops to low-budget shoppers) into dual ML engines:</p>
+<p><strong>Lesson:</strong> why "show the most popular items" fails, and the two classic machine-learning approaches that replace it.</p>
+<p><strong>The naive version fails.</strong> Recommending best-sellers to everyone suggests phones the user already bought, or ₹1,50,000 (₹1.5 lakh) laptops to someone shopping on a tight budget.</p>
+<h3>Approach 1: content-based filtering ("more like this")</h3>
 <ul>
-  <li><strong>ML Approach 1 — Content Filtering (Exploitation):</strong> Vectorize product features (<code>title, description, price, category</code>) into $n$-dimensional space, run <strong>Spark MLlib K-Means clustering</strong>, and match similar products using <strong>Cosine Similarity</strong> ($\cos(\theta) \to 1$ as $\theta \to 0$) or Euclidean distance—recommending items adjacent to the current product page.</li>
-  <li><strong>ML Approach 2 — Collaborative Filtering (Exploration via Graph DB):</strong> Cluster <em>users</em> (<code>browsing + purchase history + location</code>) via Spark onto replicated <strong>Neo4j Graph DB</strong> cohorts (<code>A bought iPhone</code>, <code>A ~ B => predict missing edge: B could buy iPhone</code>). Traverse candidate neighbors in the cohort, query unpurchased items, predict preference ratings weighted by user similarity, and sink sorted top-$N$ lists asynchronously into a <strong>KV Recommendation DB (<code>user_id -> [prod1, prod2...]</code>)</strong>. Trigger async refreshes via <strong>Kafka</strong> whenever a user consumes most cached suggestions.</li>
+  <li>Turn each product into a vector of numbers built from its title, description, price and category.</li>
+  <li>Group similar products with <strong>K-means clustering</strong> in Spark MLlib.</li>
+  <li>On a product page, recommend the nearest products by <strong>cosine similarity</strong> (or Euclidean distance). Cosine similarity measures the angle between two vectors: $\cos\theta = \frac{A \cdot B}{\lVert A \rVert\,\lVert B \rVert}$, which approaches 1 as the angle approaches 0, i.e. the more alike the products are.</li>
+  <li>This <em>exploits</em> what we already know the user is looking at.</li>
+</ul>
+<h3>Approach 2: collaborative filtering ("people like you bought…")</h3>
+<ul>
+  <li>Cluster <em>users</em> (not products) by browsing history, purchases and location, using Spark. Store the resulting groups in a replicated <strong>Neo4j</strong> graph database.</li>
+  <li>Reasoning example: A bought an iPhone, and A is similar to B, so B might want an iPhone too. This "predicts a missing edge" in the graph.</li>
+  <li>For each user, look at similar users, find items they bought that this user hasn't, and score each item by how similar those users are. Sort, keep the top <em>N</em>, and write them to a key-value <strong>Recommendation DB</strong> (<code>user_id → [prod1, prod2, …]</code>).</li>
+  <li>When a user has used up most of their stored suggestions, publish an event to <strong>Kafka</strong> to recompute them in the background.</li>
+  <li>This <em>explores</em>: it surfaces items the user has never looked at.</li>
 </ul>
 
 <h2 id="crawler">Case Study 11: Designing a Distributed Web Crawler (Pages 174–184)</h2>
-<p><strong>Motive:</strong> Designing backwards from inverted-index petabyte math, minimizing S3 micro-writes, enforcing domain politeness, and splitting work via consistent hashing.</p>
+<p><strong>Lesson:</strong> work backwards from the size of the search index, avoid millions of tiny writes to S3, crawl politely, and split work between machines with consistent hashing.</p>
+
+<h3>Start with the index size</h3>
+<p>Search engines answer queries from an <strong>inverted index</strong>: for each word, the list of pages that contain it. Assume:</p>
 <ul>
-  <li><strong>Reverse Index Math First (<code>320 TB</code>):</strong> Assume $1\text{B webpages}$ (<code>32B doc_id</code>), $1\text{M unique words}$ (<code>avg 8B</code>), each word matching $1\%$ ($10\text{M}$) pages:
-  $\text{Index Size} = 10^6 \times \left(8\text{ B} + 10^7 \times 32\text{ B}\right) \approx 8\text{ MB} + 320\text{ TB}$
-  Store inverted lists cleanly in KV DB (<strong>DynamoDB</strong>) optimized with compression &amp; <strong>Champion Lists</strong> (storing only top relevant pages per word).</li>
-  <li><strong>Eliminating S3 Micro-Writes:</strong> Crawlers write downloaded HTML onto local disk first; a background daemon zips batches and pushes them onto time-partitioned paths (<code>s3://the-internet/2023/03/15/1200/batch_1.zip</code>), freeing local HDD while letting Spark jobs tokenize clean batches into the Reverse Index.</li>
-  <li><strong>Coordination, Cooldown &amp; Dedupe:</strong> Track crawled URLs in a <code>domain</code>-sharded DynamoDB <code>URLs DB</code> storing per-domain cooldown, reputation, and <code>last_crawled_at</code>. Consult a <strong>Redis Bloom Filter</strong> of recently crawled IDs before hitting URLs DB; match <code>256/512-bit</code> page content hashes to eliminate the ~<strong>28% duplicate pages</strong> across the web!</li>
-  <li><strong>Priority &amp; Zero-Overlap Sharding:</strong> Isolate fast news sites onto <code>P0</code> crawler fleets alongside general <code>P1</code> fleets + Sitemap re-index schedulers, and route domains cleanly across crawler workers via <strong>Consistent Hashing</strong> (<code>Domain -> Crawler N</code>) so multiple machines never re-crawl the same domain concurrently.</li>
+  <li>1 billion web pages, each identified by a 32-byte document ID;</li>
+  <li>1 million distinct words, averaging 8 bytes;</li>
+  <li>each word appears on 1% of pages, i.e. 10 million pages.</li>
+</ul>
+$$\text{Index size} = 10^6 \times \left(8\text{ B} + 10^7 \times 32\text{ B}\right) \approx 8\text{ MB} + 320\text{ TB}$$
+<p>That is roughly 320 TB, almost all of it page-ID lists. Store it in a key-value database such as DynamoDB, compress the lists, and use <strong>champion lists</strong> (keep only the most relevant pages for each word) to cut it down further.</p>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context</div>
+  <p>A <strong>champion list</strong> is a precomputed short list of the top-weighted documents for each term. At query time only these are scored, trading a little accuracy for a lot of speed.</p>
+</div>
+
+<h3>Avoid tiny writes to S3</h3>
+<p>Writing each downloaded page to S3 as its own object would mean billions of small, slow writes. Instead, crawlers save pages to local disk. A background process zips them into batches and uploads each batch to a time-based path such as <code>s3://the-internet/2023/03/15/1200/batch_1.zip</code>, then frees the local disk. Spark jobs later read these batches, split the pages into words, and update the inverted index.</p>
+
+<h3>Coordination, politeness and duplicates</h3>
+<ul>
+  <li><strong>URLs DB:</strong> a DynamoDB table sharded by <em>domain</em>. For each domain it stores a cooldown (how long to wait between requests, so you don't overload the site), a reputation score, and <code>last_crawled_at</code>.</li>
+  <li><strong>Recently crawled?</strong> Check a Redis <strong>Bloom filter</strong> of recently crawled URL IDs before querying the URLs DB, which avoids most lookups.</li>
+  <li><strong>Duplicate content:</strong> roughly 28% of pages on the web are duplicates. Hash each page's content (256- or 512-bit hash) and skip pages whose hash you have already seen.</li>
+</ul>
+
+<h3>Priorities and splitting the work</h3>
+<ul>
+  <li>Fast-changing news sites go to a dedicated <strong>P0</strong> fleet of crawlers; everything else goes to the general <strong>P1</strong> fleet. A sitemap-based scheduler queues pages for re-crawling.</li>
+  <li>Assign domains to crawler machines with <strong>consistent hashing</strong> (domain → crawler N). Each domain is crawled by exactly one machine, so two machines never hit the same site at once. Adding a crawler moves only a small share of domains.</li>
 </ul>
       </article>
 

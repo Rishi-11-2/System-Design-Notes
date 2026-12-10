@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design a Rate Limiter</h1>
         <p class="article-subtitle">Compare token bucket, leaky bucket, fixed-window, sliding-log, and sliding-counter limiters, then place an atomic policy check where it can protect the service.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>19 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Effective rate limiting demands matching the traffic shape (burst-tolerant vs. steady outflow), eliminating race conditions with single-threaded atomic Lua scripts in Redis, and pairing HTTP 429 headers with dynamic rule reloads.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 4: Design a Rate Limiter.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 4: Design a Rate Limiter.</p>
 
 <section id="requirements-and-placement">
   <h2>1. Requirements &amp; where to place the limiter</h2>
@@ -137,13 +137,13 @@
 
   <h3>3) Fixed Window Counter</h3>
   <p>Time is partitioned into discrete fixed windows (e.g., <code>00:00–01:00</code>, <code>01:00–02:00</code>) with an atomic counter initialized to 0 per window. If $\text{count} \ge L$, excess requests are dropped until the next boundary resets the counter.</p>
-  <p><strong>Critical Edge Bug (Boundary Burst):</strong> Suppose the limit is $5\text{ req/min}$. A caller sends 5 requests at <code>00:59</code> and another 5 requests at <code>01:01</code>. Within a 2-second rolling span crossing the minute boundary, <strong>10 requests ($2\times$ the allowed quota!)</strong> bypass enforcement.</p>
+  <p><strong>Critical Edge Bug (Boundary Burst):</strong> Suppose the limit is $5\text{ req/min}$. A caller sends 5 requests at <code>00:59</code> and another 5 requests at <code>01:01</code>. Within a 2-second rolling span crossing the minute boundary, <strong>10 requests ($2\times$ the allowed quota)</strong> bypass enforcement.</p>
 
   <h3>4) Sliding Window Log</h3>
   <p>Maintains a sorted timestamp log (e.g., Redis <code>ZSET</code>) for every user. On a request at time $t_{\text{now}}$:</p>
   <ol>
     <li>Evict all timestamps $\le t_{\text{now}} - W$ (outside the rolling window $W$).</li>
-    <li>Append $t_{\text{now}}$ to the log (note: storing rejected timestamps counts against limit or checking length before adding determines strictness).</li>
+    <li>Append $t_{\text{now}}$ to the log. (In the book's version the timestamp is stored even if the request is then rejected, so a client that keeps retrying stays blocked; checking the size <em>before</em> appending is the more lenient variant.)</li>
     <li>If log cardinality $\le L$, accept; else reject.</li>
   </ol>
   <p>Eliminates boundary bursts completely, at the cost of high memory: $1\text{ million users} \times 500\text{ timestamps/hr} \times 8\text{ B} = 4\text{ GB}$ just for one rule.</p>
@@ -155,7 +155,7 @@
   $$
   <p><strong>Worked calculation:</strong> Suppose limit $= 7\text{ req/min}$, previous minute (<code>00:00–01:00</code>) saw $C_{\text{prev}} = 5$ requests, and current minute has $C_{\text{curr}} = 3$ requests so far at $t = 18\text{ s}$ ($30\%$ into the window, leaving $70\%$ overlap with the previous window):
   $$5 \times 0.70 + 3 = 3.5 + 3 = 6.5 \le 7 \implies \text{Allowed (or rounded per policy)}$$
-  Cloudflare verified over 400M requests that only $0.003\%$ misclassify compared to an exact sliding log while storing just 2 integers per key!</p>
+  Cloudflare verified over 400M requests that only $0.003\%$ misclassify compared to an exact sliding log while storing just 2 integers per key.</p>
 </section>
 
 <section id="algorithm-comparison-matrix">
@@ -199,8 +199,8 @@ flowchart TB
   <h2>5. Concurrency races, sync &amp; atomic Redis Lua</h2>
   <p>Two distributed concurrency hazards arise when scaling gateways across multiple nodes:</p>
   <ol>
-    <li><strong>Read-Modify-Write Race Condition:</strong> Suppose Redis <code>counter == 2</code> (limit 3). Request A and Request B arrive simultaneously at Gateway 1 and Gateway 2. Both execute <code>GET counter</code> (both read <code>2</code>), both decide <code>2 + 1 &le; 3</code>, and both write <code>SET counter 3</code>—admitting two requests when only one slot remained! Naive optimistic locks suffer retry storms under hot keys.</li>
-    <li><strong>Synchronization across Redis Clusters:</strong> Polling cross-node gossip or sticky sessions fails when a cluster resizes. Centralize per-key routing via consistent hashing over a sharded Redis fleet so all requests for <code>user:42</code> hit the exact same Redis primary.</li>
+    <li><strong>Read-Modify-Write Race Condition:</strong> Suppose Redis <code>counter == 2</code> (limit 3). Request A and Request B arrive simultaneously at Gateway 1 and Gateway 2. Both execute <code>GET counter</code> (both read <code>2</code>), both decide <code>2 + 1 &le; 3</code>, and both write <code>SET counter 3</code>—admitting two requests when only one slot remained. Naive optimistic locks suffer retry storms under hot keys.</li>
+    <li><strong>Synchronization across rate-limiter servers:</strong> With several rate-limiter servers, each one only sees part of a client's traffic, so they must share counts. Sticky sessions (always sending a client to the same server) would work but neither scale nor tolerate failures. Instead, keep all counters in one shared store such as Redis. If Redis itself is sharded, use consistent hashing so every request for a given key (e.g. <code>user:42</code>) reaches the same Redis node.</li>
   </ol>
   <p>Because Redis executes <strong>Lua scripts atomically in a single-threaded event loop</strong>, bundle the entire check-and-increment step inside one server-side script—zero locks, zero race windows, one network RTT:</p>
   <div class="code-wrapper">

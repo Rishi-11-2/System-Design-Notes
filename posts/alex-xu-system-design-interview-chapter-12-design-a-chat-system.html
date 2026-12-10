@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design a Chat System</h1>
         <p class="article-subtitle">Combine persistent message storage and connection management with WebSockets for online delivery, durable queues for offline recipients, and per-conversation ordering.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>22 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Chat combines two fundamentally different topologies: stateless HTTP services (auth, profile, ZooKeeper server discovery) and stateful persistent WebSockets anchored on wide-column KV stores indexed by <code>(channel_id, message_id)</code> alongside lazy heartbeat-driven online presence.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 12: Design a Chat System.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 12: Design a Chat System.</p>
 
 <section id="scope-and-transport-protocols">
   <h2>1. Scope &amp; Polling vs. Long Polling vs. WebSocket</h2>
@@ -112,7 +112,7 @@
       <tbody>
         <tr><td><strong>Short Polling</strong></td><td>Client asks server every 1–2s ("Any new message?")</td><td>Catastrophic wasted HTTP headers, empty 99% idle responses, drains mobile battery &amp; burns LB threads.</td></tr>
         <tr><td><strong>Long Polling</strong></td><td>Client opens HTTP request; server holds it open until a new message arrives or timeout expires, then client immediately reconnects</td><td>Simpler HTTP infra, <em>but</em> still incurs repeated TCP/TLS reconnect churn, stateless server routing headaches (recipient reconnects may hit different servers from sender), and idle socket waste.</td></tr>
-        <tr><td><strong>WebSocket (Chosen)</strong></td><td>Starts as HTTP/1.1 <code>Upgrade: websocket</code>, upgrading to one persistent, bidirectional full-duplex TCP stream</td><td>Sub-millisecond bidirectional frame push over minimal 2–6 byte framing overhead—essential for instant chat!</td></tr>
+        <tr><td><strong>WebSocket (Chosen)</strong></td><td>Starts as HTTP/1.1 <code>Upgrade: websocket</code>, upgrading to one persistent, bidirectional full-duplex TCP stream</td><td>Sub-millisecond bidirectional frame push over minimal 2–6 byte framing overhead—essential for instant chat.</td></tr>
       </tbody>
     </table>
   </div>
@@ -123,7 +123,7 @@
   <p>Divide the backend strictly along session persistence lines:</p>
   <ul>
     <li><strong>Stateless HTTP Services (Behind LB):</strong> Auth/login, user signup, user profile lookup, friend list changes, group creation, and <strong>Service Discovery</strong>.</li>
-    <li><strong>Service Discovery (Apache ZooKeeper):</strong> When a client authenticates, Service Discovery inspects live capacity/geo-proximity across WebSocket Chat Servers and returns the best Chat Server IP/hostname (<code>ws://chat-us-14.example.com</code>). The client then holds a direct sticky TCP/WebSocket pipe to that Chat Server!</li>
+    <li><strong>Service Discovery (Apache ZooKeeper):</strong> When a client authenticates, Service Discovery inspects live capacity/geo-proximity across WebSocket Chat Servers and returns the best Chat Server IP/hostname (<code>ws://chat-us-14.example.com</code>). The client then holds a direct sticky TCP/WebSocket pipe to that Chat Server.</li>
     <li><strong>Stateful Services:</strong>
       <ul>
         <li><strong>Chat Servers:</strong> Hold open WebSocket sockets for millions of logged-in devices (<code>1 server \approx 100k–1M open sockets</code> depending on RAM/epoll tuning). Handle message routing and queue publishing.</li>
@@ -134,13 +134,13 @@
   </ul>
   <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
-    UA["User A Device"] -->|"1. HTTP Login / Discovery"| LB["Load Balancer"] --> ZK["Service Discovery (ZooKeeper)"]
+flowchart TB
+    UA["User A Device"] -->|"1. HTTP Login / Discovery"| LB["Load Balancer"] --> ZK["Service Discovery<br/>(ZooKeeper)"]
     ZK -.->|"2. Assigned Chat Server 1 IP"| UA
     UA <-->|"3. Persistent WebSocket"| CS1["Chat Server 1 (Stateful)"]
     CS1 -->|"Assign ID"| IDG["ID Generator"]
-    CS1 -->|"Publish"| MQ["Message Sync Queue (per User Inbox)"]
-    MQ -->|"Persist"| KV["KV Store (HBase / Cassandra)"]
+    CS1 -->|"Publish"| MQ["Message Sync Queue<br/>(per User Inbox)"]
+    MQ -->|"Persist"| KV["KV Store<br/>(HBase / Cassandra)"]
     MQ -->|"If User B Online"| CS2["Chat Server 2 (Stateful)"] <-->|"Push WebSocket"| UB["User B Device"]
     MQ -->|"If User B Offline"| Push["APNS / FCM Push Service"]
   </div>
@@ -151,7 +151,7 @@ flowchart LR
 <section id="storage-kv-and-message-ids">
   <h2>3. Why Wide-Column KV Store &amp; Message ID generation</h2>
   <h3>Storage engine choice</h3>
-  <p>Store relational data (user profiles, settings, contact lists) in replicated RDBMS (<code>MySQL/PostgreSQL</code>). However, chat history explodes into <strong>trillions of messages</strong> (e.g., WhatsApp pushes $60\text{B+ messages/day}$) with classic characteristics:</p>
+  <p>Store relational data (user profiles, settings, contact lists) in replicated RDBMS (<code>MySQL/PostgreSQL</code>). However, chat history explodes into <strong>trillions of messages</strong> (Facebook Messenger and WhatsApp together process about $60$ billion messages a day) with classic characteristics:</p>
   <ul>
     <li>Huge write/read QPS and random long-tail scrolling history lookups.</li>
     <li>Users rarely scroll past the newest 100 messages unless searching keywords.</li>
@@ -170,13 +170,13 @@ CREATE TABLE chat_messages (
   PRIMARY KEY ((channel_id), message_id)
 ) WITH CLUSTERING ORDER BY (message_id DESC);</code></pre>
 </div>
-  <p>Why <code>message_id</code> as clustering key instead of <code>created_at</code> timestamps? Two users inside one chat can fire messages inside the exact same millisecond across different Chat Servers (<code>created_at</code> collides or drifts across clocks!). Ordering strictly by monotonically unique <code>message_id</code> resolves ties cleanly.</p>
+  <p>Why <code>message_id</code> as clustering key instead of <code>created_at</code> timestamps? Two users inside one chat can fire messages inside the exact same millisecond across different Chat Servers (<code>created_at</code> collides or drifts across clocks). Ordering strictly by monotonically unique <code>message_id</code> resolves ties.</p>
 
   <h3>Message ID Generation</h3>
-  <p>We do <em>not</em> need expensive cross-continent global monotonic numbering across unrelated chats! Chat ordering only requires strict sequence order <strong>within the same <code>channel_id</code></strong>:</p>
+  <p>We do <em>not</em> need expensive cross-continent global monotonic numbering across unrelated chats. Chat ordering only requires strict sequence order <strong>within the same <code>channel_id</code></strong>:</p>
   <ul>
     <li><strong>Option A (Global 64-bit Snowflake):</strong> Time-sortable globally (Chapter 7). Zero external DB calls.</li>
-    <li><strong>Option B (Local Sequence Generator per <code>channel_id</code>):</strong> Even simpler and gapless within each conversation—since ordering only matters inside a single <code>channel_id</code> conversation partition!</li>
+    <li><strong>Option B (Local Sequence Generator per <code>channel_id</code>):</strong> Even simpler and gapless within each conversation—since ordering only matters inside a single <code>channel_id</code> conversation partition.</li>
   </ul>
 </section>
 
@@ -188,28 +188,28 @@ CREATE TABLE chat_messages (
     <li><code>Chat Server 1</code> calls <code>ID Generator</code> $\to$ assigns <code>message_id</code>.</li>
     <li>Message drops into User B's durable <strong>Message Sync Queue</strong>.</li>
     <li>Message commits to KV Store concurrently.</li>
-    <li>If User B has an active session, <code>Sync Queue</code> delivers to <code>Chat Server 2</code> $\to$ pushed immediately over WebSocket to User B; if User B is offline, routes to APNS/FCM Push!</li>
+    <li>If User B has an active session, <code>Sync Queue</code> delivers to <code>Chat Server 2</code> $\to$ pushed immediately over WebSocket to User B; if User B is offline, routes to APNS/FCM Push.</li>
   </ol>
 
   <h3>Multi-Device Synchronization</h3>
-  <p>Suppose User A owns both a Phone and a Laptop connected to separate Chat Servers (<code>CS1</code> and <code>CS3</code>). Each device persists its own watermark <code>cur_max_message_id</code> locally in SQLite/IndexedDB. Whenever a device connects or receives focus, it asks the Message Sync Queue / KV Store for <code>WHERE channel_id = X AND message_id &gt; cur_max_message_id</code>, keeping every client seamlessly synchronized without complex server-side device-state tracking.</p>
+  <p>Suppose User A owns both a Phone and a Laptop connected to separate Chat Servers (<code>CS1</code> and <code>CS3</code>). Each device persists its own watermark <code>cur_max_message_id</code> locally in SQLite/IndexedDB. Whenever a device connects or receives focus, it asks the Message Sync Queue / KV Store for <code>WHERE channel_id = X AND message_id &gt; cur_max_message_id</code>, keeping every client synchronized without complex server-side device-state tracking.</p>
 
   <h3>Small Group Chat Fanout</h3>
   <ul>
-    <li><strong>Small groups ($\le 100$–$500$ members):</strong> When User A posts to Group G, the Message Sync Service copies the <code>message_id</code> payload reference into <strong>each member’s individual Message Sync Queue</strong> (each user owns one unified ordered Inbox queue merging 1-on-1 and group chats!). At 100 members, write amplification is trivial and reads stay dead-simple single-inbox polls.</li>
+    <li><strong>Small groups ($\le 100$–$500$ members):</strong> When User A posts to Group G, the Message Sync Service copies the <code>message_id</code> payload reference into <strong>each member’s individual Message Sync Queue</strong> (each user owns one unified ordered Inbox queue merging 1-on-1 and group chats). At 100 members, write amplification is trivial and reads stay simple single-inbox polls.</li>
     <li><strong>Large channels (Slack mega-channels, Discord servers):</strong> Copying writes into 100,000+ user queues saturates queues—switch to shared <code>channel_id</code> inbox reads for mega-rooms.</li>
   </ul>
 </section>
 
 <section id="online-presence-and-heartbeats">
   <h2>5. Online presence servers, heartbeats &amp; fanout storms</h2>
-  <p>Naively marking a user offline the instant their TCP WebSocket drops causes constant "Online $\to$ Offline $\to$ Online" UI flickering whenever a user rides a subway or switches Wi-Fi to 5G!</p>
+  <p>Naively marking a user offline the instant their TCP WebSocket drops causes constant "Online $\to$ Offline $\to$ Online" UI flickering whenever a user rides a subway or switches Wi-Fi to 5G.</p>
   <ol>
     <li><strong>Client Heartbeat Pattern:</strong> Connected clients send a tiny lightweight heartbeat ping to Presence Servers every <code>5 seconds</code> while active in the app, updating <code>last_active_at</code> in Redis/Presence DB.</li>
-    <li><strong>Grace Timeout Window:</strong> Only if no heartbeat arrives within <code>30 seconds</code> does the Presence Server flip user status to Offline and update <code>last_active_at</code>.</li>
+    <li><strong>Grace Timeout Window:</strong> Only if no heartbeat arrives within a timeout (the book uses <code>30 seconds</code> as an example value) does the Presence Server flip the user to Offline and update <code>last_active_at</code>.</li>
   </ol>
   <p><strong>Avoiding Status Fanout Storms:</strong></p>
-  <p>When a user logs in, broadcasting "User A is online" over Pub/Sub channels to all friends works fine for normal friend graphs ($1\text{ user} \times 300\text{ friends}$). However, in giant groups of $100,000\text{ members}$, login presence bursts trigger $100\text{k} \times 100\text{k}$ event floods! Solve mega-groups by disabling real-time push presence inside giant rooms and <strong>lazily pulling</strong> visible member status only when a user opens/scrolls the member list.</p>
+  <p>When a user logs in, broadcasting "User A is online" over Pub/Sub channels to all friends works fine for normal friend graphs ($1\text{ user} \times 300\text{ friends}$). However, in giant groups of $100,000\text{ members}$, login presence bursts trigger $100\text{k} \times 100\text{k}$ event floods. Solve mega-groups by disabling real-time push presence inside giant rooms and <strong>lazily pulling</strong> visible member status only when a user opens/scrolls the member list.</p>
 </section>
 
         <hr>

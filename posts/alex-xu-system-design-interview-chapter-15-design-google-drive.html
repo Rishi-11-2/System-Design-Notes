@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design Google Drive</h1>
         <p class="article-subtitle">Model file sync as metadata plus durable file blocks, with resumable uploads, change notifications, revision tracking, and explicit conflict handling across devices.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>20 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Google Drive saves 90%+ of network bandwidth and cloud storage by slicing files into 4 MB SHA-256 content-addressed blocks (<code>Delta Sync</code> + cross-version <code>Deduplication</code> + <code>LZ4/gzip</code> compression), separating cold Glacier blocks from hot metadata, and pushing file change alerts efficiently via HTTP Long Polling.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 15: Design Google Drive.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 15: Design Google Drive.</p>
 
 <section id="scope-and-capacity-math">
   <h2>1. Scope, QPS &amp; storage estimation</h2>
@@ -116,11 +116,11 @@
   <p>Never upload an entire 2 GB file back to S3 when a user changes one slide or edits a typo in paragraph 3. Split file state strictly into lightweight relational metadata vs. immutable fixed-size binary blocks:</p>
   <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
-    Client["Sync Client (Local Watcher + Block Chunker + Internal SQLite DB)"] -->|"Delta Block Upload"| LB["Load Balancer"]
-    LB -->|"Binary Blocks (4 MB)"| BlockSvr["Block Servers (Split, Compress, Encrypt, Hash)"] --> S3["Cloud Object Storage (S3 + Cross-Region Replica)"]
+flowchart TB
+    Client["Sync Client<br/>(Local Watcher + Block Chunker + Internal SQLite DB)"] -->|"Delta Block Upload"| LB["Load Balancer"]
+    LB -->|"Binary Blocks (4 MB)"| BlockSvr["Block Servers<br/>(Split, Compress, Encrypt, Hash)"] --> S3["Cloud Object Storage<br/>(S3 + Cross-Region Replica)"]
     Client <-->|"Metadata / Revision Commits"| APISvr["API Servers"] <--> MetaCache["Redis Metadata Cache"]
-    APISvr <--> MetaDB["Metadata DB (ACID Primary + Replicas)"]
+    APISvr <--> MetaDB["Metadata DB<br/>(ACID Primary + Replicas)"]
     Client <-->|"Idle Change Check (HTTP Long Poll)"| Notif["Notification Service"]
     OffQ["Offline Backup Queue"] --> BlockSvr
   </div>
@@ -129,7 +129,7 @@ flowchart LR
   <ul>
     <li><strong>API Servers:</strong> Manage authentication, permissions, folder trees, file version commits, and returning pre-signed download/upload routes.</li>
     <li><strong>Block Servers:</strong> Receive compressed encrypted byte chunks, validate hashes, and commit unique chunks into durable S3 Cloud Storage.</li>
-    <li><strong>Metadata DB:</strong> Stores files, block sequences, version lineage, workspaces, and devices—requiring strict <strong>ACID transactions</strong> (RDBMS preferred over eventual-only NoSQL!) so concurrent edits never corrupt file revision pointers.</li>
+    <li><strong>Metadata DB:</strong> Stores files, block sequences, version lineage, workspaces, and devices—requiring strict <strong>ACID transactions</strong> (RDBMS preferred over eventual-only NoSQL) so concurrent edits never corrupt file revision pointers.</li>
   </ul>
 </section>
 
@@ -137,11 +137,11 @@ flowchart LR
   <h2>3. Block-level delta sync, SHA-256 dedupe &amp; compression</h2>
   <p>Suppose a user edits a $50\text{ MB}$ file locally. How do we transfer minimal bytes?</p>
   <ol>
-    <li><strong>Split into fixed-size blocks ($4\text{ MB}$ / $8\text{ MB}$):</strong> The client slices the file cleanly into $N$ ordered chunks ($4\text{ MB}$ optimal balance: tiny enough to minimize delta upload waste, large enough to avoid billions of tiny metadata rows).</li>
+    <li><strong>Split into fixed-size blocks ($4\text{ MB}$ / $8\text{ MB}$):</strong> The client slices the file into $N$ ordered chunks ($4\text{ MB}$ optimal balance: tiny enough to minimize delta upload waste, large enough to avoid billions of tiny metadata rows).</li>
     <li><strong>Content-hash each chunk (<code>SHA-256</code>):</strong> Compute cryptographic hashes locally. Ask Metadata/Block Server which hashes already exist in cloud storage.</li>
-    <li><strong>Delta Sync:</strong> Upload <em>strictly the modified blocks</em>! If only Byte offset <code>12 MB–16 MB</code> changed, upload **1 block (4 MB)** instead of 50 MB—saving $92\%$ upload bandwidth!</li>
-    <li><strong>Global / Account Deduplication:</strong> If two users (or two file versions) contain identical 4 MB chunks (<code>hash_A == hash_A</code>), S3 stores that binary block <strong>once</strong> and increments metadata references!</li>
-    <li><strong>Compression &amp; Encryption before storage:</strong> Compress text/doc chunks via <code>gzip</code> / <code>bzip2</code> / <code>LZ4</code> (skip already-compressed media like JPEG/MP4) and encrypt cleanly before saving to S3.</li>
+    <li><strong>Delta Sync:</strong> Upload <em>strictly the modified blocks</em>! If only Byte offset <code>12 MB–16 MB</code> changed, upload **1 block (4 MB)** instead of 50 MB—saving $92\%$ upload bandwidth.</li>
+    <li><strong>Global / Account Deduplication:</strong> If two users (or two file versions) contain identical 4 MB chunks (<code>hash_A == hash_A</code>), S3 stores that binary block <strong>once</strong> and increments metadata references.</li>
+    <li><strong>Compression &amp; Encryption before storage:</strong> Compress text/doc chunks via <code>gzip</code> / <code>bzip2</code> / <code>LZ4</code> (skip already-compressed media like JPEG/MP4) and encrypt before saving to S3.</li>
   </ol>
 </section>
 
@@ -176,9 +176,9 @@ CREATE TABLE block (
   <h3>Handling Sync Conflicts Deterministically</h3>
   <p>User A edits <code>budget.xlsx</code> (version $v_4$) offline on a plane while User B concurrently commits edits from the office (<code>v4 -> v5</code>). When User A reconnects and attempts <code>commit(base_version = 4)</code>:</p>
   <ul>
-    <li><strong>First-writer-wins commit verification:</strong> Metadata DB compares submitted <code>base_version (4) != latest_version (5)</code> inside an atomic transaction!</li>
-    <li>User B's committed <code>v5</code> stands cleanly; User A receives HTTP <code>409 Conflict</code>.</li>
-    <li>User A's client downloads <code>v5</code> and preserves <strong>both local and remote versions visibly</strong> in the local folder (<code>budget.xlsx</code> + <code>budget (User A's conflicted copy).xlsx</code>), letting the human explicitly merge or discard without silent data loss!</li>
+    <li><strong>First-writer-wins commit verification:</strong> Metadata DB compares submitted <code>base_version (4) != latest_version (5)</code> inside an atomic transaction.</li>
+    <li>User B's committed <code>v5</code> stands; User A receives HTTP <code>409 Conflict</code>.</li>
+    <li>User A's client downloads <code>v5</code> and preserves <strong>both local and remote versions visibly</strong> (the book leaves it to the user to merge or override; Dropbox, for example, saves the losing edit as <code>budget (User A's conflicted copy).xlsx</code>), so no edit is silently lost.</li>
   </ul>
 </section>
 

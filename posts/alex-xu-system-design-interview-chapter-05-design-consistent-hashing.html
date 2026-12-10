@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design Consistent Hashing</h1>
         <p class="article-subtitle">Replace modulo-based remapping with a ring that moves only neighboring key ranges when membership changes, then use virtual nodes to smooth uneven partitions.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>15 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Modulo hashing remaps almost every key whenever cluster size changes, triggering cache-miss storms. Consistent hashing maps both servers and keys onto a circular $[0, 2^{32}-1]$ ring and splits physical hosts across virtual nodes so scaling moves only $\sim 1/N$ of data while variance collapses.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 5: Design Consistent Hashing.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 5: Design Consistent Hashing.</p>
 
 <section id="rehashing-problem">
   <h2>1. The modulo rehashing catastrophe</h2>
@@ -121,12 +121,12 @@
       </tbody>
     </table>
   </div>
-  <p>Out of 8 typical keys, $\frac{N-1}{N} \approx 75\%$–$90\%$ suddenly route to empty cache nodes simultaneously. At precisely the instant one server died, clients overwhelm the origin database with a catastrophic <strong>cache-miss thundering herd</strong>.</p>
+  <p>In this small sample, 4 of the 7 keys move. In general, when the server count changes from $N$ to $N-1$, roughly $\frac{N-1}{N}$ of all keys move (about 75% when going from 4 servers to 3). So right after one server dies, most lookups go to servers that do not hold that data, the cache misses, and the database is flooded with requests: a <strong>cache-miss thundering herd</strong>.</p>
 </section>
 
 <section id="hash-space-and-ring">
   <h2>2. Hash space, ring construction &amp; lookup</h2>
-  <p><strong>Consistent hashing</strong> (Karger et al., 1997) defines a uniform hash function (typically SHA-1 or MurmurHash3, <em>never</em> cryptographic-only when speed is paramount) projecting onto a fixed output space $[0, 2^{32} - 1]$ (or $2^{160}-1$ for SHA-1), bent cleanly into a continuous circle—the <strong>Hash Ring</strong>.</p>
+  <p><strong>Consistent hashing</strong> (Karger et al., 1997) takes the full output range of a hash function, e.g. $[0, 2^{32} - 1]$ (or $[0, 2^{160}-1]$ for SHA-1, which the book uses in its example), and joins the two ends into a circle: the <strong>hash ring</strong>. Production systems usually prefer fast non-cryptographic hashes such as MurmurHash.</p>
   <ol>
     <li><strong>Map Servers:</strong> Hash each server identifier (IP address or immutable hostname, e.g., <code>10.0.1.12</code>) using $h(\text{server}) \in [0, 2^{32}-1]$ and place it on the ring.</li>
     <li><strong>Map Keys:</strong> Hash each object key $h(\text{key}) \in [0, 2^{32}-1]$ without taking modulo $N$!</li>
@@ -134,7 +134,7 @@
   </ol>
   <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
+flowchart TB
     Key["h(key_0) = 140M"] -->|"Walk Clockwise"| S1["First Node Clockwise: Server B (310M)"]
     S0["Server A (50M)"] -.-> Key
     S1 --> S2["Server C (1.8B)"] --> S3["Server D (3.4B)"] -->|"Wrap Past 2^32 - 1"| S0
@@ -147,17 +147,17 @@ flowchart LR
   <h2>3. Adding &amp; removing nodes incrementally</h2>
   <p>When cluster membership mutates, consistent hashing alters ownership strictly along one local arc between adjacent servers on the ring:</p>
   <ul>
-    <li><strong>Adding a new server ($S_4$ inserted clockwise after $S_3$ and before $S_0$):</strong> Only keys lying in arc $(S_3, S_4]$ migrate—previously owned by $S_0$, now routed to $S_4$. Every key in $(S_0, S_1]$, $(S_1, S_2]$, $(S_2, S_3]$ stays untouched on its existing server!</li>
+    <li><strong>Adding a new server ($S_4$ inserted clockwise after $S_3$ and before $S_0$):</strong> Only keys lying in arc $(S_3, S_4]$ migrate—previously owned by $S_0$, now routed to $S_4$. Every key in $(S_0, S_1]$, $(S_1, S_2]$, $(S_2, S_3]$ stays untouched on its existing server.</li>
     <li><strong>Removing a server ($S_1$ goes down):</strong> Only keys in arc $(S_0, S_1]$ fail over clockwise to $S_2$. Keys owned by $S_0$, $S_2$, and $S_3$ keep 100% cache hit continuity.</li>
   </ul>
-  <p>Expected key movement across any single server addition or removal converges cleanly to $\approx \frac{K}{N}$ out of $K$ total keys across $N$ nodes.</p>
+  <p>Expected key movement across any single server addition or removal converges to $\approx \frac{K}{N}$ out of $K$ total keys across $N$ nodes.</p>
 </section>
 
 <section id="flaws-and-virtual-nodes">
   <h2>4. Two ring flaws &amp; virtual node math</h2>
   <p>Placing only $1$ point per physical machine on a $[0, 2^{32}-1]$ ring creates two severe practical pathologies:</p>
   <ol>
-    <li><strong>Uneven partition intervals:</strong> Suppose you have 4 servers, and one dies or hashes awkwardly. Arc sizes vary wildly—say Server A covers $60\%$ of the circle while Server C holds $5\%$. Even with an empty node removed, its entire neighboring arc dumps onto a single surviving successor ($2\times$ spike!).</li>
+    <li><strong>Uneven partition sizes:</strong> with only a few points on the ring, the arcs between servers can be very different sizes. One server might own 60% of the ring and another only 5%. Worse, when a server is removed its entire arc goes to the single next server clockwise, which can suddenly double that server's load.</li>
     <li><strong>Non-uniform key clustering:</strong> Keys themselves may cluster on a narrower band of hashes than uniform spread guarantees if few ring landmarks exist.</li>
   </ol>
 
@@ -211,7 +211,7 @@ class ConsistentHashRing:
   <h2>5. Rebalancing cost, hot keys &amp; real deployments</h2>
   <ul>
     <li><strong>Range impact when a node leaves:</strong> With vnodes interleaved uniformly around the ring, a dead machine’s keys fail over <em>evenly across all surviving physical servers</em> rather than overloading one single neighbor ($1/(N-1)$ incremental load each instead of $+100\%$ on one unlucky neighbor).</li>
-    <li><strong>Hot-key blind spot:</strong> Consistent hashing balances <em>key count</em>, NOT request skew! If key <code>celebrity:breaking_news</code> receives $500,000\text{ QPS}$, consistent hashing pins it to one owner node (plus its replicas). Mitigate hot keys via explicit client-side local caching or key salting (<code>breaking_news#0..7</code>).</li>
+    <li><strong>Hot-key blind spot:</strong> Consistent hashing balances <em>key count</em>, NOT request skew. If key <code>celebrity:breaking_news</code> receives $500,000\text{ QPS}$, consistent hashing pins it to one owner node (plus its replicas). Mitigate hot keys via explicit client-side local caching or key salting (<code>breaking_news#0..7</code>).</li>
     <li><strong>Production systems:</strong> Amazon Dynamo (partitioning layer), Apache Cassandra (ring token ranges), Akamai CDN edge routing, Discord (guild routing), Google Maglev (consistent connection load balancing).</li>
   </ul>
 </section>

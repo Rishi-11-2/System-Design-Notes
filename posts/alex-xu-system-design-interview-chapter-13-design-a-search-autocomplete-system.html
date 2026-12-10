@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design a Search Autocomplete System</h1>
         <p class="article-subtitle">Collect query frequency, build a prefix index offline, and serve a small ranked suggestion set from a cache or trie while keeping each keystroke within its latency budget.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>20 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,18 +98,18 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>Never query SQL <code>LIKE &quot;prefix%&quot;</code> at 48,000 QPS, and never walk an entire Trie subtree on every keystroke. Cache pre-sorted top-$k$ query lists directly at every Trie node, decouple offline MapReduce aggregation from versioned RAM snapshots, and shard by prefix frequency.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 13: Design a Search Autocomplete System.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 13: Design a Search Autocomplete System.</p>
 
 <section id="scope-and-estimation">
   <h2>1. Scope, QPS &amp; daily index growth math</h2>
   <p>Assume a Google Search-style typeahead system returning the <strong>top 5 most frequently searched matching prefixes</strong> (prefix-matched from start of string, lowercase English alphabet, excluding spell-correction/ML personalization initially) with end-to-end SLA <strong>$&lt; 100\text{ ms}$</strong>:</p>
   <ul>
     <li><strong>DAU:</strong> $10\text{ million users}$.</li>
-    <li><strong>Searches per user per day:</strong> $10\text{ queries}$, averaging $4\text{ words}$ ($5\text{ chars/word} \implies 20\text{ keystrokes/query}$ firing 20 typeahead requests!).</li>
+    <li><strong>Searches per user per day:</strong> $10\text{ queries}$, averaging $4\text{ words}$ ($5\text{ chars/word} \implies 20\text{ keystrokes/query}$ firing 20 typeahead requests).</li>
     <li><strong>Daily Typeahead Requests:</strong> $10^7 \times 10 \times 20 = 2 \times 10^9\text{ requests/day}$.</li>
     <li><strong>Average Read QPS:</strong> $\frac{2 \times 10^9}{86,400} \approx 24,000\text{ QPS}$.</li>
     <li><strong>Peak Read QPS ($2\times$):</strong> $\approx 48,000\text{ QPS}$.</li>
-    <li><strong>Daily New Query Storage:</strong> Assume $20\%$ of queries are previously unseen strings at $20\text{ bytes}$ each $\implies 2 \times 10^8\text{ unique queries} \times 20\% \times 20\text{ B} \approx 400\text{ MB/day}$ of net new storage.</li>
+    <li><strong>Daily New Query Storage:</strong> Assume $20\%$ of queries are previously unseen strings at $20\text{ bytes}$ each $\implies 10^7\text{ users} \times 10\text{ queries} \times 20\text{ B} \times 20\% \approx 0.4\text{ GB/day}$ of net new storage.</li>
   </ul>
   <p>At $48,000\text{ QPS}$ peak, running relational <code>SELECT ... WHERE query LIKE 'prefix%' ORDER BY frequency DESC LIMIT 5</code> against disk-backed SQL crashes instantly under full table/index scan saturation.</p>
 </section>
@@ -118,12 +118,12 @@
   <h2>2. Trie internals &amp; $O(1)$ top-$k$ node caching</h2>
   <p>A <strong>Trie (Prefix Tree)</strong> compresses shared prefixes: the root represents empty string <code>""</code>, each node stores one character (<code>26</code> lowercase children + optional space), and leaf/terminal paths track query frequencies (<code>"twitter": 35</code>, <code>"tree": 10</code>).</p>
   <h3>Naive Trie bottleneck</h3>
-  <p>Walking down a prefix of length $p$ takes $O(p)$, <em>but</em> finding all matching descendant nodes in the subtree (<code>O(c)</code> children $\to$ sorting <code>O(c \log c)</code>) when typing single letter <code>"a"</code> would traverse tens of millions of strings per keystroke!</p>
+  <p>Walking down a prefix of length $p$ takes $O(p)$, <em>but</em> finding all matching descendant nodes in the subtree (<code>O(c)</code> children $\to$ sorting <code>O(c \log c)</code>) when typing single letter <code>"a"</code> would traverse tens of millions of strings per keystroke.</p>
 
   <h3>Two Decisive Optimizations</h3>
   <ol>
     <li><strong>Bound maximum prefix length ($p \le 50$):</strong> Nobody searches 300-character prefixes expecting instant dropdown autocomplete; capping indexed prefix depth to 50 reduces prefix lookup strictly to $O(1)$ constant pointer hops ($p \le 50$).</li>
-    <li><strong>Cache top-$k$ completed queries at EVERY node:</strong> Store the pre-sorted array of top $k=5$ <code>(query, score)</code> pairs right inside every intermediate node along a word’s path! Now lookup complexity collapses to pure $O(1)$ tree-descent (<code>O(p)</code> bounded to 50 steps + zero subtree traversal, zero runtime sorting)!</li>
+    <li><strong>Cache top-$k$ completed queries at EVERY node:</strong> Store the pre-sorted array of top $k=5$ <code>(query, score)</code> pairs right inside every intermediate node along a word’s path. Now lookup complexity collapses to pure $O(1)$ tree-descent (<code>O(p)</code> bounded to 50 steps + zero subtree traversal, zero runtime sorting).</li>
   </ol>
   <div class="code-wrapper">
   <div class="code-header"><span>Optimized Trie Node Structure with Cached Top-K Suggestions</span></div>
@@ -138,7 +138,7 @@
 # Step 2: Read node.top_k directly (already pre-sorted)   -&gt; O(1) memory copy
 # Total online lookup cost per keystroke: O(1) microseconds!</code></pre>
 </div>
-  <p><strong>Trade-off acknowledged:</strong> Caching <code>top_k</code> inside every intermediate character node increases Trie RAM consumption—acceptable because storage scales only across the offline workers building RAM snapshots, which serialize cleanly onto lean read replicas.</p>
+  <p><strong>Trade-off acknowledged:</strong> Caching <code>top_k</code> inside every intermediate character node increases Trie RAM consumption—acceptable because storage scales only across the offline workers building RAM snapshots, which serialize onto lean read replicas.</p>
 </section>
 
 <section id="data-gathering-pipeline">
@@ -146,7 +146,7 @@
   <p>Updating the live in-memory Trie synchronously on every search keystroke would introduce lock contention across $48,000\text{ QPS}$ and corrupt read pointers. Since autocomplete popularity shifts gradually over hours/days (except real-time breaking news), decouple writes into an offline batch pipeline:</p>
   <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
+flowchart TB
     Logs["Raw Analytics Query Logs (Append-Only)"] -->|"Batch / MapReduce"| Agg["Aggregators (Compute Query Frequency Tables)"]
     Agg --> Workers["Background Trie Builders (Weekly / Hourly Snapshot)"]
     Workers -->|"Serialize Snapshot"| TrieDB["Trie DB (Document DB Snapshot + Key-Value Top-K Store)"]
@@ -158,13 +158,13 @@ flowchart LR
   <ul>
     <li><strong>Step 1 — Analytics Logs:</strong> Append-only streaming log capturing <code>(query, timestamp)</code> on finalized search submissions.</li>
     <li><strong>Step 2 — Aggregators:</strong> Aggregate logs over sliding time windows (e.g., weekly MapReduce jobs, or Flink micro-batches for real-time news) generating clean <code>(query, frequency)</code> rollup tables.</li>
-    <li><strong>Step 3 — Workers &amp; Trie DB:</strong> Build a fresh Trie cleanly in isolated worker RAM, compute <code>top_k</code> on every node bottom-up, and persist into two storage formats:
+    <li><strong>Step 3 — Workers &amp; Trie DB:</strong> Build a fresh Trie in isolated worker RAM, compute <code>top_k</code> on every node bottom-up, and persist into two storage formats:
       <ul>
         <li><em>Document Store Snapshot:</em> Serialized weekly Trie archive enabling point-in-time rollback.</li>
-        <li><em>Key-Value Store (Preferred):</em> Every prefix string mapped directly as key <code>prefix -> top_k_json</code> (e.g., Cassandra/Redis) letting Query Servers fetch any prefix via one hash-map lookup without even loading pointer trees!</li>
+        <li><em>Key-Value Store (Preferred):</em> Every prefix string mapped directly as key <code>prefix -> top_k_json</code> (e.g., Cassandra/Redis) letting Query Servers fetch any prefix via one hash-map lookup without even loading pointer trees.</li>
       </ul>
     </li>
-    <li><strong>Step 4 — Atomic Cache Swap:</strong> Replicated Trie Cache servers pull the new snapshot seamlessly and flip pointers atomically with zero downtime.</li>
+    <li><strong>Step 4 — Atomic Cache Swap:</strong> Replicated Trie Cache servers pull the new snapshot and flip pointers atomically with zero downtime.</li>
   </ul>
 </section>
 
@@ -174,7 +174,7 @@ flowchart LR
   <ul>
     <li><strong>AJAX non-blocking requests:</strong> Send background XHR/fetch requests so fast typing never blocks UI rendering or triggers full page reloads.</li>
     <li><strong>Input Debouncing:</strong> Wait e.g. $100\text{–}150\text{ ms}$ after pause (or cancel obsolete inflight requests via <code>AbortController</code>) instead of firing 20 sequential network calls for fast typists.</li>
-    <li><strong>Browser Caching (<code>Cache-Control</code>):</strong> Autocomplete results change slowly over hours. Returning <code>Cache-Control: private, max-age=3600</code> lets browser/edge caches serve repeated prefix keystrokes (pressing Backspace from <code>&quot;twit&quot;</code> $\to$ <code>&quot;twi&quot;</code>) directly from client RAM with <strong>0 ms network latency!</strong></li>
+    <li><strong>Browser Caching (<code>Cache-Control</code>):</strong> Autocomplete results change slowly over hours. Returning <code>Cache-Control: private, max-age=3600</code> lets browser/edge caches serve repeated prefix keystrokes (pressing Backspace from <code>&quot;twit&quot;</code> $\to$ <code>&quot;twi&quot;</code>) directly from client RAM with <strong>0 ms network latency.</strong></li>
     <li><strong>Data Sampling on Logging:</strong> Logging 100% of $24,000\text{ QPS}$ bloats analytics pipelines unnecessarily; log $1\text{ in } N$ requests (<code>5–10%</code> statistical sample) to capture true global popularity accurately.</li>
   </ul>
 </section>
@@ -185,7 +185,7 @@ flowchart LR
   <p>If one Trie no longer fits inside a single node's RAM ($&gt; 100\text{ GB}$ across dozens of languages), naively sharding by first letter (<code>Shard 1: a-m</code>, <code>Shard 2: n-z</code>) fails disastrously: <code>'s'</code> and <code>'c'</code> have $20\times$ more English words and searches than <code>'x'</code> or <code>'z'</code>!</p>
   <p><strong>Smart Prefix Sharding:</strong> Maintain a historical <strong>Shard Map / Frequency Lookup Table</strong> analyzing actual prefix sizes (<code>Shard 1: a-ag</code>, <code>Shard 2: ah-an</code>, ..., <code>Shard 26: u-z</code>). Query Servers resolve the shard in $O(1)$ local map lookup and balance RAM + QPS uniformly across servers.</p>
   <ul>
-    <li><strong>Filtering Offensive / Illegal Suggestions:</strong> Place a dedicated lightweight <strong>Filter Layer</strong> between Trie Cache and API response (fast in-memory regex/blocklist) to strip hate speech, PII, or banned queries instantaneously <em>without</em> waiting hours for an offline Trie rebuild! Delete offending entries physically during the next nightly Worker compaction.</li>
+    <li><strong>Filtering Offensive / Illegal Suggestions:</strong> Place a dedicated lightweight <strong>Filter Layer</strong> between Trie Cache and API response (fast in-memory regex/blocklist) to strip hate speech, PII, or banned queries instantaneously <em>without</em> waiting hours for an offline Trie rebuild. Delete offending entries physically during the next nightly Worker compaction.</li>
     <li><strong>Multi-language / Unicode support:</strong> Store UTF-8 codepoints instead of 26 ASCII array slots inside child maps.</li>
     <li><strong>Trending / Breaking News Queries:</strong> Supplement static weekly MapReduce pipelines with a parallel high-velocity streaming layer (Kafka + Flink/Spark Streaming) injecting fresh 5-minute trending scores into cache merges.</li>
   </ul>

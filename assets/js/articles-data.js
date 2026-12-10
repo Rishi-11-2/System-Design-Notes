@@ -11,7 +11,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "A scaling ladder from one server to a multi-tier, multi-region system. Follow the bottleneck as traffic grows, then add load balancing, replicas, caches, queues, CDNs, and partitioning only when the workload calls for them.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 01",
       "Scaling",
@@ -34,7 +33,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Turn vague scale into rough QPS, storage, bandwidth, and memory estimates. State assumptions, keep units visible, and use the result to reject designs that cannot meet the workload.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 02",
       "Capacity Planning",
@@ -57,7 +55,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "A four-step interview process: clarify scope, propose a high-level design, deep dive into the hard parts, then wrap up with trade-offs and operational concerns.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 03",
       "Interview Framework",
@@ -79,7 +76,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Compare token bucket, leaky bucket, fixed-window, sliding-log, and sliding-counter limiters, then place an atomic policy check where it can protect the service.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 04",
       "Rate Limiting",
@@ -102,7 +98,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Replace modulo-based remapping with a ring that moves only neighboring key ranges when membership changes, then use virtual nodes to smooth uneven partitions.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 05",
       "Consistent Hashing",
@@ -125,7 +120,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Build a distributed key-value store from partitioning and replication through quorum reads/writes, conflict handling, gossip, and an LSM-style write path.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 06",
       "Key-Value Store",
@@ -149,7 +143,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Compare database counters, UUIDs, ticket services, and Snowflake-style IDs for a generator that produces unique, sortable 64-bit identifiers across machines.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 07",
       "Unique IDs",
@@ -172,7 +165,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Design a short-link service around key creation, durable URL mapping, redirect behavior, and read-heavy caching, while keeping collision handling and analytics explicit.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 08",
       "URL Shortener",
@@ -195,7 +187,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Organize crawling around a durable URL frontier, polite per-host scheduling, deduplication, fetch workers, and a pipeline that stores pages and discovers new links.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 09",
       "Web Crawler",
@@ -218,7 +209,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Route notification events through durable queues, preference checks, channel-specific workers, and external providers, with retries and delivery state built into the design.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 10",
       "Notifications",
@@ -241,7 +231,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Build separate publish and read paths, then choose fanout-on-write, fanout-on-read, or a hybrid to balance feed freshness against work per post.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 11",
       "News Feed",
@@ -264,7 +253,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Combine persistent message storage and connection management with WebSockets for online delivery, durable queues for offline recipients, and per-conversation ordering.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 12",
       "Chat",
@@ -287,7 +275,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Collect query frequency, build a prefix index offline, and serve a small ranked suggestion set from a cache or trie while keeping each keystroke within its latency budget.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 13",
       "Autocomplete",
@@ -310,7 +297,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Separate control APIs from video bytes. Upload directly to storage, process through a durable transcoding pipeline, then serve the right rendition from a nearby CDN.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 14",
       "Video Streaming",
@@ -333,7 +319,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "Model file sync as metadata plus durable file blocks, with resumable uploads, change notifications, revision tracking, and explicit conflict handling across devices.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 15",
       "Cloud Storage",
@@ -356,7 +341,6 @@ const ARTICLES_DATA = [
     "badge": "Book Chapter",
     "excerpt": "The book closes with a study method: learn the shared principles behind real systems, then inspect the technologies that make each architecture work.",
     "tags": [
-      "Alex Xu",
       "System Design Interview",
       "Chapter 16",
       "Further Reading",
@@ -397,7 +381,7 @@ const ARTICLES_DATA = [
     "categorySlug": "cloud-databases",
     "badge": "Paper Deep-Dive",
     "pdfSource": "Docs/Storage_Compute_Separation_Aurora_Architecture.pdf",
-    "excerpt": "Architectural decomposition based on Arpit Bhayani's engineering dissection and the landmark ACM SIGMOD paper: why network packet amplification is the cloud bottleneck, the 'Log is the Database' principle, smart storage offloading, and 4/6 quorum durability across 3 AZs.",
+    "excerpt": "Architectural decomposition based on an engineering dissection and the landmark ACM SIGMOD paper: why network packet amplification is the cloud bottleneck, the 'Log is the Database' principle, smart storage offloading, and 4/6 quorum durability across 3 AZs.",
     "tags": [
       "Amazon Aurora",
       "Storage-Compute",
@@ -571,7 +555,7 @@ const ARTICLES_DATA = [
     "categorySlug": "in-memory-redis",
     "badge": "Storage Engine",
     "pdfSource": "Docs/DragonflyDB_BPlus_Tree_Sorted_Set_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on Arpit Bhayani's engineering dissection: why DragonflyDB replaces Redis SkipLists with in-memory B+ Trees, 3.2-byte vs 37-byte pointer overhead, 256-byte cache-line aligned leaf nodes, 40% memory reduction, and 5x to 24x throughput scaling.",
+    "excerpt": "Architectural decomposition based on an engineering dissection: why DragonflyDB replaces Redis SkipLists with in-memory B+ Trees, 3.2-byte vs 37-byte pointer overhead, 256-byte cache-line aligned leaf nodes, 40% memory reduction, and 5x to 24x throughput scaling.",
     "tags": [
       "DragonflyDB",
       "Redis",
@@ -616,7 +600,7 @@ const ARTICLES_DATA = [
     "date": "Apr 12, 2026",
     "badge": "Complete Notes",
     "pdfSource": "Docs/System_Design_Notes.pdf",
-    "excerpt": "Lossless technical extraction from Pages 1-103: structured 4-axis decomposition, ACID & isolation levels, replication/sharding/partitioning math, NoSQL vs SQL trade-offs, multi-tier caching, RabbitMQ vs Kafka Streams vs Redis PubSub, load balancers, circuit breakers, leader election recovery, S3, Bloom filters, consistent hashing, and Spark/Flink big data.",
+    "excerpt": "A readable walk through pages 1–103 of the notes: breaking a product into components, ACID and isolation levels, replication and sharding, choosing SQL or NoSQL, caching, queues vs Kafka vs Redis Pub/Sub, load balancers, circuit breakers, leader election, S3, Bloom filters, consistent hashing, and Spark/Flink.",
     "tags": [
       "System Design",
       "Isolation Levels",
@@ -640,7 +624,7 @@ const ARTICLES_DATA = [
     "date": "Apr 12, 2026",
     "badge": "Real-World Systems",
     "pdfSource": "Docs/System_Design_Notes.pdf",
-    "excerpt": "Complete lossless extraction of all 11 production case studies from Pages 104-184: E-Commerce Product Listing, Distributed Rate Limiter, Notification Engine, Realtime Abuse Masker (Trie), Tinder Proximity Feed, Twitter Trends & News Clustering, URL Shortener with Base62 Ticket Ranges, PasteBin, Fraud Detection, Recommendation Engine, and Web Crawler.",
+    "excerpt": "All 11 case studies from pages 104–184, each with its lesson, capacity maths and design decisions: e-commerce listing, rate limiter, notification service, abuse masker, Tinder feed, Twitter trends, URL shortener, PasteBin, fraud detection, recommendations, and a web crawler.",
     "tags": [
       "System Design",
       "Rate Limiter",
@@ -723,7 +707,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Zomato_Search_Intent_NLP_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on Arpit Bhayani's engineering dissection: overcoming naive Elasticsearch title-boosting failures, multi-entity decomposition (Dishes, Restaurants, Cuisines, Locations), Byte Pair Encoding (BPE), domain Word2Vec, BiLSTM with CRF sequence tagging, and the Intent Detour microservice architecture.",
+    "excerpt": "Architectural decomposition based on an engineering dissection: overcoming naive Elasticsearch title-boosting failures, multi-entity decomposition (Dishes, Restaurants, Cuisines, Locations), Byte Pair Encoding (BPE), domain Word2Vec, BiLSTM with CRF sequence tagging, and the Intent Detour microservice architecture.",
     "tags": [
       "Zomato",
       "Search Relevance",
@@ -744,7 +728,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Booking_User_Review_System_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on Arpit Bhayani's engineering dissection: handling 10,000+ peak QPS with sub-50ms P99 latency across 250M+ reviews, pre-materialized database views, centralized remote caching, multi-AZ database sharding, and consistent hashing with virtual nodes to survive peak holiday surges with zero downtime.",
+    "excerpt": "Architectural decomposition based on an engineering dissection: handling 10,000+ peak QPS with sub-50ms P99 latency across 250M+ reviews, pre-materialized database views, centralized remote caching, multi-AZ database sharding, and consistent hashing with virtual nodes to survive peak holiday surges with zero downtime.",
     "tags": [
       "Booking.com",
       "Consistent Hashing",
@@ -765,7 +749,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Uber_Emergency_SOS_Architecture_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on Arpit Bhayani's engineering dissection: achieving 99.999% availability and sub-second dispatch latency (< 1000ms), dual-channel mobile telemetry (IP + native voice dialer + encrypted SMS), spatial reverse geocoding, RapidSOS 911 integration, and hybrid synchronous/asynchronous Kafka pipelines.",
+    "excerpt": "Architectural decomposition based on an engineering dissection: achieving 99.999% availability and sub-second dispatch latency (< 1000ms), dual-channel mobile telemetry (IP + native voice dialer + encrypted SMS), spatial reverse geocoding, RapidSOS 911 integration, and hybrid synchronous/asynchronous Kafka pipelines.",
     "tags": [
       "Uber",
       "High Availability",
@@ -807,7 +791,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Stripe_Zero_Downtime_Schema_Migrations_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on Arpit Bhayani's engineering dissection: migrating hundreds of millions of financial records with zero downtime, dual-writing, offline snapshot backfills, shadow-mode discrepancy validation, and reverse dual-writing rollback safety nets.",
+    "excerpt": "Architectural decomposition based on an engineering dissection: migrating hundreds of millions of financial records with zero downtime, dual-writing, offline snapshot backfills, shadow-mode discrepancy validation, and reverse dual-writing rollback safety nets.",
     "tags": [
       "Stripe",
       "Database Engineering",
@@ -848,7 +832,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Stripe_Scaling_MongoDB_5M_QPS_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on Arpit Bhayani's engineering dissection: scaling MongoDB to 5M QPS across hundreds of clusters, hot shard elimination, custom Mongo proxies, hedge reads, automated failover, and index lifecycle governance.",
+    "excerpt": "Architectural decomposition based on an engineering dissection: scaling MongoDB to 5M QPS across hundreds of clusters, hot shard elimination, custom Mongo proxies, hedge reads, automated failover, and index lifecycle governance.",
     "tags": [
       "Stripe",
       "MongoDB",

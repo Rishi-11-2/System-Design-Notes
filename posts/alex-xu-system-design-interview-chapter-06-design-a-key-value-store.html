@@ -83,7 +83,7 @@
         <h1 class="article-header-title">Design a Key-Value Store</h1>
         <p class="article-subtitle">Build a distributed key-value store from partitioning and replication through quorum reads/writes, conflict handling, gossip, and an LSM-style write path.</p>
         <div class="article-header-meta">
-          <span>Alex Xu · Second Edition</span>
+          <span>Book notes · Second Edition</span>
           <span>21 min read</span>
           <span>Nov 28, 2026</span>
         </div>
@@ -98,7 +98,7 @@
           <div class="callout-title">Chapter takeaway</div>
           <p>An Amazon Dynamo-style distributed KV store fuses consistent hashing, $W + R > N$ quorum tunability, vector clocks for causal conflict resolution, gossip failure detection, hinted handoff for outages, Merkle trees for anti-entropy repair, and LSM storage engines.</p>
         </div>
-        <p class="source-note">Lossless technical compression based on Alex Xu, <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 6: Design a Key-Value Store.</p>
+        <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 6: Design a Key-Value Store.</p>
 
 <section id="requirements-and-cap">
   <h2>1. Requirements &amp; concrete CAP partition analysis</h2>
@@ -119,7 +119,7 @@
   <ol>
     <li>Hash key to ring position $h(k)$.</li>
     <li>Walk clockwise and store copies on the first <strong>$N$ distinct physical servers</strong> on the ring.</li>
-    <li><strong>Crucial Virtual-Node Rule:</strong> Walk clockwise past duplicate virtual nodes owned by a physical server you already included! Store replicas only on physically independent hosts (and ideally independent racks/power zones) so one physical failure never destroys multiple replicas.</li>
+    <li><strong>Crucial Virtual-Node Rule:</strong> Walk clockwise past duplicate virtual nodes owned by a physical server you already included. Store replicas only on physically independent hosts (and ideally independent racks/power zones) so one physical failure never destroys multiple replicas.</li>
   </ol>
 </section>
 
@@ -134,7 +134,7 @@
   $$
   W + R > N \implies \text{Strong (Overlap) Consistency Guarantee}
   $$
-  <p>Because the write set ($W$) and read set ($R$) strictly overlap on at least $1$ node ($W + R > N$), at least one node consulted during read holds the highest written version!</p>
+  <p>Because the write set ($W$) and read set ($R$) strictly overlap on at least $1$ node ($W + R > N$), at least one node consulted during read holds the highest written version.</p>
   <div class="table-wrapper">
     <table>
       <thead>
@@ -159,7 +159,7 @@
     <li>Client writes $D_1([S_x, 1])$ on coordinator $S_x$.</li>
     <li>Same client reads &amp; updates via $S_x \implies D_2([S_x, 2])$. Every component in $D_1$ is $\le D_2$, so $D_2$ <strong>strictly supersedes</strong> $D_1$ safely.</li>
     <li>Now a network split triggers concurrent updates from two writers who both read $D_2$: Worker A reaches $S_y \implies D_3([S_x, 2], [S_y, 1])$; Worker B reaches $S_z \implies D_4([S_x, 2], [S_z, 1])$.</li>
-    <li>Comparing $D_3$ and $D_4$: neither dominates ($S_y: 1 > 0$ in $D_3$, while $S_z: 1 > 0$ in $D_4$). They are <strong>siblings (causal conflict)</strong>! Both versions return to the client on read so application logic merges them (e.g., union of Dynamo shopping cart items) and writes back a merged version superseding both!</li>
+    <li>Comparing $D_3$ and $D_4$: neither dominates ($S_y: 1 > 0$ in $D_3$, while $S_z: 1 > 0$ in $D_4$). They are <strong>siblings (causal conflict)</strong>! Both versions return to the client on read so application logic merges them (e.g., union of Dynamo shopping cart items) and writes back a merged version superseding both.</li>
   </ol>
   <p><strong>Downside:</strong> Requires client conflict handlers and vector arrays grow with coordinator churn—cap vector length (e.g., $\le 10$ entries), evicting oldest server entries when exceeded.</p>
 </section>
@@ -180,7 +180,7 @@ flowchart TB
   <ul>
     <li><strong>Failure detection via Gossip Protocol:</strong> Avoid naive all-to-all $O(N^2)$ heartbeat broadcasts. Each node maintains a membership table of <code>(node_id, heartbeat_counter, last_seen_ts)</code> and periodically sends its vector to a few random peers every second. If a node's heartbeat stops incrementing past <code>t_fail</code> across multiple independent observers, it is marked down.</li>
     <li><strong>Temporary failures (Sloppy Quorum &amp; Hinted Handoff):</strong> Instead of rejecting writes to enforce strict $W$ quorum when a replica dies, pick the first $W$ healthy servers further clockwise on the ring. They store writes with a metadata <strong>hint</strong> pointing to the dead home replica and push updates back once gossip signals recovery.</li>
-    <li><strong>Permanent failures (Anti-Entropy + Merkle Trees):</strong> Rebuilding a dead hard drive or silently diverged replica compares data via <strong>Merkle Trees</strong> (hierarchical hash trees where leaves hash individual key-values inside a key range, and parent nodes hash concatenated child digests). Two replicas exchange root hashes ($O(1)$): if equal, zero sync needed; if unequal, walk down <em>only</em> differing child branches in $O(\log K)$ comparisons instead of streaming terabytes across racks!</li>
+    <li><strong>Permanent failures (Anti-Entropy + Merkle Trees):</strong> Rebuilding a dead hard drive or silently diverged replica compares data via <strong>Merkle Trees</strong> (hierarchical hash trees where leaves hash individual key-values inside a key range, and parent nodes hash concatenated child digests). Two replicas exchange root hashes ($O(1)$): if equal, zero sync needed; if unequal, walk down <em>only</em> differing child branches in $O(\log K)$ comparisons instead of streaming terabytes across racks.</li>
     <li><strong>Data center outages:</strong> Replicate across multiple geographic datacenters asynchronously so losing an entire facility's power preserves durable copies globally.</li>
   </ul>
 </section>
@@ -196,7 +196,7 @@ flowchart TB
         <li>When the MemTable hits capacity (e.g., $64\text{ MB}$), it freezes and flushes asynchronously to disk as an immutable <strong>SSTable (Sorted String Table)</strong> paired with an index and compact bitset <strong>Bloom Filter</strong>.</li>
       </ul>
     </li>
-    <li><strong>Read Path:</strong> Check MemTable first $\to$ if missing, probe per-SSTable <strong>Bloom Filters</strong> in reverse chronological order in RAM ($O(1)$ false-positive guarantee: "definitely not in this file" skips 99% of disk seeks immediately!) $\to$ binary search matching SSTables on disk $\to$ return latest version.</li>
+    <li><strong>Read Path:</strong> Check MemTable first $\to$ if missing, check each SSTable's in-memory <strong>Bloom filter</strong>, newest first. A Bloom filter answers either "definitely not in this SSTable" or "possibly in it", so most SSTables are skipped without touching disk $\to$ read only the candidate SSTables from disk $\to$ return the newest version found.</li>
     <li><strong>Background Compaction:</strong> Merges older immutable SSTables sequentially, dropping overwritten updates and deleted tombstone markers to keep read amplification bounded.</li>
   </ol>
 </section>
