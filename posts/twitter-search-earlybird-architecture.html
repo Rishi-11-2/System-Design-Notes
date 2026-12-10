@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Twitter's Earlybird Real-Time Search Engine: Custom Lucene Internals &amp; Scatter-Gather Architecture — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Twitter's Earlybird real-time search architecture: custom in-memory Lucene inverted indexes, lock-free Single-Writer Multiple-Reader concurrency, and sub-second tweet indexing at 50,000 QPS.">
+  <meta name="description" content="Technical deep dive into Twitter's Earlybird real-time search architecture: custom in-memory Lucene inverted indexes, lock-free Single-Writer Multiple-Reader concurrency, and tweets searchable within seconds of posting at 50,000 QPS.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -74,20 +74,30 @@
         </div>
         <h1>Twitter's Earlybird Real-Time Search Engine: Custom Lucene Internals &amp; Scatter-Gather Architecture</h1>
         <p class="lead-text">
-          Indexing 500 million daily tweets with sub-10-second search freshness while handling tens of thousands of complex queries per second breaks conventional search engines. Discover how Twitter re-architected Apache Lucene into Earlybird—featuring custom in-memory postings lists, lock-free Single-Writer Multiple-Reader concurrency, and a high-throughput scatter-gather federation tier.
+          Indexing 500 million daily tweets with sub-10-second search freshness while handling tens of thousands of complex queries per second breaks conventional search engines. This article explains how Twitter re-architected Apache Lucene into Earlybird. The design uses custom in-memory postings lists, lock-free Single-Writer Multiple-Reader concurrency, and a scatter-gather federation tier that spreads each query across many servers.
         </p>
       </header>
 
       <section id="search-challenge">
         <h2>1. The Real-Time Search Challenge at Twitter</h2>
         <p>
-          Twitter is the global public town square for breaking news, live sporting events, and cultural phenomena. When breaking news hits, search query volume surges 10x to 50x within seconds. This introduces strict architectural constraints:
+          Twitter is a public platform for breaking news, live sports and cultural events. When breaking news hits, search query volume rises 10x to 50x within seconds. This creates three strict constraints:
         </p>
         <div class="note-box">
           <ul>
             <li><strong>Near-Instantaneous Ingestion Freshness:</strong> A tweet must be searchable by any user across the globe within <strong>under 10 seconds</strong> of being posted. Traditional batch indexing pipelines (e.g., Elasticsearch with 60-second refresh intervals) are far too slow.</li>
-            <li><strong>Ultra-Low Query Latency:</strong> Search queries must return ranked results in under 50 milliseconds, evaluating boolean filters, phrase matches, and machine learning engagement signals.</li>
-            <li><strong>Extreme Throughput:</strong> Over 500 million new tweets published daily, coupled with tens of thousands of search queries per second (QPS) hitting the cluster simultaneously.</li>
+            <li><strong>Ultra-Low Query Latency:</strong> Search queries must return ranked results in under 50 milliseconds. They evaluate boolean filters, phrase matches, and machine learning engagement signals.</li>
+            <li><strong>Extreme Throughput:</strong> Over 500 million new tweets are published daily. Tens of thousands of search queries per second (QPS) hit the cluster at the same time.</li>
+          </ul>
+        </div>
+        <div class="note-box">
+          <strong>Added context: terms used below</strong>
+          <ul>
+            <li><strong>Inverted index:</strong> a map from each word (term) to the list of documents that contain it. Search looks up the query terms and intersects their lists.</li>
+            <li><strong>Postings list:</strong> the list of document IDs for one term, usually kept sorted.</li>
+            <li><strong>Snowflake ID:</strong> Twitter's 64-bit tweet ID. It is built from a timestamp, a machine number and a sequence number, so IDs grow over time.</li>
+            <li><strong>p99 latency:</strong> the response time that 99% of requests beat. The slowest 1% sets this number.</li>
+            <li><strong>QPS:</strong> queries per second.</li>
           </ul>
         </div>
       </section>
@@ -95,15 +105,15 @@
       <section id="lucene-limitations">
         <h2>2. Why Standard Lucene Failed for Real-Time Search</h2>
         <p>
-          Apache Lucene is the gold standard for full-text search. However, standard Lucene's architecture assumes documents are written to an append-only in-memory buffer and flushed to immutable disk segments:
+          Apache Lucene is the widely used open-source library for full-text search. However, standard Lucene's architecture assumes documents are written to an append-only in-memory buffer and flushed to immutable disk segments. A segment is a self-contained, read-only index file. It cannot be changed after it is written:
         </p>
         <div class="note-box">
           <p>
-            In standard Lucene, making newly added documents visible requires executing a <strong>commit</strong> or <strong>near-real-time (NRT) flush</strong>. This creates many small segment files on disk. Lucene then runs background <strong>segment merging</strong> to compact small files into larger segments.
+            In standard Lucene, a newly added document becomes visible only after a <strong>commit</strong> or a <strong>near-real-time (NRT) flush</strong>. Each flush creates a new small segment file on disk. Lucene then runs background <strong>segment merging</strong>, which combines small segments into larger ones.
           </p>
           <ul>
             <li>At 5,000 to 10,000 tweets per second, segment merging saturates disk I/O channels.</li>
-            <li>Frequent segment open/close calls trigger heavy object allocation, causing multi-second JVM Garbage Collection stop-the-world pauses.</li>
+            <li>Frequent segment open/close calls trigger heavy object allocation. This causes multi-second Java Virtual Machine (JVM) garbage collection pauses, during which the whole process stops.</li>
             <li>Search queries traversing constantly changing disk segments suffer severe tail latency spikes ($p_{99} > 1500\text{ms}$).</li>
           </ul>
         </div>
@@ -112,7 +122,7 @@
       <section id="earlybird-arch">
         <h2>3. Earlybird System Architecture</h2>
         <p>
-          To overcome these bottlenecks, Twitter engineers completely rebuilt the core indexing and concurrency layer on top of Lucene, christening the system <strong>Earlybird</strong>:
+          To overcome these bottlenecks, Twitter engineers rebuilt the core indexing and concurrency layer on top of Lucene. They named the system <strong>Earlybird</strong>:
         </p>
 
         <div class="code-box">
@@ -147,7 +157,7 @@
       <section id="swmr-concurrency">
         <h2>5. Single-Writer Multi-Reader (SWMR) Concurrency</h2>
         <p>
-          Lock contention between high-speed indexing and parallel search queries is the death of real-time search engines. Earlybird implements a strict <strong>Single-Writer Multiple-Reader (SWMR)</strong> concurrency model:
+          Lock contention between high-speed indexing and parallel search queries is a major cause of slowdowns in real-time search engines. Earlybird implements a <strong>Single-Writer Multiple-Reader (SWMR)</strong> concurrency model. Only one thread writes to the index, and many threads read it at the same time:
         </p>
 
         <div class="code-box">
@@ -165,8 +175,12 @@
 │    • ZERO LOCK ACQUISITION • ZERO MUTEX CONTENTION • ZERO GC ALLOCATION│
 └────────────────────────────────────────────────────────────────────────┘</div>
         <p>
-          Because reader threads only read memory up to the atomically published length pointer, they are guaranteed never to read half-written postings entries. No reader ever blocks a writer, and no writer ever blocks a reader.
+          Because reader threads only read memory up to the atomically published length pointer, they never read half-written postings entries. No reader ever blocks a writer, and no writer ever blocks a reader.
         </p>
+        <div class="note-box">
+          <strong>Added context: why a volatile write is enough</strong>
+          <p>In Java, a <code>volatile</code> variable is a shared value that every thread must read from main memory. It is not cached in a thread's local copy. A memory barrier is the rule that stops the CPU or compiler from reordering the writes that come before the barrier to after it. So when the writer updates the postings and then publishes the new length, readers that see the new length also see the postings written before it. Readers do not need a lock to get this guarantee.</p>
+        </div>
       </section>
 
       <section id="scatter-gather">
@@ -220,7 +234,7 @@
         <h2>8. Key Architectural Takeaways</h2>
         <div class="note-box">
           <ul>
-            <li><strong>Separate Real-Time from Archive Tiers:</strong> Optimizing a single database for both sub-second live ingestion and multi-year historical queries leads to fatal compromises. Split the workload into in-memory real-time shards and static compressed archive shards.</li>
+            <li><strong>Separate Real-Time from Archive Tiers:</strong> Optimizing a single database for both sub-second live ingestion and multi-year historical queries forces serious trade-offs. Split the workload into in-memory real-time shards and static compressed archive shards.</li>
             <li><strong>Lock-Free SWMR Eliminates Contention:</strong> Replacing mutexes and synchronized blocks with volatile memory barriers and monotonic arrays enables thousands of concurrent queries without blocking line-rate indexing.</li>
             <li><strong>Partition by Document ID for Time-Sensitive Search:</strong> Partitioning by time-correlated Doc IDs ensures balanced load across all search shards and enables instant early-termination scanning.</li>
             <li><strong>Keep Features In-Memory Next to Postings:</strong> Storing social engagement signals in flat forward index arrays avoids expensive cross-network lookups during machine learning candidate ranking.</li>

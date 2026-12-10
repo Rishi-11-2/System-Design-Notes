@@ -87,12 +87,12 @@
           The decision to adopt microservices is one of the most consequential architectural choices an engineering organization can make. In recent years, industry discourse has swung between two extremes: dogmatically breaking every application into microservices at inception, or swinging toward a reactionary defense of the monolithic codebase.
         </p>
         <p>
-          From an engineering perspective, microservices are not an aesthetic ideal; they are an <strong>organizational and operational mechanism</strong> designed to solve specific scaling bottlenecks. While a monolithic architecture minimizes network overhead and eliminates distributed data synchronization, it introduces organizational lock-in, deploy-time contention, and monolithic resource scaling. Conversely, microservices replace in-process method calls with network I/O, trading localized simplicity for operational complexity.
+          From an engineering perspective, microservices are not an aesthetic ideal; they are an <strong>organizational and operational mechanism</strong> designed to solve specific scaling bottlenecks. While a monolithic architecture minimizes network overhead and eliminates distributed data synchronization, it introduces organizational lock-in, deploy-time contention, and monolithic resource scaling. Conversely, microservices replace in-process method calls with network input and output (I/O), trading localized simplicity for operational complexity.
         </p>
         <div class="callout warning">
           <div class="callout-title">The Fundamental Premise</div>
           <p>
-            Do not adopt microservices because tech giants do. Netflix, Uber, and Amazon transitioned to microservices not because monoliths failed computationally, but because their engineering teams grew so large that coordinating hundreds of developers on a single deploy pipeline became mathematically unsustainable.
+            Do not adopt microservices because tech giants do. Netflix, Uber, and Amazon transitioned to microservices not because monoliths failed computationally, but because their engineering teams grew so large that coordinating hundreds of developers on a single deploy pipeline became unsustainable.
           </p>
         </div>
       </section>
@@ -100,7 +100,7 @@
       <section id="core-architectural-drivers">
         <h2>2. Core Architectural Drivers for Microservices</h2>
         <p>
-          When evaluated strictly on technical grounds, there are four primary forces that justify decomposing a monolithic architecture into autonomous services:
+          When evaluated on technical grounds alone, there are four primary forces that justify decomposing a monolithic architecture into autonomous services:
         </p>
 
         <div class="diagram-wrapper">
@@ -152,7 +152,7 @@
           Melvin Conway observed in 1967 that <em>"organizations which design systems are constrained to produce designs which are copies of the communication structures of these organizations."</em>
         </p>
         <p>
-          When an engineering team exceeds 50–100 engineers, the coordination cost in a shared codebase escalates quadratically:
+          When an engineering team exceeds 50–100 engineers, the coordination cost in a shared codebase escalates quadratically. The reason is that each pair of engineers may need to coordinate, and the number of pairs grows with the square of the team size, written $N^2$:
         </p>
         $$C_{\text{coordination}} = O(N^2)$$
         <p>
@@ -203,6 +203,19 @@
           </tbody>
         </table>
 
+        <div class="callout tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Blast radius:</strong> how far a failure spreads. A small blast radius means one fault affects only one service or team.</li>
+            <li><strong>Conway's Law:</strong> the observation that a system's structure tends to mirror the communication structure of the organization that builds it.</li>
+            <li><strong>Modular monolith:</strong> one deployable application whose code is split into well-defined modules with clear boundaries.</li>
+            <li><strong>TCP SYN timeout:</strong> the TCP handshake starts with a SYN packet. If the reply never arrives, the caller waits until a timeout fires.</li>
+            <li><strong>Thread pool starvation:</strong> all worker threads are busy waiting on slow calls, so new requests queue and time out.</li>
+            <li><strong>Retry storm:</strong> many clients retry at once after a failure, adding load to a service that is already struggling.</li>
+            <li><strong>Consumer-driven contract test:</strong> the calling service writes down the responses it depends on, and the provider's build fails if it breaks them. Pact is a common tool for this.</li>
+          </ul>
+        </div>
+
         <div class="callout danger">
           <div class="callout-title">The Fallacy of Distributed Systems</div>
           <p>
@@ -223,7 +236,7 @@
             <ul>
               <li>The engineering organization is fewer than 30–50 developers.</li>
               <li>Domain boundaries and business models are still rapidly shifting.</li>
-              <li>Transactions require strict immediate ACID consistency across tables.</li>
+              <li>Transactions require immediate ACID consistency across tables.</li>
               <li>Infrastructure budget and dedicated DevOps/SRE personnel are limited.</li>
             </ul>
           </div>
@@ -242,7 +255,10 @@
       <section id="strangler-fig-pattern">
         <h2>5. The Migration Protocol: The Strangler Fig Pattern</h2>
         <p>
-          Never attempt a "Big Bang" rewrite of an active production monolith. Martin Fowler's <strong>Strangler Fig Pattern</strong> dictates incrementally carving out capabilities along vertical domain boundaries:
+          Never attempt a "Big Bang" rewrite of an active production monolith. Martin Fowler's <strong>Strangler Fig Pattern</strong> dictates incrementally carving out capabilities along vertical domain boundaries.
+        </p>
+        <p>
+          The pattern places a router, such as an API gateway, in front of the monolith. Each time a capability is rebuilt as a service, the router sends its traffic to the new service. The monolith shrinks over time until nothing is left behind the router. The name comes from strangler fig trees, which grow around a host tree and eventually replace it.
         </p>
 
         <div class="diagram-wrapper">
@@ -296,8 +312,8 @@ routes:
         <h2>6. Production Engineering Checklist</h2>
         <ul class="checklist">
           <li><strong>Domain Boundary Verification:</strong> Never carve out a service before business concepts and data schemas have stabilized.</li>
-          <li><strong>Shared Nothing Persistence:</strong> A true microservice must strictly own its datastore; sharing tables across services re-introduces monolithic coupling.</li>
-          <li><strong>Distributed Tracing Instrumentation:</strong> Equip all services with W3C TraceContext headers (<code>traceparent</code>) on day one.</li>
+          <li><strong>Shared Nothing Persistence:</strong> A true microservice must own its datastore; sharing tables across services re-introduces monolithic coupling.</li>
+          <li><strong>Distributed Tracing Instrumentation:</strong> Equip all services with W3C TraceContext headers (<code>traceparent</code>) on day one. These headers carry a trace ID across service calls, so one request can be followed end to end.</li>
           <li><strong>API Contract Tests:</strong> Implement consumer-driven contract tests (e.g., Pact) to catch breaking API changes before deployment.</li>
           <li><strong>Invest in the Paved Road:</strong> Build reusable service templates, standard metrics libraries, and automated CI pipelines to reduce per-service overhead.</li>
         </ul>

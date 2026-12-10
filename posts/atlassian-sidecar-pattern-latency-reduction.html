@@ -90,16 +90,27 @@
       <section id="tcs-context">
         <h2>1. Context: The Tenant Contact Service (TCS)</h2>
         <p>
-          Atlassian powers collaboration for hundreds of thousands of organizations worldwide through its flagship products: Jira, Confluence, Bitbucket, and Trello. Behind the scenes, the <strong>Tenant Contact Service (TCS)</strong> is a Tier-0 infrastructure microservice responsible for resolving core organization, workspace, and tenant metadata.
+          Atlassian powers collaboration for hundreds of thousands of organizations worldwide through its flagship products: Jira, Confluence, Bitbucket, and Trello. Behind the scenes, the <strong>Tenant Contact Service (TCS)</strong> is a Tier-0 infrastructure microservice. It resolves core organization, workspace, and tenant metadata.
         </p>
         <p>
-          Whenever a user opens an issue, loads a wiki page, or performs a git push, consumer services must query TCS to verify permissions, billing tiers, and routing endpoints. Consequently, TCS operates under extreme operational constraints:
+          Whenever a user opens an issue, loads a wiki page, or performs a git push, consumer services must query TCS. They need it to verify permissions, billing tiers, and routing endpoints. Consequently, TCS operates under extreme operational constraints:
         </p>
         <ul>
           <li><strong>High Concurrency:</strong> Handling tens of thousands of requests per second.</li>
           <li><strong>Tight Latency Budgets:</strong> Required p99 latency in the low single-digit milliseconds (&lt; 5 ms).</li>
           <li><strong>Zero Tolerance for Downtime:</strong> Any degradation in TCS cascades across every Atlassian cloud product.</li>
         </ul>
+        <div class="note-box alert alert-info">
+          <strong>Added context: terms used in this article</strong>
+          <ul>
+            <li><strong>Tier-0 service:</strong> a core dependency that many other services need, so an outage there affects many products at once.</li>
+            <li><strong>p99 latency:</strong> the response time that 99% of requests beat. The slowest 1% sets this number.</li>
+            <li><strong>TCP handshake and TLS setup:</strong> before any HTTP request can be sent, the client and server open a TCP connection and then agree on encryption keys with TLS (Transport Layer Security). Both steps cost round trips across the network.</li>
+            <li><strong>HTTP 504:</strong> a gateway timeout. The proxy or server in front of the service gave up waiting for an answer.</li>
+            <li><strong>TTL (time to live):</strong> how long a cached entry may be used before it expires.</li>
+            <li><strong>LRU (least recently used):</strong> a cache eviction rule. When the cache is full, the entry that has gone unused the longest is removed.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="polyglot-sdk-tax">
@@ -115,20 +126,20 @@
           <pre class="mermaid">
 sequenceDiagram
     autonumber
-    participant App as Consumer Service (e.g. Jira / Java)
-    participant TCS as Tenant Contact Service (TCS Backend)
+    participant App as Consumer (Jira)
+    participant TCS as TCS backend
 
-    Note over App: Inefficient Client Code: Unpooled Sequential Requests
-    App->>TCS: TCP Handshake + TLS Setup (30ms overhead!)
+    Note over App: Unpooled, sequential requests
+    App->>TCS: New TCP and TLS connection (30 ms)
     App->>TCS: GET /tenant/123/contact
-    TCS-->>App: 200 OK (Processed in 2ms)
-    App->>TCS: TCP Handshake + TLS Setup (New connection!)
+    TCS-->>App: 200 OK (2 ms of work)
+    App->>TCS: New TCP and TLS connection (30 ms)
     App->>TCS: GET /tenant/123/billing
-    TCS-->>App: 200 OK (Processed in 2ms)
-    App->>TCS: TCP Handshake + TLS Setup (New connection!)
+    TCS-->>App: 200 OK (2 ms of work)
+    App->>TCS: New TCP and TLS connection (30 ms)
     App->>TCS: GET /tenant/123/features
-    TCS-->>App: 200 OK (Processed in 2ms)
-    Note over App: Total Client Latency: 100ms+ (90% wasted on connection setup and sequential blocking)
+    TCS-->>App: 200 OK (2 ms of work)
+    Note over App: Total 100 ms or more
           </pre>
         </div>
 
@@ -187,7 +198,7 @@ sequenceDiagram
 flowchart TD
     subgraph "Kubernetes Pod / Host (Shared Localhost Network Namespace)"
         APP["Primary Application Container: Jira / Confluence"]
-        IPC[("Localhost Loopback HTTP / Unix Domain Socket: < 0.2ms")]
+        IPC[("Localhost loopback HTTP or Unix domain socket: under 0.2 ms")]
         SC["TCS Sidecar Proxy Container"]
         CACHE[("Local In-Memory Cache: LRU")]
     end
@@ -204,8 +215,17 @@ flowchart TD
         </div>
 
         <p>
-          The application simply issues plain HTTP calls to <code>http://localhost:8080/tenant/...</code>. The sidecar intercepts the request, checks its local memory cache, multiplexes calls over pre-warmed persistent HTTP/2 connections, and returns the result in microseconds.
+          The application simply issues plain HTTP calls to <code>http://localhost:8080/tenant/...</code>. The sidecar intercepts the request. It checks its local memory cache first. On a miss, it sends the call over pre-warmed persistent HTTP/2 connections. Local answers return in microseconds.
         </p>
+        <div class="note-box alert alert-info">
+          <strong>Added context: sidecar and loopback</strong>
+          <ul>
+            <li><strong>Sidecar:</strong> a second process deployed next to the main application, with the same lifecycle, in the same pod or host.</li>
+            <li><strong>Loopback:</strong> the network address 127.0.0.1 (localhost). Traffic on it never leaves the machine.</li>
+            <li><strong>HTTP/2 multiplexing:</strong> one connection carries many requests at the same time, each as its own stream, so they do not wait in a line.</li>
+            <li><strong>Unix domain socket:</strong> a file-based channel between two processes on the same machine. It skips the TCP/IP stack.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="internal-mechanics">
@@ -229,7 +249,7 @@ flowchart TD
 
         <h3>3. Near-Zero-Latency In-Memory Caching</h3>
         <p>
-          Tenant contact information is semi-static (changing only when billing or ownership updates). The sidecar maintains an in-memory LRU cache with a short TTL (e.g. 60 seconds). Over <strong>85% of all calls</strong> are resolved directly from local sidecar RAM in less than $0.3\text{ ms}$, never touching the network!
+          Tenant contact information is semi-static (changing only when billing or ownership updates). The sidecar maintains an in-memory LRU cache with a short TTL (e.g. 60 seconds). Over <strong>85% of all calls</strong> are resolved directly from local sidecar RAM in less than $0.3\text{ ms}$, without touching the network.
         </p>
       </section>
 
@@ -286,7 +306,7 @@ flowchart TD
         <h3>When to Use the Sidecar Pattern:</h3>
         <ul>
           <li><strong>Polyglot Microservice Environments:</strong> When your organization uses multiple languages (Java, Go, Python, Node.js) and maintaining identical client SDKs across all of them is unsustainable.</li>
-          <li><strong>Infrastructure Infrastructure Concerns:</strong> For cross-cutting capabilities such as mutual TLS (mTLS), distributed tracing (OpenTelemetry), rate limiting, and connection pooling.</li>
+          <li><strong>Infrastructure Concerns:</strong> For cross-cutting capabilities such as mutual TLS (mTLS), distributed tracing (OpenTelemetry), rate limiting, and connection pooling.</li>
           <li><strong>High-Frequency Shared Dependencies:</strong> When dozens of services query the same critical Tier-0 metadata service.</li>
         </ul>
 

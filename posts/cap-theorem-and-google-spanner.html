@@ -146,24 +146,11 @@
 
 <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart LR
-  subgraph PartitionBoundary["Network Partition (Messages Dropped)"]
-    direction LR
-    subgraph Subnet1["Subnetwork 1"]
-      ClientA["Client A"] -->|"Write(X = v1)"| N1["Node N1"]
-    end
-    
-    subgraph NetCut["Fiber Cut / Partition"]
-      XMark["❌ All Messages Blocked"]
-    end
-
-    subgraph Subnet2["Subnetwork 2"]
-      ClientB["Client B"] -->|"Read(X)"| N2["Node N2"]
-    end
-  end
-
-  N1 -.-> XMark
+flowchart TB
+  ClientA["Client A"] -->|"Write X = v1"| N1["Node N1"]
+  N1 -.-> XMark["Partition<br/>all messages blocked"]
   XMark -.-> N2
+  ClientB["Client B"] -->|"Read X"| N2["Node N2"]
   </div>
   <div class="diagram-caption">Figure 1: The Gilbert and Lynch proof: network split prevents state propagation from Node N1 to Node N2.</div>
 </div>
@@ -185,8 +172,8 @@ flowchart LR
 <h2 id="pacelc-theorem">2. Brewer's 2012 Clarification &amp; The PACELC Theorem</h2>
 <p>In 2012, Eric Brewer published his landmark clarification: <em>"CAP Twelve Years Later: How the 'Rules' Have Changed."</em> Brewer explained that the popular phrase <em>"Pick two out of three"</em> is deeply misleading:</p>
 <ol>
-  <li><strong>You Cannot Choose "CA" on a WAN:</strong> You cannot "reject" Partition Tolerance. In any physical network spanning datacenters, fiber lines get cut by backhoes, routers crash, and switches drop packets. Partitions are physical realities, not architecture options.</li>
-  <li><strong>The Choice is Dynamic:</strong> Systems do not live permanently in CP or AP mode. In the vast majority of operational time (99.9%+), <strong>no partition exists</strong>. When the network is healthy, a system can easily provide both Consistency and Availability ($CA$). The trade-off is forced <strong>strictly during the transient duration of an active partition event</strong>.</li>
+  <li><strong>You Cannot Choose "CA" on a WAN (wide-area network):</strong> You cannot "reject" Partition Tolerance. In any physical network spanning datacenters, fiber lines get cut by backhoes, routers crash, and switches drop packets. Partitions are physical realities, not architecture options.</li>
+  <li><strong>The Choice is Dynamic:</strong> Systems do not live permanently in CP or AP mode. In the vast majority of operational time (99.9%+), <strong>no partition exists</strong>. When the network is healthy, a system can easily provide both Consistency and Availability ($CA$). The trade-off is forced <strong>only during the short time an active partition lasts</strong>.</li>
 </ol>
 
 <h3 id="pacelc-formalism">The PACELC Theorem</h3>
@@ -239,29 +226,35 @@ flowchart LR
 <div class="diagram-wrapper">
   <div class="mermaid">
 flowchart TD
-  subgraph SpannerCluster["Spanner Deployment<br/>Across Zones"]
-    direction TB
-    subgraph ZoneA["Datacenter Zone 1<br/>(US-East)"]
-      P1["Paxos Leader (Group 1)"]
-      TT1["TrueTime Master<br/>(GPS + Rubidium)"]
-    end
-    subgraph ZoneB["Datacenter Zone 2<br/>(US-Central)"]
-      P2["Paxos Replica (Group 1)"]
-      TT2["TrueTime Master<br/>(GPS + Rubidium)"]
-    end
-    subgraph ZoneC["Datacenter Zone 3<br/>(Europe-West)"]
-      P3["Paxos Replica (Group 1)"]
-      TT3["TrueTime Master<br/>(GPS + Rubidium)"]
-    end
+  subgraph ZoneA["Zone 1 (US-East)"]
+    P1["Leader<br/>(Group 1)"]
+    TT1["TrueTime<br/>(GPS, Rubidium)"]
+  end
+  subgraph ZoneB["Zone 2 (US-Central)"]
+    P2["Replica<br/>(Group 1)"]
+    TT2["TrueTime<br/>(GPS, Rubidium)"]
+  end
+  subgraph ZoneC["Zone 3 (Europe-West)"]
+    P3["Replica<br/>(Group 1)"]
+    TT3["TrueTime<br/>(GPS, Rubidium)"]
   end
 
-  P1 <-->|"Paxos Consensus Replication"| P2
-  P1 <-->|"Paxos Consensus Replication"| P3
-  TT1 -.->|"Clock Sync & Bound (\epsilon)"| P1
-  TT2 -.->|"Clock Sync & Bound (\epsilon)"| P2
-  TT3 -.->|"Clock Sync & Bound (\epsilon)"| P3
+  P1 <-->|"Paxos replication"| P2
+  P1 <-->|"Paxos replication"| P3
+  TT1 -.->|"Clock bound<br/>(epsilon)"| P1
+  TT2 -.->|"Clock bound<br/>(epsilon)"| P2
+  TT3 -.->|"Clock bound<br/>(epsilon)"| P3
   </div>
   <div class="diagram-caption">Figure 2: Spanner architecture: Multi-region Paxos groups synchronized via independent TrueTime hardware masters.</div>
+</div>
+
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: Paxos, quorums and split-brain</div>
+  <ul>
+    <li><strong>Paxos</strong> is a consensus algorithm. Replicas agree on one order of writes even when some machines crash or messages are lost.</li>
+    <li><strong>Quorum:</strong> a majority of the replicas in a group, for example 2 of 3. Any two majorities overlap, so a write accepted by one quorum is visible to any later quorum.</li>
+    <li><strong>Split-brain:</strong> two halves of a cluster each believe they are in charge and accept conflicting writes. Requiring a quorum to accept a write prevents this.</li>
+  </ul>
 </div>
 
 <h3 id="external-consistency">The External Consistency Guarantee</h3>
@@ -296,18 +289,18 @@ $$\text{Time Uncertainty } \epsilon = \frac{t_{\text{latest}} - t_{\text{earlies
   <div class="mermaid">
 sequenceDiagram
   autonumber
-  participant Client as Client Application
-  participant Coord as Paxos Leader (Coordinator)
-  participant TT as TrueTime API
+  participant Client
+  participant Coord as Leader
+  participant TT as TrueTime
 
-  Client->>Coord: Execute Write Transaction T1
+  Client->>Coord: Write transaction T1
   Note over Coord: 1. Acquire 2-Phase Locks (2PL)
-  Coord->>TT: TT.now() returns [earliest, latest]
-  Note over Coord: 2. Pick commit timestamp: s = latest
+  Coord->>TT: TT.now() interval
+  Note over Coord: 2. Set s to latest
   
-  Note over Coord: 3. Commit Wait Loop:<br/>Sleep until TT.now().earliest > s<br/>(Waits for 2 * \epsilon duration)
-  
-  Note over Coord: 4. Uncertainty window passes!<br/>Timestamp 's' is guaranteed to be in the absolute physical past.
+  Note over Coord: 3. Commit wait (about 2 epsilon)
+
+  Note over Coord: 4. Timestamp s is now in the past
   Coord->>Client: Transaction Committed at timestamp 's'
   Note over Coord: 5. Release 2PL Locks
   </div>
@@ -335,7 +328,7 @@ sequenceDiagram
 <p>In Google Spanner:</p>
 <ol>
   <li>A client initiates a read-only transaction (e.g., generating an end-of-day financial balance report spanning accounts in Tokyo, New York, and London).</li>
-  <li>The client calls $\text{TT.now}()$ and assigns the read timestamp:
+  <li>Spanner takes the read timestamp from TrueTime's upper bound:
   $$T_{\text{read}} = \text{TT.now}().\text{latest}$$
   </li>
   <li>The client sends the read request to the <strong>nearest local replica</strong> in its geographical region.</li>
@@ -348,10 +341,10 @@ sequenceDiagram
 
 <div class="callout callout-important">
   <div class="callout-title">The Theoretical Truth: Spanner is a CP System</div>
-  <p><strong>Spanner does NOT violate the CAP theorem.</strong> Mathematically, no system can violate CAP. In Brewer and Lynch's formal classification, Spanner is strictly a <strong>CP system</strong>:</p>
+  <p><strong>Spanner does NOT violate the CAP theorem.</strong> Mathematically, no system can violate CAP. In Gilbert and Lynch's formal classification, Spanner is a <strong>CP system</strong>:</p>
   <ul>
     <li>Every Spanner shard (split) is replicated across multiple zones using the Paxos consensus algorithm.</li>
-    <li>If a catastrophic network partition isolates a minority of replicas from the majority Paxos quorum, those minority nodes <strong>refuse to serve writes and halt operations</strong> to prevent split-brain anomalies. They sacrifice Availability to preserve Consistency.</li>
+    <li>If a large network partition isolates a minority of replicas from the majority Paxos quorum, those minority nodes <strong>refuse to serve writes and halt operations</strong> to prevent split-brain anomalies. They sacrifice Availability to preserve Consistency.</li>
   </ul>
 </div>
 
@@ -455,7 +448,7 @@ sequenceDiagram
   <div class="callout-title">Key Architectural Takeaways</div>
   <ul>
     <li><strong>Acknowledge Physical Limits:</strong> When designing cross-datacenter architectures, never assume network links are infallible. Define fallback policies for when partitions occur.</li>
-    <li><strong>Time is Uncertain:</strong> Standard server clocks (NTP) can drift by hundreds of milliseconds. Never use raw server timestamps to order distributed events unless you utilize a bounded-uncertainty API like TrueTime or Hybrid Logical Clocks (HLC).</li>
+    <li><strong>Time is Uncertain:</strong> Standard server clocks (NTP) can drift by hundreds of milliseconds. Never use raw server timestamps to order distributed events unless you utilize a bounded-uncertainty API like TrueTime or Hybrid Logical Clocks (HLC), which combine a physical clock reading with a logical counter.</li>
     <li><strong>Select Architecture Based on Data Value:</strong> Use CP systems (Spanner, CockroachDB) where monetary correctness and strict serializability are paramount; use AP systems (Cassandra, DynamoDB) where maximum throughput and partition resilience outweigh strict read freshness.</li>
   </ul>
 </div>

@@ -121,8 +121,8 @@
 
 <p>This design introduces three major architectural limitations at internet scale:</p>
 <ol>
-  <li><strong>Destructive Consumption:</strong> Once consumed and acknowledged, data disappears. If a downstream fraud analytics service, data warehouse ingest pipeline, or machine learning model needs to process that same stream of events hours or days later, it cannot do so unless the original publisher re-transmits the data.</li>
-  <li><strong>Queue Degradation Under Backlog:</strong> Because classical brokers track individual message states and acknowledgement trees in memory, when consumers slow down and millions of messages accumulate in queues, RAM exhausts and brokers swap to random-access disk storage, causing catastrophic throughput collapse.</li>
+  <li><strong>Destructive Consumption:</strong> Once consumed and acknowledged, data disappears. If a downstream fraud analytics service, data warehouse pipeline or machine learning model needs that stream hours or days later, it cannot get it. Only the original publisher can send the data again.</li>
+  <li><strong>Queue Degradation Under Backlog:</strong> Because classical brokers track individual message states and acknowledgement trees in memory, when consumers slow down and millions of messages accumulate in queues, RAM runs out and brokers swap to disk, which causes a severe drop in throughput.</li>
   <li><strong>Tight Fan-Out Coupling:</strong> Adding five new microservices as consumers requires duplicating queues or placing heavy replication and state-tracking burdens on the centralized broker.</li>
 </ol>
 
@@ -157,7 +157,7 @@
       <tr>
         <td><strong>Throughput Profile</strong></td>
         <td>$10^4$ to $10^5$ messages/sec (bound by random I/O and state maintenance overhead).</td>
-        <td>$10^6$ to $10^7$ events/sec (bound strictly by sequential disk I/O and network saturation via OS zero-copy).</td>
+        <td>$10^6$ to $10^7$ events/sec (limited mainly by sequential disk I/O and network saturation, using OS zero-copy).</td>
       </tr>
       <tr>
         <td><strong>Multi-Subscriber Scalability</strong></td>
@@ -169,6 +169,20 @@
 </div>
 
 <p>By treating events as an append-only sequence of immutable records on disk, Kafka provides historical replayability, high horizontal scalability, and true temporal decoupling between producers and consumers.</p>
+
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: terms used in this article</div>
+  <ul>
+    <li><strong>Context switch:</strong> the CPU stops running one mode (user code or the operating system kernel) and starts the other. Each switch costs time.</li>
+    <li><strong>DMA (direct memory access):</strong> hardware such as a disk or network card copies data to or from memory without the CPU moving each byte.</li>
+    <li><strong>Page cache:</strong> the part of RAM where the Linux kernel keeps recently read or written file data.</li>
+    <li><strong>Zero-copy:</strong> sending file data over the network without first copying it into the application's own memory.</li>
+    <li><strong>Mechanical sympathy:</strong> designing software around how the hardware really works, for example by favouring sequential disk access.</li>
+    <li><strong>Leader and follower:</strong> for each partition, one broker (the leader) takes writes and serves reads. Follower brokers keep identical copies in case the leader fails.</li>
+    <li><strong>Consumer group:</strong> a set of consumers that share the work of reading a topic. Each partition is read by one consumer in the group.</li>
+    <li><strong>Compression codecs:</strong> LZ4, Snappy and zstd are algorithms that shrink a batch before it is sent.</li>
+  </ul>
+</div>
 
 <h2 id="core-components">2. Core Architecture: Producers, Topics, and Brokers</h2>
 <p>The core Kafka cluster topology consists of three fundamental entities: Producers, Topics (and their underlying Partitions), and Brokers.</p>
@@ -207,8 +221,8 @@ flowchart LR
 <h3 id="producer-role">1. The Producer</h3>
 <p>A producer is a client application that constructs and emits event records to Kafka. Producers operate under a decoupled publish model:</p>
 <ul>
-  <li><strong>Decoupled Publishing:</strong> The producer sends an event into a logical topic without knowing, caring, or waiting to see which consumer services will read it, when they will read it, or whether any consumer is currently online.</li>
-  <li><strong>Batching &amp; Compression:</strong> Rather than sending individual network packets per event, Kafka producers accumulate records destined for the same partition in local memory buffers (controlled by <code>batch.size</code> and <code>linger.ms</code>) and transmit them as compressed batches (using LZ4, Snappy, or zstd), maximizing network utilization and disk write throughput.</li>
+  <li><strong>Decoupled Publishing:</strong> The producer sends an event to a logical topic. It does not know which consumer services will read it, when they will read it, or whether any consumer is online.</li>
+  <li><strong>Batching &amp; Compression:</strong> Instead of sending one network packet per event, Kafka producers collect records for the same partition in a local memory buffer. The buffer is controlled by <code>batch.size</code> and <code>linger.ms</code>. The producer then sends the batch compressed (with LZ4, Snappy or zstd), which uses the network and disk more efficiently.</li>
   <li><strong>Cluster Metadata Discovery:</strong> The producer connects to any single "bootstrap" broker, downloads the complete cluster metadata map (identifying which brokers are leaders for which topic partitions), and thereafter routes write requests directly to the socket connection of the designated leader broker.</li>
 </ul>
 
@@ -216,7 +230,7 @@ flowchart LR
 <p>A <strong>Topic</strong> is a logical category, channel, or feed name to which events are published. In conceptual terms, think of a topic as a structured table in a relational database or a directory in a filesystem:</p>
 <ul>
   <li>Producers only specify the topic name (e.g., <code>orders.v1</code>, <code>telemetry.gps</code>) when writing records.</li>
-  <li>Topics are strictly multi-producer and multi-consumer: dozens of microservices can write to the same topic concurrently, while completely unrelated consumer groups (e.g., billing, fraud detection, push notifications) read from the same topic independently at their own pace.</li>
+  <li>Topics are multi-producer and multi-consumer: dozens of microservices can write to the same topic at once, while unrelated consumer groups (e.g., billing, fraud detection, push notifications) read from the same topic independently at their own pace.</li>
   <li>A topic itself is purely a logical abstraction. Under the hood, a topic does not exist as a single file on a single disk; instead, every topic is physically sharded into one or more <strong>Partitions</strong>.</li>
 </ul>
 
@@ -233,7 +247,7 @@ flowchart LR
 
 <h3 id="partition-anatomy">Physical Partition Structure</h3>
 <p>When you create a topic with $M$ partitions, Kafka allocates $M$ separate directories on disk across the cluster brokers. If a broker hosts Partition 0 of topic <code>orders</code>, its local filesystem contains a directory named <code>orders-0/</code>.</p>
-<p>A partition is strictly an <strong>append-only, immutable commit log</strong>:</p>
+<p>A partition is an <strong>append-only, immutable commit log</strong>:</p>
 <ul>
   <li>Events can only be written to the tail (end) of the log. Once written, an event cannot be modified or reordered in place.</li>
   <li>Sequential appends eliminate random disk arm movements on mechanical HDDs and avoid random-write erase-block wear on SSDs, achieving write speeds that approach hardware bus limits.</li>
@@ -272,12 +286,12 @@ flowchart TD
 <h3 id="crucial-ordering-rule">The Crucial Ordering Rule: Partition vs Global Order</h3>
 <div class="callout callout-important">
   <div class="callout-title">⚠️ The Fundamental Ordering Invariant</div>
-  <p><strong>Order is guaranteed strictly within a single partition. Kafka does NOT guarantee global ordering across multiple partitions in the same topic.</strong></p>
+  <p><strong>Order is guaranteed within a single partition. Kafka does not guarantee global ordering across multiple partitions in the same topic.</strong></p>
 </div>
 
-<p>Why is global ordering across partitions mathematically and architecturally impossible in a horizontally scalable system?</p>
+<p>Why is global ordering across partitions so hard to achieve in a horizontally scalable system?</p>
 <ol>
-  <li><strong>Distributed Consensus Bottleneck:</strong> To guarantee total, strict global ordering across 100 partitions hosted on 20 different servers, every write would require a centralized, synchronized global timestamp oracle or distributed lock manager (such as a 2PC or atomic broadcast). This centralized coordinator would immediately serialize all traffic, collapsing cluster write throughput down to the capacity of a single coordinator node.</li>
+  <li><strong>Distributed Consensus Bottleneck:</strong> To guarantee one total order across 100 partitions on 20 servers, every write would need a central, synchronized timestamp source or a distributed lock manager. Such a protocol could use two-phase commit (2PC) or atomic broadcast, where every server agrees on the same order of messages. This central point would serialize all traffic. Cluster write throughput would then fall to the capacity of one coordinator node.</li>
   <li><strong>Network Transit Skew:</strong> Even if events $E_1$ and $E_2$ are emitted concurrently by two client threads, network interleaving, packet retries, and socket buffering mean they can arrive at Broker A and Broker B in arbitrary order.</li>
 </ol>
 
@@ -294,7 +308,7 @@ flowchart TD
 <p>If a partition were implemented as a single, monolithic file on disk, two severe operational failures would occur:</p>
 <ol>
   <li><strong>Unbounded File Growth:</strong> In an active topic receiving billions of events, a single log file would quickly grow to hundreds of gigabytes or terabytes. Modifying, reading, or truncating a multi-terabyte file causes severe OS file system lock contention.</li>
-  <li><strong>Inability to Expire Old Data:</strong> Kafka enforces data retention policies (e.g., delete data older than 7 days). Operating systems cannot delete bytes from the beginning of a flat file without rewriting the entire remaining contents of the file—an impossibly expensive $O(N)$ disk write operation.</li>
+  <li><strong>Inability to Expire Old Data:</strong> Kafka enforces data retention policies (e.g., delete data older than 7 days). Operating systems cannot delete bytes from the beginning of a flat file without rewriting the entire remaining contents of the file—a very expensive $O(N)$ disk write operation.</li>
 </ol>
 
 <h3 id="segment-rolling">Segment Files: Breaking Down the Log</h3>
@@ -386,7 +400,7 @@ flowchart TD
 
   Target["Target Query:<br/>Find Offset 11"] -->|1. Binary Search in .index| I3
   I3 -->|2. Jump to Byte 8192| B3
-  B3 -->|3. Linear Scan 3 records| Result["Found Offset 11!"]
+  B3 -->|3. Linear Scan 3 records| Result["Found offset 11"]
   </div>
   <div class="diagram-caption">Figure 3: Two-stage search: logarithmic sparse index lookup followed by micro linear scan in the 4 KB page cache block.</div>
 </div>
@@ -420,7 +434,7 @@ flowchart TD
 flowchart TD
   Start["Producer sends ProducerRecord"] --> Q1{"Explicit Partition<br/>Specified in Record?"}
   Q1 -- Yes --> UseExplicit["Route directly to specified partition ID"]
-  Q1 -- No --> Q2{"Is Key Present<br/>(key != null)?"}
+  Q1 -- No --> Q2{"Is key present?<br/>(not null)"}
   Q2 -- Yes --> HashKey["Key-Based Partitioning:<br/>MurmurHash2(key) % TotalPartitions"]
   Q2 -- No --> RoundRobin["Uniform Distribution:<br/>Round-Robin / Sticky Partitioner"]
 
@@ -473,13 +487,13 @@ $$\text{Partition ID} = (\text{toPositive}(\text{MurmurHash2}(\text{key}))) \pmo
 
 <div class="callout callout-warning">
   <div class="callout-title">⚠️ The Partition Count Mutation Hazard</div>
-  <p>The key-based hashing formula is strictly dependent on the divisor $P$ (the partition count). If you increase the partition count of an existing topic from 4 to 8, then $\text{hash}(\text{key}) \pmod 8$ will evaluate to a completely different partition for future writes. <strong>Entity ordering will break</strong> across the repartition boundary because newer events will land on Partition 4 while older historical events reside on Partition 0. Never increase partition counts dynamically for topics where key ordering is vital without an architectural migration plan.</p>
+  <p>The key-based hashing formula depends on the divisor $P$ (the partition count). If you increase the partition count of an existing topic from 4 to 8, then $\text{hash}(\text{key}) \pmod 8$ will evaluate to a completely different partition for future writes. <strong>Entity ordering will break</strong> across the repartition boundary because newer events will land on Partition 4 while older historical events reside on Partition 0. Never increase partition counts dynamically for topics where key ordering is vital without an architectural migration plan.</p>
 </div>
 
 <h3 id="round-robin-partitioning">Strategy 2: Round-Robin &amp; Sticky Partitioning</h3>
 <p>If no key is provided (<code>key = null</code>):</p>
 <ul>
-  <li><strong>Classical Round-Robin:</strong> The producer cycles sequentially through available partitions ($0 \to 1 \to 2 \to 0 \to 1 \dots$), ensuring mathematically even load distribution across all brokers.</li>
+  <li><strong>Classical Round-Robin:</strong> The producer cycles sequentially through available partitions ($0 \to 1 \to 2 \to 0 \to 1 \dots$), spreading load evenly across all brokers.</li>
   <li><strong>The Micro-Batching Inefficiency:</strong> In early Kafka clients, strict round-robin caused high latency when publishing small records: each event was assigned to a different partition, resulting in dozens of half-empty record batches waiting for <code>linger.ms</code> to expire.</li>
   <li><strong>Modern Sticky Partitioner (Kafka 2.4+):</strong> To optimize throughput, the producer sticks to a single partition until its batch fills up to <code>batch.size</code> (or <code>linger.ms</code> triggers), sends the complete batch over TCP, and then immediately picks the next partition in a pseudo-round-robin manner. This reduces CPU usage, lowers network packet overhead, and maintains overall cluster balance.</li>
 </ul>
@@ -526,18 +540,18 @@ $$\text{Partition ID} = (\text{toPositive}(\text{MurmurHash2}(\text{key}))) \pmo
   <li>On spinning magnetic disks (HDDs), sequential writes achieve over <strong>100 MB/s</strong>, whereas random writes crawl at under <strong>1 MB/s</strong> due to mechanical seek times and rotational latency.</li>
   <li>On solid-state drives (SSDs), random writes trigger continuous background garbage collection, write amplification, and block erasures, degrading throughput over time. Sequential writes bypass flash translation layer friction.</li>
 </ul>
-<p>Because Kafka partitions are strictly append-only, all disk operations are sequential writes to the end of segment files, matching the raw physical bandwidth of the storage controllers.</p>
+<p>Because Kafka partitions are append-only, all disk operations are sequential writes to the end of segment files, matching the raw physical bandwidth of the storage controllers.</p>
 
 <h3 id="os-page-cache">2. Bypassing JVM Garbage Collection: Relying on the OS Page Cache</h3>
 <p>Traditional message brokers run caching layers inside the Java Virtual Machine (JVM) heap. This leads to two critical problems:</p>
 <ol>
-  <li><strong>Garbage Collection Pauses:</strong> Allocating tens of gigabytes of short-lived byte arrays in the JVM heap inevitably triggers Stop-The-World (STW) GC pauses that cause unpredictable latency spikes.</li>
+  <li><strong>Garbage Collection Pauses:</strong> Allocating tens of gigabytes of short-lived byte arrays in the JVM heap can trigger stop-the-world (STW) garbage collection pauses. During these pauses the whole process stops, which causes unpredictable latency spikes.</li>
   <li><strong>Memory Duplication:</strong> An object cached in JVM heap is also cached by the OS kernel in the filesystem page cache, consuming twice the physical RAM.</li>
 </ol>
 
 <p>Kafka does not maintain an internal in-memory object cache. Instead, it delegates all caching directly to the <strong>Linux OS Page Cache</strong>:</p>
 <ul>
-  <li>When a producer writes a batch, Kafka writes it directly to the OS page cache. The OS kernel flushes dirty pages to physical disk asynchronously in the background.</li>
+  <li>When a producer writes a batch, Kafka writes it directly to the OS page cache. The OS kernel later flushes the changed ("dirty") pages to physical disk in the background, without blocking the write.</li>
   <li>When a consumer reads the stream shortly after it was published (the common real-time streaming path), the data is read directly from physical RAM via the OS page cache without any physical disk read operation.</li>
   <li>Restarting a Kafka broker does not flush the cache: because page cache resides in OS kernel memory, a JVM process restart retains a warm cache immediately.</li>
 </ul>
@@ -601,7 +615,7 @@ $$\text{Partition ID} = (\text{toPositive}(\text{MurmurHash2}(\text{key}))) \pmo
       <tr>
         <td><strong>Partitions</strong></td>
         <td>Unit of horizontal parallelism and physical disk mapping.</td>
-        <td>Throughput scales linearly with partition count; order is strictly local to a partition.</td>
+        <td>Throughput scales with partition count; order is local to a partition.</td>
       </tr>
       <tr>
         <td><strong>Segments</strong></td>
@@ -616,7 +630,7 @@ $$\text{Partition ID} = (\text{toPositive}(\text{MurmurHash2}(\text{key}))) \pmo
       <tr>
         <td><strong>Key Partitioning</strong></td>
         <td>$\text{MurmurHash2}(\text{key}) \pmod P$.</td>
-        <td>Guarantees that all events for a given entity land in the same partition in strict chronological order.</td>
+        <td>Guarantees that all events for a given entity land in the same partition, in the order they were written.</td>
       </tr>
       <tr>
         <td><strong>Zero-Copy</strong></td>

@@ -88,8 +88,18 @@
           In a monolithic architecture, a complex multi-step business process (such as e-commerce checkout: verifying stock, debiting rewards points, charging cards, allocating inventory, and scheduling shipment) executes inside a single database transaction. If any step fails, the relational database rolls back all mutations atomically.
         </p>
         <p>
-          In a microservices architecture, each domain capability lives in an isolated service backed by its own database. Multi-step business processes transform into <strong>Distributed Workflows</strong>. Without distributed ACID locks, engineering teams must choose between two fundamentally distinct coordination patterns:
+          In a microservices architecture, each domain capability lives in an isolated service backed by its own database. Multi-step business processes transform into <strong>Distributed Workflows</strong>. Without one database transaction spanning all the services, engineering teams must choose between two different coordination patterns:
         </p>
+        <div class="callout tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>ACID transaction:</strong> a database transaction that is atomic (all or nothing), consistent, isolated and durable. It works only inside one database.</li>
+            <li><strong>Event broker:</strong> a system such as Kafka or RabbitMQ that stores published events and delivers them to subscribers.</li>
+            <li><strong>Saga:</strong> a long business process split into local steps. Each step commits on its own database, and a compensating step undoes it if a later step fails.</li>
+            <li><strong>Idempotent:</strong> an operation that gives the same result when it runs twice. This matters when a network retry sends the same request again.</li>
+            <li><strong>Correlation ID:</strong> a unique ID attached to every message in one workflow, so logs and traces from different services can be linked.</li>
+          </ul>
+        </div>
         <div class="callout warning">
           <div class="callout-title">The Coordination Spectrum</div>
           <p>
@@ -134,7 +144,7 @@
 
         <h3>Key Advantages of Orchestration</h3>
         <ul>
-          <li><strong>Explicit State &amp; Observability:</strong> The exact state of every in-flight transaction is visible in a centralized dashboard. Debugging stuck orders takes seconds.</li>
+          <li><strong>Explicit State &amp; Observability:</strong> The exact state of every in-flight transaction is visible in a centralized dashboard. Operators can find and inspect a stuck order quickly.</li>
           <li><strong>Simpler Error &amp; Compensation Paths:</strong> When Payment succeeds but Inventory fails, the orchestrator explicitly triggers <code>RefundPayment</code> on the Payment service.</li>
           <li><strong>Clear Domain Ownership:</strong> The business process logic lives in a single dedicated workflow definition rather than fragmented across 6 different repositories.</li>
         </ul>
@@ -180,8 +190,8 @@
           While choreography offers maximum team autonomy and zero central bottleneck, it suffers from severe emergent flaws as systems scale:
         </p>
         <ul>
-          <li><strong>Pinball Architecture:</strong> Understanding how a single business action propagates requires tracing event subscriptions across dozens of separate git repositories.</li>
-          <li><strong>Cyclic Event Storms:</strong> Service A publishes Event 1 &rarr; Service B consumes and publishes Event 2 &rarr; Service A consumes Event 2 and publishes Event 1 again. Infinite feedback loops can take down event brokers.</li>
+          <li><strong>Pinball Architecture:</strong> A single business action bounces from service to service, like a pinball. Understanding how it propagates requires tracing event subscriptions across dozens of separate git repositories.</li>
+          <li><strong>Cyclic Event Storms:</strong> A feedback loop can form between services. For example, Service A publishes Event 1. Service B consumes it and publishes Event 2. Service A consumes Event 2 and publishes Event 1 again. The loop can run without end and overwhelm event brokers.</li>
           <li><strong>Brittle Compensations:</strong> Handling a failure in step 7 requires every preceding service (1 through 6) to listen for failure events and execute rollbacks independently.</li>
         </ul>
       </section>
@@ -189,7 +199,7 @@
       <section id="failure-and-sagas">
         <h2>4. Distributed Failure &amp; Compensating Sagas</h2>
         <p>
-          A <strong>Saga</strong> is a sequence of local transactions $T_1, T_2, \dots, T_n$. For every transaction $T_i$, there exists a corresponding compensating transaction $C_i$ that semantically undoes the effects of $T_i$ if a downstream step fails:
+          A <strong>Saga</strong> is a sequence of local transactions $T_1, T_2, \dots, T_n$. For every transaction $T_i$, there exists a corresponding compensating transaction $C_i$. A compensating transaction is a new action that undoes the business effect of $T_i$, such as issuing a refund. It does not roll back the database row, because $T_i$ has already committed. The compensation runs if a downstream step fails:
         </p>
         <pre><code class="language-go">// Saga Execution Sequence with Compensations
 Forward Execution:
@@ -252,10 +262,10 @@ Result: System returns to eventual semantic consistency.</code></pre>
       <section id="production-checklist">
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
-          <li><strong>Idempotent Compensation:</strong> Every compensating transaction $C_i$ must be strictly idempotent to safely retry on network drops.</li>
+          <li><strong>Idempotent Compensation:</strong> Every compensating transaction $C_i$ must be idempotent, so that it is safe to retry after a network drop.</li>
           <li><strong>Correlation ID Propagation:</strong> Pass a unique <code>workflow_id</code> or <code>correlation_id</code> through every event and command.</li>
           <li><strong>Timeout Bounds on Sagas:</strong> Configure maximum timeouts for pending human tasks or external 3rd-party callbacks.</li>
-          <li><strong>Deadlock Prevention:</strong> Design event subscriptions with strict directed acyclic graph (DAG) topological ordering.</li>
+          <li><strong>Deadlock Prevention:</strong> Design event subscriptions so that the flow of events forms a directed acyclic graph (DAG), a graph with no loops. Such a graph can be ordered from first step to last.</li>
         </ul>
       </section>
 

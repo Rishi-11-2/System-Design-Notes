@@ -90,7 +90,7 @@
       <section id="cache-pollution-problem">
         <h2>1. The Naive LRU &amp; The Cache Pollution Hazard</h2>
         <p>
-          In relational database engines, memory is the primary defense against latency. Modern disk subsystems (even NVMe SSDs) exhibit latencies measured in microseconds, whereas DRAM access operates in nanoseconds (roughly a $100\times$ to $1000\times$ difference). Consequently, MySQL's InnoDB storage engine allocates the vast majority of its RAM to the <strong>Buffer Pool</strong>—an in-memory cache holding pages (typically 16 KB each) of data tables, indexes, and undo logs.
+          In relational database engines, memory is the primary defense against latency. Modern disk subsystems (even NVMe solid-state drives) exhibit latencies measured in microseconds, whereas DRAM access operates in nanoseconds (roughly a $100\times$ to $1000\times$ difference). Consequently, MySQL's InnoDB storage engine allocates the vast majority of its RAM to the <strong>Buffer Pool</strong>—an in-memory cache holding pages (typically 16 KB each) of data tables, indexes, and undo logs.
         </p>
         <p>
           The canonical data structure for an eviction cache is the <strong>Least Recently Used (LRU) list</strong>. In a textbook LRU implementation:
@@ -102,7 +102,7 @@
         </ul>
 
         <div class="note-box alert alert-warning">
-          <strong>The Catastrophe of Naive LRU (Cache Pollution):</strong>
+          <strong>The problem with naive LRU (cache pollution):</strong>
           Consider a primary production database handling $50,000$ transactional point-lookups per second ($QPS$). Suddenly, an analytical query, a batch report, or a daily <code>mysqldump</code> backup executes:
           <pre><code class="language-sql">SELECT * FROM orders WHERE created_at >= '2023-01-01';</code></pre>
           This query performs a <em>full table scan</em>, reading millions of pages sequentially from disk. In a naive LRU, each one of these scanned pages is placed at the head of the list. Within seconds, hundreds of thousands of one-off, scan-only pages displace the genuinely hot transactional pages (user accounts, session records, active orders) from memory. Cache hit ratio plummets from $99.8\%$ to below $60\%$, disk I/O saturates at $100\%$, and transactional p99 latency spikes uncontrollably. This is known as <strong>Cache Pollution</strong> or <strong>Cache Thrashing</strong>.
@@ -119,25 +119,38 @@
           <li><strong>Flush List (Dirty Pages):</strong> Tracks modified pages in order of their oldest unwritten LSN (Log Sequence Number) that must eventually be checkpointed to disk.</li>
           <li><strong>LRU List:</strong> Contains all allocated pages currently mapped to table spaces, ordered by recency of access.</li>
         </ol>
+        <div class="note-box">
+          <strong>Added context: terms used in this article</strong>
+          <ul>
+            <li><strong>DRAM:</strong> dynamic random-access memory, the main RAM of a server.</li>
+            <li><strong>NVMe:</strong> a fast interface for solid-state drives (SSDs), connected directly over PCIe.</li>
+            <li><strong>OLTP:</strong> online transaction processing, the workload of many short reads and writes, such as a shop checkout.</li>
+            <li><strong>ETL:</strong> extract, transform and load. A batch job that copies data from source systems into a reporting store.</li>
+            <li><strong>Dirty page:</strong> a page in memory whose contents have changed and are not yet written back to disk.</li>
+            <li><strong>Checkpoint:</strong> a point up to which all changes are known to be on disk, so older log records can be discarded.</li>
+            <li><strong>Extent:</strong> a group of 64 contiguous pages (1 MB with 16 KB pages). InnoDB reads and manages space in extents.</li>
+            <li><strong>Nested-loop join:</strong> a join that, for each row of the outer table, searches the inner table. It often rereads the same page many times.</li>
+          </ul>
+        </div>
 
         <div class="mermaid-box">
           <pre class="mermaid">
 graph TB
     subgraph "InnoDB Buffer Pool (DRAM)"
         direction TB
-        FL[Free List: Unused Frames]
-        DPL[Flush List: Dirty Pages for Checkpointing]
+        FL[Free List: unused]
+        DPL[Flush List: Dirty Pages]
         
         subgraph "Scan-Resistant LRU List"
-            direction LR
-            HEAD[Head: Most Young] --> NEW[New Sublist: Hot Pages ~63%]
+            direction TB
+            HEAD[Head: youngest] --> NEW[New sublist<br/>hot, about 63%]
             NEW --> MIDPOINT((Midpoint))
-            MIDPOINT --> OLD[Old Sublist: Cold Pages ~37%]
-            OLD --> TAIL[Tail: Eviction Victims]
+            MIDPOINT --> OLD[Old sublist<br/>cold, about 37%]
+            OLD --> TAIL[Tail: evicted first]
         end
     end
     
-    DISK[(Disk Subsystem NVMe)] -->|Page Read| MIDPOINT
+    DISK[(Disk)] -->|Page read| MIDPOINT
     TAIL -->|Eviction| DISK
           </pre>
         </div>
@@ -159,11 +172,11 @@ graph TB
           The boundary between the two sublists is known as the <strong>Midpoint</strong>. Crucially:
         </p>
         <div class="note-box alert alert-success">
-          <strong>The Core Invariant:</strong> When a page is read from disk because of a query miss, InnoDB <em>does not</em> insert it at the head of the LRU list. It inserts the page at the <strong>head of the Old Sublist (the Midpoint)</strong>!
+          <strong>The Core Invariant:</strong> When a page is read from disk because of a query miss, InnoDB <em>does not</em> insert it at the head of the LRU list. It inserts the page at the <strong>head of the Old Sublist (the Midpoint)</strong>.
         </div>
 
         <p>
-          Because newly read pages land at the midpoint, they enter the cold partition immediately. If a table scan reads 1,000,000 pages that are never accessed again, those pages enter at the midpoint, travel down the short Old Sublist ($37\%$ of the cache), and drop off the tail. <strong>The hot pages residing in the New Sublist ($63\%$ of the cache) remain completely untouched and never get evicted!</strong>
+          Because newly read pages land at the midpoint, they enter the cold partition immediately. If a table scan reads 1,000,000 pages that are never accessed again, those pages enter at the midpoint, travel down the short Old Sublist ($37\%$ of the cache), and drop off the tail. <strong>The hot pages in the New Sublist ($63\%$ of the cache) are left untouched and are not evicted.</strong>
         </p>
       </section>
 
@@ -176,33 +189,33 @@ graph TB
         <div class="mermaid-box">
           <pre class="mermaid">
 stateDiagram-v2
-    [*] --> DiskMiss: Query requests uncached page
-    DiskMiss --> OldSublistHead: Insert at Midpoint (old_blocks_pct)
+    [*] --> DiskMiss: Page read from disk
+    DiskMiss --> OldSublistHead: Insert at midpoint
     
     state OldSublist {
-        OldSublistHead --> DriftingDown: Not accessed again
-        DriftingDown --> Evicted: Reaches Tail of LRU
+        OldSublistHead --> DriftingDown: No re-access
+        DriftingDown --> Evicted: Reaches tail
         
-        OldSublistHead --> AccessedInOld: Query re-references page
+        OldSublistHead --> AccessedInOld: Accessed again
     }
     
-    AccessedInOld --> Evaluated: Check innodb_old_blocks_time
+    AccessedInOld --> Evaluated: Compare time gap
     
     state Evaluated {
         [*] --> CheckTime
-        CheckTime --> Ignored: Age < innodb_old_blocks_time
-        CheckTime --> Promoted: Age >= innodb_old_blocks_time
+        CheckTime --> Ignored: Gap under window
+        CheckTime --> Promoted: Gap at least window
     }
-    
-    Ignored --> DriftingDown: Burst read during same scan
-    Promoted --> NewSublistHead: "Made Young" (Moved to LRU Head)
+
+    Ignored --> DriftingDown: Same scan
+    Promoted --> NewSublistHead: Made young, moved to head
     
     state NewSublist {
-        NewSublistHead --> GradualAge: Newer hot queries arrive
-        GradualAge --> CrossMidpoint: Pushed past 63% boundary
+        NewSublistHead --> GradualAge: Newer hits arrive
+        GradualAge --> CrossMidpoint: Past 63% line
     }
     
-    CrossMidpoint --> OldSublistHead: Becomes part of Old Sublist
+    CrossMidpoint --> OldSublistHead: Back to old sublist
     Evicted --> [*]
           </pre>
         </div>
@@ -222,8 +235,8 @@ stateDiagram-v2
         </p>
         <ol>
           <li>Row 1 on Page $P$ is read. Page $P$ is fetched from disk and placed at the midpoint.</li>
-          <li>Microseconds later, the query engine scans Row 2 on Page $P$. This is an in-memory hit!</li>
-          <li>Under a simple "promote on hit" rule, Row 2 would trigger an immediate promotion, moving Page $P$ straight to the head of the New Sublist!</li>
+          <li>Microseconds later, the query engine scans Row 2 on Page $P$. This is an in-memory hit.</li>
+          <li>Under a simple "promote on hit" rule, Row 2 would trigger an immediate promotion, moving Page $P$ straight to the head of the New Sublist.</li>
         </ol>
         <p>
           Thus, even with a midpoint insertion, a sequential scan touching multiple rows per page would instantly defeat the quarantine and pollute the hot cache.
@@ -239,11 +252,11 @@ stateDiagram-v2
         <p>
           When an access occurs on a page sitting in the Old Sublist, InnoDB calculates:
           $$\Delta t = t_{\text{current}} - t_{\text{first\_access}}$$
-          <ul>
+        </p>
+        <ul>
             <li>If $\Delta t < \text{innodb\_old\_blocks\_time}$: The access is classified as part of the <strong>same sequential operation</strong>. The page is read, but it is <em>not</em> promoted to the New Sublist. Its position remains in the Old Sublist.</li>
             <li>If $\Delta t \ge \text{innodb\_old\_blocks\_time}$: The page was accessed across distinct user queries separated by real time. The page is declared genuinely useful and is <strong>"Made Young"</strong>, jumping to the head of the New Sublist.</li>
-          </ul>
-        </p>
+        </ul>
       </section>
 
       <section id="read-ahead-heuristics">
