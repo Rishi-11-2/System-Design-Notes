@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Inside Stripe's Multi-Tier Rate Limiter Architecture — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Stripe's rate limiter and load shedding architecture: token-bucket rate limiters, concurrent request limiters, fleet-level load shedders, worker-level load shedders, and fail-open resilience.">
+  <meta name="description" content="Technical explanation of Stripe's rate limiter and load shedding architecture: token-bucket rate limiters, concurrent request limiters, fleet-level load shedders, worker-level load shedders, and fail-open resilience.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -97,12 +97,12 @@
         </p>
         <ul>
           <li><strong>Accidental Misconfigurations:</strong> A merchant deploys a buggy script with an infinite loop issuing thousands of calls per second.</li>
-          <li><strong>Malicious Credential Stuffing &amp; Card Testing:</strong> Attackers brute-forcing credit card authorization numbers across Stripe endpoints.</li>
+          <li><strong>Malicious Credential Stuffing &amp; Card Testing:</strong> Attackers brute-forcing credit card authorization numbers across Stripe endpoints. Card testing means sending many small payment attempts to find which stolen card numbers still work.</li>
           <li><strong>Resource Starvation:</strong> Heavy analytical reporting queries consuming thread pools and database connections, starving lightweight transactional payment requests.</li>
           <li><strong>Cascading Infrastructure Saturation:</strong> Network hiccups causing client retries that overwhelm backend clusters.</li>
         </ul>
         <p>
-          Most standard rate limiters use a single algorithm (e.g. 100 requests per minute). Stripe realized that a single limiter is fundamentally inadequate. Protecting infrastructure while guaranteeing merchant business continuity requires a <strong>multi-tiered defense-in-depth architecture</strong>.
+          Most standard rate limiters use a single algorithm (e.g. 100 requests per minute). Stripe realized that a single limiter is fundamentally inadequate. Protecting infrastructure while guaranteeing merchant business continuity requires a <strong>multi-tiered defense-in-depth architecture</strong>. Defense in depth means several independent layers of protection, so that if one layer fails, another still stops the problem.
         </p>
       </section>
 
@@ -115,29 +115,36 @@
         <div class="mermaid-box">
           <pre class="mermaid">
 flowchart TD
-    REQ[Incoming Client API Request] --> T1[Tier 1: Request Rate Limiter]
-    
-    subgraph "Rate Limiters (Per-Tenant / Fairness)"
-        T1 -->|Under Token Bucket Quota| T2[Tier 2: Concurrent Request Limiter]
-        T1 -->|Exceeded Tokens| DROP1[HTTP 429 Too Many Requests]
-        
-        T2 -->|Under Concurrency Cap| T3[Tier 3: Fleet-Level Load Shedder]
-        T2 -->|Exceeded Concurrency| DROP2[HTTP 429 Too Many Requests]
+    REQ[Incoming client<br/>API request] --> T1[Tier 1<br/>Request rate limiter]
+
+    subgraph "Rate Limiters (per tenant)"
+        T1 -->|Tokens left| T2[Tier 2<br/>Concurrency limiter]
+        T1 -->|No tokens| DROP1[HTTP 429]
+
+        T2 -->|Under cap| T3[Tier 3<br/>Fleet load shedder]
+        T2 -->|Over cap| DROP2[HTTP 429]
     end
-    
-    subgraph "Load Shedders (System Health / Criticality)"
-        T3 -->|Fleet CPU < 80% OR Critical Path| T4[Tier 4: Worker-Level Load Shedder]
-        T3 -->|Fleet Saturated & Non-Critical| DROP3[HTTP 503 Service Unavailable / Dropped]
-        
-        T4 -->|Worker Healthy| APP[API Business Logic & Primary DB]
-        T4 -->|Worker Overloaded & Non-Critical| DROP4[HTTP 503 Service Unavailable]
+
+    subgraph "Load Shedders (health and criticality)"
+        T3 -->|Fleet CPU under 80% or critical| T4[Tier 4<br/>Worker load shedder]
+        T3 -->|Fleet saturated, non-critical| DROP3[HTTP 503]
+
+        T4 -->|Worker healthy| APP[API logic and<br/>primary DB]
+        T4 -->|Worker overloaded, non-critical| DROP4[HTTP 503]
     end
           </pre>
         </div>
 
         <p>
-          This decomposition ensures that a user can never monopolize resources, and an infrastructure outage degrades low-priority background reporting before a single live checkout payment is impacted.
+          HTTP 429 means "Too Many Requests", the reply sent to a client that has exceeded its quota. HTTP 503 means "Service Unavailable", the reply from a server that cannot take the request right now.
         </p>
+        <p>
+          This decomposition makes it hard for one user to monopolize resources. An infrastructure outage also degrades low-priority background reporting before a live checkout payment is affected.
+        </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the source of this architecture</div>
+          <p>Stripe's engineering blog post <a href="https://stripe.com/blog/rate-limiters">"Scaling your API with rate limiters"</a> describes the same four limiters: a request rate limiter, a concurrent requests limiter, a fleet usage load shedder, and a worker utilization load shedder.</p>
+        </div>
       </section>
 
       <section id="request-rate-limiter">
@@ -149,7 +156,7 @@ flowchart TD
           Stripe uses the <strong>Token Bucket Algorithm</strong> backed by Redis:
         </p>
         <ul>
-          <li>Each tenant has a virtual bucket that holds a maximum capacity of $B$ tokens.</li>
+          <li>Each tenant has a virtual bucket that holds a maximum capacity of $B$ tokens. Think of a tenant's bucket as an allowance that can be spent in bursts.</li>
           <li>Tokens refill continuously at a sustained fill rate of $R$ tokens per second.</li>
           <li>Every incoming request consumes 1 token. If the bucket has tokens ($T \ge 1$), the request proceeds. If $T < 1$, the request is throttled immediately with HTTP 429.</li>
         </ul>
@@ -158,7 +165,7 @@ flowchart TD
           <strong>Mathematical Formalization:</strong>
           Upon request arrival at time $t_{\text{now}}$:
           $$\text{Tokens}_{\text{refilled}} = \min(B, T_{\text{last}} + (t_{\text{now}} - t_{\text{last}}) \times R)$$
-          This allows short bursts of traffic (up to bucket capacity $B$) while strictly capping the long-term sustained rate at $R$.
+          Here $T_{\text{last}}$ is the token count after the previous request, and $t_{\text{last}}$ is the time of that request. The formula adds the tokens earned since then and caps the total at $B$. This allows short bursts of traffic (up to bucket capacity $B$) while capping the long-term sustained rate at $R$.
         </div>
       </section>
 
@@ -171,19 +178,19 @@ flowchart TD
           The <strong>Concurrent Request Limiter</strong> caps the number of <em>in-flight, active operations</em> a tenant can run simultaneously:
         </p>
         <ul>
-          <li>When a request begins, an atomic counter is incremented in Redis (or local worker memory).</li>
+          <li>When a request begins, an atomic counter (one whose update cannot be interrupted, so concurrent requests cannot corrupt it) is incremented in Redis or in local worker memory.</li>
           <li>If the active concurrency exceeds the threshold (e.g., max 25 concurrent requests), subsequent requests are rejected immediately.</li>
           <li>When the request completes (or times out), the counter is decremented.</li>
         </ul>
         <p>
-          This provides strong isolation against denial-of-service from resource-heavy reporting queries.
+          This provides strong isolation against denial-of-service (DoS, where heavy traffic makes a service unavailable) from resource-heavy reporting queries.
         </p>
       </section>
 
       <section id="fleet-load-shedder">
         <h2>5. Tier 3: Fleet-Level Load Shedder</h2>
         <p>
-          Even if every individual tenant stays within their allocated token and concurrency quotas, the aggregate sum of all traffic across millions of merchants can occasionally exceed the global capacity of Stripe's compute clusters.
+          Even if every individual tenant stays within their allocated token and concurrency quotas, the aggregate sum of all traffic across millions of merchants can occasionally exceed the global capacity of Stripe's compute clusters. Load shedding means deliberately rejecting some requests so that the system can keep serving the rest.
         </p>
         <p>
           The <strong>Fleet-Level Load Shedder</strong> evaluates the health of the entire infrastructure. It categorizes all incoming traffic by <strong>Business Criticality</strong>:
@@ -216,7 +223,7 @@ flowchart TD
         </table>
 
         <div class="note-box alert alert-warning">
-          <strong>The 20% Reservation Rule:</strong> Stripe dynamically reserves at least <strong>20% of total cluster capacity strictly for critical checkout payments</strong>. If total cluster utilization reaches 80%, the fleet load shedder immediately starts dropping non-critical background traffic, preserving full throughput for live user checkouts.
+          <strong>The 20% Reservation Rule:</strong> Stripe dynamically reserves at least <strong>20% of total cluster capacity for critical checkout payments</strong>. If total cluster utilization reaches 80%, the fleet load shedder immediately starts dropping non-critical background traffic, preserving full throughput for live user checkouts.
         </div>
       </section>
 
@@ -229,19 +236,19 @@ flowchart TD
           The <strong>Worker-Level Load Shedder</strong> inspects local node telemetry:
         </p>
         <ul>
-          <li>Local CPU saturation and load average.</li>
-          <li>Local Puma/Puma thread pool queue depth.</li>
-          <li>Local memory usage and event loop latency.</li>
+          <li>Local CPU saturation and load average (the average number of runnable processes over time).</li>
+          <li>Local Puma web server thread pool queue depth (the number of requests waiting for a free thread).</li>
+          <li>Local memory usage and event loop latency (how long queued callbacks wait before they run).</li>
         </ul>
         <p>
-          If a worker node detects its local thread queue is backed up, it immediately rejects incoming non-critical requests with fast HTTP 503 responses, preventing worker crashes and process termination.
+          If a worker node detects its local thread queue is backed up, it rejects incoming non-critical requests with fast HTTP 503 responses. This prevents worker crashes and process termination.
         </p>
       </section>
 
       <section id="fail-open-philosophy">
         <h2>7. The Fail-Open Principle &amp; Business Priority</h2>
         <p>
-          One of Stripe's most profound architectural principles is the <strong>Fail-Open Design</strong>:
+          One of Stripe's key architectural principles is the <strong>Fail-Open Design</strong>. A fail-open component, when it breaks, lets traffic through instead of blocking it. The opposite, fail-closed, blocks traffic when the component breaks.
         </p>
 
         <div class="note-box alert alert-success">

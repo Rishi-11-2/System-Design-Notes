@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Bitcask Explained: A Log-Structured Fast Key/Value Store — System Design Notes</title>
-  <meta name="description" content="Deep dive into Bitcask storage engine architecture: why B-Trees fail under write-heavy workloads, dual-plane append-only design, in-memory KeyDir hash indexing, O(1) reads with 1 disk seek, background compaction, and hint files for instantaneous recovery.">
+  <meta name="description" content="Explains the Bitcask storage engine architecture: why B-Trees fail under write-heavy workloads, dual-plane append-only design, in-memory KeyDir hash indexing, O(1) reads with 1 disk seek, background compaction, and hint files for instantaneous recovery.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -106,32 +106,32 @@
         
 <div class="callout callout-note">
   <div class="callout-title">📌 Primary Takeaway</div>
-  <p>Traditional disk storage engines rely on in-place updates via B-Trees, incurring high write amplification, locking contention, and multi-level disk seeks. <strong>Bitcask</strong> flips this paradigm by decoupling directory metadata from storage payloads: it marries <strong>pure append-only sequential disk writes</strong> with an in-memory hash table called <strong>KeyDir</strong> that indexes the exact byte offsets of active records. This guarantees <strong>exactly 1 sequential write per mutation</strong> and <strong>at most 1 disk seek per read</strong> ($O(1)$ random access). Space reclamation is managed through asynchronous background merge compactions that produce lightweight <strong>Hint Files</strong>, slashing crash recovery and cold-start times from minutes to seconds.</p>
+  <p>Traditional disk storage engines rely on in-place updates via B-Trees. These incur high write amplification (writing far more bytes to disk than the application changed), locking contention, and multi-level disk seeks. <strong>Bitcask</strong> flips this paradigm by decoupling directory metadata from storage payloads: it marries <strong>pure append-only sequential disk writes</strong> with an in-memory hash table called <strong>KeyDir</strong> that indexes the exact byte offsets of active records. This guarantees <strong>exactly 1 sequential write per mutation</strong> and <strong>at most 1 disk seek per read</strong> ($O(1)$ random access). Space is reclaimed by background merges (also called compaction), which also produce lightweight <strong>Hint Files</strong>. Hint Files cut crash recovery and cold-start times from minutes to seconds.</p>
 </div>
 
 <h2 id="problem-space">1. The Problem Space: Why B-Trees &amp; Random Writes Fail at Scale</h2>
 <p>Storage hardware — both traditional mechanical hard disks (HDDs) and solid-state drives (NAND flash SSDs) — exhibits an unavoidable physical invariant: <strong>sequential I/O throughput is orders of magnitude faster than random I/O</strong>.</p>
 <ul>
-  <li>On HDDs, random writes require mechanical actuator arm movement (seek time) and platter spin (rotational latency), capping throughput around $100\text{--}200\ \text{IOPS}$.</li>
-  <li>On SSDs, random updates trigger block erase cycles, heavy garbage collection, and write amplification that deteriorates flash endurance.</li>
+  <li>On HDDs, random writes require mechanical actuator arm movement (seek time) and platter spin (rotational latency), capping throughput around $100\text{--}200\ \text{IOPS}$ (input/output operations per second).</li>
+  <li>On SSDs, random updates trigger block erase cycles, heavy garbage collection, and write amplification that deteriorates flash endurance. Flash cells tolerate only a limited number of erase cycles, so extra writes shorten the drive's life.</li>
 </ul>
 
 <div class="callout callout-important">
   <div class="callout-title">⚠️ Classical B-Tree Bottlenecks</div>
   <ul>
     <li><strong>In-Place Page Modification:</strong> B-Trees update $4\text{ KB}$ or $16\text{ KB}$ pages in-place. Modifying a 10-byte column forces an entire block to be rewritten.</li>
-    <li><strong>Double-Buffering &amp; WAL:</strong> To survive mid-write crashes, engines must write changes twice: first to the sequential Write-Ahead Log (WAL), then to the dirty page buffer, and finally flushed out to the tablespace.</li>
-    <li><strong>Concurrency Latches:</strong> Modifying nodes in a tree requires coarse- or fine-grained read/write latches, creating heavy lock contention on root and internal branches under write-heavy loads.</li>
+    <li><strong>Double-Buffering &amp; WAL:</strong> To survive mid-write crashes, engines must write changes twice. First they go to the sequential Write-Ahead Log (WAL), a journal of changes. Then they go to the dirty page buffer (pages changed in memory but not yet on disk), which is finally flushed out to the tablespace.</li>
+    <li><strong>Concurrency Latches:</strong> Modifying nodes in a tree requires coarse- or fine-grained read/write latches (short-lived locks that guard a node in memory). This creates heavy lock contention on root and internal branches under write-heavy loads.</li>
     <li><strong>Protracted Crash Recovery:</strong> After an unclean shutdown, the engine must replay large WAL files from the last checkpoint, freezing database startup.</li>
   </ul>
 </div>
 
 <h3 id="bitcask-objectives">Bitcask Core Design Objectives</h3>
-<p>Engineered by Justin Sheehy and David Smith at Basho for Riak (and subsequently adopted in high-throughput production at companies like Uber), Bitcask targeted a strict set of systems constraints:</p>
+<p>Engineered by Justin Sheehy and David Smith at Basho for Riak (and subsequently adopted in high-throughput production at companies like Uber), Bitcask targeted these systems constraints:</p>
 <ol>
-  <li><strong>Ultra-Low Read Latency:</strong> Predictable, sub-millisecond p99 latency requiring <em>at most one disk seek</em> per read.</li>
-  <li><strong>Maximized Write Throughput:</strong> All write paths must be strictly sequential append operations to disk.</li>
-  <li><strong>Crash Friendliness:</strong> Zero recovery corruption; interrupted partial writes are safely discarded without replaying WALs.</li>
+  <li><strong>Ultra-Low Read Latency:</strong> Predictable, sub-millisecond p99 latency (99% of reads finish within that time), requiring <em>at most one disk seek</em> per read.</li>
+  <li><strong>Maximized Write Throughput:</strong> All writes must be sequential appends to disk.</li>
+  <li><strong>Crash Friendliness:</strong> Interrupted partial writes are detected by their checksum and discarded, without replaying a WAL.</li>
   <li><strong>Single-Process Lockless Writer:</strong> A single process coordinates disk appends, eliminating thread synchronization and distributed locks.</li>
 </ol>
 
@@ -152,7 +152,7 @@
       <td><strong>Bitcask</strong></td>
       <td>Direct sequential append to active log; in-memory KeyDir updated.</td>
       <td>$O(1)$ in-memory hash lookup $\to$ <strong>at most 1 direct disk seek</strong>.</td>
-      <td><strong>RAM Bound:</strong> All keys must permanently fit in memory. Range queries unsupported.</td>
+      <td><strong>RAM Bound:</strong> All keys must permanently fit in memory. Range queries are not supported.</td>
     </tr>
     <tr>
       <td><strong>LSM-Tree</strong> (RocksDB, LevelDB)</td>
@@ -168,6 +168,16 @@
     </tr>
   </tbody>
 </table>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: terms in the comparison table</div>
+  <ul>
+    <li><strong>LSM-tree (log-structured merge tree):</strong> writes go to an in-memory MemTable, which is later flushed to disk as a sorted, immutable file called an SSTable. Background compactions merge the SSTables.</li>
+    <li><strong>Bloom filter:</strong> a compact structure that answers "is this key possibly in this file?" so a read can skip files that do not hold the key.</li>
+    <li><strong>Read amplification:</strong> the number of disk reads needed for one logical read.</li>
+    <li><strong>B+ tree:</strong> a balanced tree whose leaf nodes hold the data pages. Each page is a fixed-size block, such as 4 KB or 16 KB.</li>
+    <li><strong>Page split:</strong> when a full page is divided into two pages to make room for a new entry.</li>
+  </ul>
+</div>
 
 <h2 id="dual-plane-architecture">3. The Dual-Plane Architecture: Append Log &amp; In-Memory KeyDir</h2>
 <p>A Bitcask instance operates over a dedicated directory containing multiple segmented files. At any point in time, <strong>exactly one file is the Active File</strong> (open for writing). All past files are marked <strong>Immutable</strong> (opened read-only for concurrent reads).</p>
@@ -175,19 +185,19 @@
 <div class="diagram-container">
   <div class="mermaid">
 flowchart TB
-    subgraph RAM ["RAM: In-Memory KeyDir<br/>(Hash Table)"]
-        K1["'user:42'"] --> E1["{file_id: 3, offset:<br/>512, size: 84, tstamp}"]
-        K2["'user:99'"] --> E2["{file_id: 3, offset:<br/>596, size: 92, tstamp}"]
-        K3["'order:101'"] --> E3["{file_id: 1, offset: 2048,<br/>size: 128, tstamp}"]
+    subgraph RAM ["RAM: KeyDir<br/>(hash table)"]
+        K1["'user:42'"] --> E1["file 3, offset 512<br/>size 84"]
+        K2["'user:99'"] --> E2["file 3, offset 596<br/>size 92"]
+        K3["'order:101'"] --> E3["file 1, offset 2048<br/>size 128"]
     end
 
-    subgraph Disk ["Disk: Append-Only<br/>Data Files"]
-        subgraph F3 ["Active Data File #3<br/>(Append-Only)"]
-            D1["[512] CRC32 | Tstamp | KeySz |<br/>ValSz | 'user:42' | ValPayload"]
-            D2["[596] CRC32 | Tstamp | KeySz |<br/>ValSz | 'user:99' | ValPayload"]
+    subgraph Disk ["Disk: append-only files"]
+        subgraph F3 ["Active file 3<br/>(append-only)"]
+            D1["[512] header<br/>'user:42' and value"]
+            D2["[596] header<br/>'user:99' and value"]
         end
-        subgraph F1 ["Immutable Data File #1<br/>(Read-Only)"]
-            D3["[2048] CRC32 | Tstamp | KeySz |<br/>ValSz | 'order:101' | ValPayload"]
+        subgraph F1 ["Immutable file 1<br/>(read-only)"]
+            D3["[2048] header<br/>'order:101' and value"]
         end
     end
 
@@ -215,7 +225,7 @@ flowchart TB
     <tr>
       <td><code>crc</code></td>
       <td>4 Bytes</td>
-      <td>IEEE 802.3 CRC32 checksum computed over the rest of the record for corruption detection.</td>
+      <td>CRC32 checksum (a 32-bit error-detecting code using the IEEE 802.3 polynomial, the same one Ethernet uses) computed over the record for corruption detection.</td>
     </tr>
     <tr>
       <td><code>tstamp</code></td>
@@ -245,6 +255,8 @@ flowchart TB
   </tbody>
 </table>
 
+<p>Reading a record takes two steps. First read the fixed-size header to learn the key and value lengths. Then read the key and value bytes that follow it.</p>
+
 <h3 id="keydir-anatomy">KeyDir Hash Entry Anatomy</h3>
 <p>The in-memory <code>KeyDir</code> structure is a hash map whose entries are lightweight metadata pointers:</p>
 <pre><code class="language-text">KeyDir[key] = {
@@ -261,7 +273,7 @@ flowchart TB
 <h3 id="write-path">1. The Write Path: Put(K, V)</h3>
 <ol>
   <li>The active writer serializes the record: computes CRC32, packs the 16-byte header, and appends the key and value.</li>
-  <li>The bytes are written to the end of the <strong>Active File</strong> via a sequential <code>write()</code> / <code>append()</code> syscall.</li>
+  <li>The bytes are written to the end of the <strong>Active File</strong> via a sequential <code>write()</code> / <code>append()</code> system call (a request from the program to the operating system kernel).</li>
   <li>The writer notes the byte offset where the record was written.</li>
   <li>The writer updates the in-memory <code>KeyDir[K]</code> with <code>{file_id, value_pos, value_sz, tstamp}</code>.</li>
   <li>If the active file exceeds a configured threshold (typically $2\text{ GB}$), it is closed and converted to an <strong>Immutable Data File</strong>, and a new active file is opened.</li>
@@ -272,15 +284,15 @@ flowchart TB
   <li>Look up $K$ in the in-memory <code>KeyDir</code>.</li>
   <li>If $K$ is not found, return <code>None</code> immediately ($0\text{ disk I/O}$).</li>
   <li>If present, extract <code>file_id</code>, <code>value_pos</code>, and <code>value_sz</code>.</li>
-  <li>Issue a single positional read using <code>pread(fd, buffer, record_size, value_pos)</code> at the designated offset.</li>
+  <li>Issue a single positional read using <code>pread(fd, buffer, record_size, value_pos)</code>. This reads <code>record_size</code> bytes starting at the offset <code>value_pos</code> without moving the file's current position.</li>
   <li>Verify the CRC32 checksum over the retrieved bytes. If valid, return the value slice to the client.</li>
 </ol>
 
 <h3 id="delete-path">3. The Delete Path: Delete(K)</h3>
-<p>Because files are append-only, Bitcask never removes records on disk in-place. Instead, it appends a record with a special sentinel <strong>Tombstone</strong> value (or <code>value_sz = 0</code> with a tombstone flag). Immediately upon appending the tombstone, the key is evicted from <code>KeyDir</code>, rendering it inaccessible to subsequent reads.</p>
+<p>Because files are append-only, Bitcask never removes records on disk in-place. Instead, it appends a record with a special sentinel <strong>Tombstone</strong> value (or <code>value_sz = 0</code> with a tombstone flag). A tombstone is a marker record that means "this key was deleted". Immediately upon appending the tombstone, the key is evicted from <code>KeyDir</code>, rendering it inaccessible to subsequent reads.</p>
 
 <h2 id="compaction-hints">5. Background Compaction and the Hint File Innovation</h2>
-<p>Because overwrites and deletions simply append new records, older versions and tombstones accumulate on disk, causing disk bloat. Bitcask reclaims space through an asynchronous <strong>Merge Process</strong>:</p>
+<p>Because overwrites and deletions simply append new records, older versions and tombstones accumulate on disk, causing disk bloat. Bitcask reclaims space through an asynchronous <strong>Merge Process</strong> (also called compaction). The merge rewrites old files and keeps only the live, latest version of each key:</p>
 
 <div class="diagram-container">
   <div class="mermaid">
@@ -355,7 +367,7 @@ flowchart TD
 <div class="callout callout-warning">
   <div class="callout-title">Engineering Analysis: When to Use (and When to Avoid) Bitcask</div>
   <ul>
-    <li><strong>Crash Resilience:</strong> Writes are atomic sequential appends. If an unexpected power loss or kernel panic halts a write midway, the trailing record fails its CRC32 check and is cleanly truncated during bootstrap without affecting prior historical entries.</li>
+    <li><strong>Crash Resilience:</strong> Writes are sequential appends. If an unexpected power loss or kernel panic (a fatal operating-system crash) halts a write midway, the trailing record fails its CRC32 check and is truncated (cut off) during startup. Earlier records are not affected.</li>
     <li><strong>Ideal Workloads:</strong>
       <ul>
         <li>Key-value stores where the entire key set comfortably fits in RAM (e.g. driver coordinates at Uber, active user sessions, API rate-limiting tokens).</li>
@@ -365,7 +377,7 @@ flowchart TD
     <li><strong>Disqualifying Constraints:</strong>
       <ul>
         <li><strong>RAM Limit:</strong> If key cardinality exceeds physical RAM, Bitcask cannot operate. LSM-Trees (RocksDB) or B+ Trees (InnoDB) must be chosen.</li>
-        <li><strong>Range Scans:</strong> Because the append log is ordered chronologically by insertion time rather than lexicographically by key, range queries (e.g., <code>scan("user:001".."user:100")</code>) require scanning the entire disk and are strictly unsupported.</li>
+        <li><strong>Range Scans:</strong> Because the append log is ordered chronologically by insertion time rather than by key (in dictionary order), range queries (e.g., <code>scan("user:001".."user:100")</code>) require scanning the entire disk and are not supported.</li>
       </ul>
     </li>
   </ul>

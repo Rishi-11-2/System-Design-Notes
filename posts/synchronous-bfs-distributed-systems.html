@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Synchronous Breadth-First Search (BFS) in Distributed Systems: Tree Construction &amp; Broadcast — System Design Notes</title>
-  <meta name="description" content="In-depth algorithmic analysis and proofs of Synchronous Distributed Breadth-First Search (BFS) based on a distributed systems lecture. Explores layer-by-layer exploration waves, parent-child arbitration, convergecast termination, and O(D) time / O(|E|) message bounds.">
+  <meta name="description" content="Algorithm analysis and correctness proofs of Synchronous Distributed Breadth-First Search (BFS), based on a distributed systems lecture. Explores layer-by-layer exploration waves, parent-child arbitration, convergecast termination, and O(D) time / O(|E|) message bounds.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -103,11 +103,11 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Algorithmic Takeaway: Building the Backbone for Broadcast and Convergecast</div>
-          <p>In distributed networks, unconstrained message flooding leads to disastrous broadcast storms and exponential message duplication. To enable efficient, loop-free communication, distributed systems construct a <strong>Breadth-First Search (BFS) Spanning Tree</strong> rooted at a designated source node. Under synchronous execution, <strong>Distributed BFS</strong> builds shortest-path trees layer-by-layer in concentric expansion waves. Each node discovers its exact hop distance from the root, arbitrates parent-child relationships, and forms an optimal communication overlay. The construction terminates in strictly optimal time $\mathcal{O}(\text{depth}) \le \mathcal{O}(D)$ with $\mathcal{O}(|E|)$ messages, unlocking optimal <strong>Broadcast</strong> and <strong>Convergecast</strong> primitives for global aggregation.</p>
+          <p>In distributed networks, unconstrained message flooding (every node forwarding every message to all neighbors) causes broadcast storms, in which the same message is copied and re-sent many times. To enable efficient, loop-free communication, distributed systems construct a <strong>Breadth-First Search (BFS) Spanning Tree</strong> rooted at a designated source node. Under synchronous execution, <strong>Distributed BFS</strong> builds shortest-path trees layer by layer in concentric expansion waves. Each node discovers its exact hop distance from the root, arbitrates parent-child relationships, and forms a communication overlay. The construction terminates in optimal time $\mathcal{O}(\text{depth}) \le \mathcal{O}(D)$ using $\mathcal{O}(|E|)$ messages. This makes the <strong>Broadcast</strong> and <strong>Convergecast</strong> primitives efficient for global aggregation.</p>
         </div>
 
         <h2 id="why-distributed-bfs">1. Why Distributed BFS? The Foundation of Network Overlays</h2>
-        <p>In centralized algorithms, running Breadth-First Search on a graph $G = (V, E)$ is trivial: an in-memory queue stores discovered vertices, achieving $O(|V| + |E|)$ runtime. In a distributed system, however, there is <strong>no central memory, no shared queue, and no global clock</strong>. Each node knows only its immediate adjacent neighbors.</p>
+        <p>In centralized algorithms, running Breadth-First Search on a graph $G = (V, E)$ is simple: an in-memory queue stores discovered vertices (a queue hands out items in first-in, first-out order), achieving $O(|V| + |E|)$ runtime. In a distributed system, however, there is <strong>no central memory, no shared queue, and no global clock</strong>. Each node knows only its immediate adjacent neighbors.</p>
 
         <p>Constructing a distributed BFS tree provides three indispensable capabilities:</p>
         <ol>
@@ -115,11 +115,18 @@
           <li><strong>Loop-Free Broadcast:</strong> The root can broadcast data to all nodes across the tree without duplicate packet delivery or cycle amplification.</li>
           <li><strong>Convergecast Aggregation:</strong> Leaf nodes can collect data (e.g. sensor readings, cluster heartbeats, distributed sum/max) and stream it upward to the root via parent links.</li>
         </ol>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: broadcast and convergecast</div>
+          <ul>
+            <li><strong>Broadcast:</strong> the root sends a message down the tree, and each node forwards it to its children. Every node receives the message once.</li>
+            <li><strong>Convergecast:</strong> the reverse. Each leaf sends its value to its parent, and each parent combines (for example, adds or takes the maximum of) its children's values with its own before sending the result upward. The root ends up with the combined result.</li>
+          </ul>
+        </div>
 
         <h2 id="system-model">2. System Model &amp; Network Invariants</h2>
         <ul>
           <li><strong>Connected Undirected Graph:</strong> $G = (V, E)$ with $n = |V|$ nodes and $m = |E|$ edges.</li>
-          <li><strong>Designated Root:</strong> A distinguished root process $r \in V$ initiates the tree construction (often elected via algorithms like FloodMax or LCR).</li>
+          <li><strong>Designated Root:</strong> A distinguished root process $r \in V$ initiates the tree construction (often elected via algorithms like FloodMax or LCR, the Le Lann, Chang and Roberts ring election algorithm).</li>
           <li><strong>Synchronous Rounds:</strong> Execution advances in global lock-step rounds $1, 2, 3, \dots$. Messages sent in round $k$ arrive at round $k+1$.</li>
           <li><strong>Local State per Node $u$:</strong>
             <ul>
@@ -129,6 +136,19 @@
             </ul>
           </li>
         </ul>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: notation used in this section</div>
+          <ul>
+            <li><strong>$G = (V, E)$:</strong> a graph with a set of nodes $V$ and a set of edges $E$. Each edge is a link between two nodes.</li>
+            <li><strong>$\mathcal{N}(u)$:</strong> the neighbors of node $u$, the nodes it shares an edge with.</li>
+            <li><strong>Connected undirected graph:</strong> every node can reach every other node, and each edge works in both directions.</li>
+            <li><strong>Diameter $D$:</strong> the longest shortest path between any two nodes, measured in hops (links crossed).</li>
+            <li><strong>UID:</strong> a unique identifier assigned to each node, used to break ties.</li>
+            <li><strong>Lock-step rounds:</strong> every node runs in the same numbered round. A message sent in one round is delivered at the start of the next.</li>
+            <li><strong>$\text{dist}_u = \infty$:</strong> node $u$ has not been reached yet. <strong>$\text{parent}_u = \text{nil}$:</strong> the node has no parent, as is the case before it joins the tree.</li>
+          </ul>
+        </div>
 
         <div class="diagram-wrapper">
           <svg class="arch-diagram" viewBox="0 0 740 340" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
@@ -194,7 +214,7 @@
         <p>When an unvisited node $u$ ($\text{dist}_u = \infty$) receives <code>SEARCH</code> invitations from neighbors in round $k$:</p>
         <ol>
           <li>Node $u$ realizes it belongs to <strong>Layer $k$</strong> and sets $\text{dist}_u \gets k$.</li>
-          <li><strong>Parent Arbitration:</strong> If node $u$ receives <code>SEARCH</code> from multiple layer-$(k-1)$ neighbors simultaneously, it selects exactly one neighbor as its parent using a deterministic tie-breaking rule (e.g. smallest UID):
+          <li><strong>Parent Arbitration:</strong> If node $u$ receives <code>SEARCH</code> from multiple layer-$(k-1)$ neighbors simultaneously, it selects exactly one neighbor as its parent using a deterministic tie-breaking rule (e.g. smallest UID, the unique identifier of each sender):
           $$\text{parent}_u \gets \arg\min_{v \in \text{senders}} \text{UID}(v)$$
           </li>
           <li>Node $u$ sends a <code>PARENT_CONFIRM</code> message to the selected parent.</li>
@@ -212,7 +232,7 @@
           <li><strong>Leaf Identification:</strong> A node $u$ in layer $k$ discovers it is a leaf when all its non-parent neighbors reject its search token (meaning they are already in the tree or at the same layer).</li>
           <li><strong>Inward Acknowledgments:</strong> Once a leaf node confirms it has no children, it sends a <code>COMPLETED</code> convergecast token to its parent.</li>
           <li><strong>Parent Aggregation:</strong> An intermediate node waits until it has received <code>COMPLETED</code> tokens from <em>all its registered children</em>. Once all children report completion, the parent forwards <code>COMPLETED</code> to its own parent.</li>
-          <li><strong>Root Finalization:</strong> When root $r$ receives <code>COMPLETED</code> tokens from all its direct children, it knows with mathematical certainty that the entire graph is traversed. The BFS tree is fully established!</li>
+          <li><strong>Root Finalization:</strong> When root $r$ receives <code>COMPLETED</code> tokens from all its direct children, it knows that the entire graph has been traversed. The BFS tree is then fully established.</li>
         </ol>
 
         <h2 id="formal-complexity-proof">5. Complexity Analysis &amp; Optimality Bounds</h2>
@@ -238,8 +258,8 @@
         <h2 id="engineering-takeaways">7. Systems Engineering Takeaways</h2>
         <ol>
           <li><strong>Tree Overlays Tame Broadcast Storms:</strong> Flooding an arbitrary mesh graph with unconstrained messages generates $O(|E|)$ redundant packets per broadcast. Constructing a BFS tree reduces steady-state broadcast traffic to exactly $n-1$ messages.</li>
-          <li><strong>Parent Arbitration Prevents Cycles:</strong> Strict layer synchrony guarantees that cycles can never form in the parent-child graph: a node in layer $k$ only accepts parents from layer $k-1$.</li>
-          <li><strong>Convergecast Provides Clean Termination:</strong> In asynchronous or synchronous systems, never rely on arbitrary sleep timers for completion. Use leaf-to-root convergecast acknowledgments to guarantee execution correctness.</li>
+          <li><strong>Parent Arbitration Prevents Cycles:</strong> Layer synchrony guarantees that cycles can never form in the parent-child graph: a node in layer $k$ only accepts parents from layer $k-1$.</li>
+          <li><strong>Convergecast Provides Reliable Termination:</strong> In asynchronous or synchronous systems, never rely on arbitrary sleep timers for completion. Use leaf-to-root convergecast acknowledgments to guarantee execution correctness.</li>
         </ol>
       </article>
 

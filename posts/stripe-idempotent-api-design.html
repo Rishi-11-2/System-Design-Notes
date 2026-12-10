@@ -157,12 +157,12 @@
           </table>
         </div>
 
-        <p>To make non-idempotent <code>POST</code> requests behave idempotently, systems must introduce an explicit correlation identifier: the <strong>Idempotency Key</strong>.</p>
+        <p>To make non-idempotent <code>POST</code> requests behave idempotently, systems must introduce an explicit correlation identifier (an ID that links repeated requests to the same operation): the <strong>Idempotency Key</strong>.</p>
       </section>
 
       <section id="the-idempotency-key-protocol">
         <h2>3. The Idempotency-Key Protocol</h2>
-        <p>Stripe standardized the <code>Idempotency-Key</code> HTTP request header. Before dispatching a payment request, the client generates a unique UUIDv4 token and attaches it:</p>
+        <p>Stripe's API uses an <code>Idempotency-Key</code> HTTP request header. Before sending a payment request, the client generates a unique UUIDv4 token (a random 128-bit identifier) and attaches it:</p>
 
         <pre><code class="language-http">POST /v1/charges HTTP/1.1
 Host: api.stripe.com
@@ -177,28 +177,38 @@ Content-Type: application/json
 }
 </code></pre>
 
-        <p>An idempotency middleware interceptor sits at the edge of the API server, intercepting the request immediately after authentication but prior to executing any business logic or touching banking rails.</p>
+        <p>An idempotency middleware (code that runs on every request before the main handler) sits at the edge of the API server. It intercepts the request immediately after authentication, before any business logic runs or banking rails are touched.</p>
       </section>
 
       <section id="state-machine-lifecycle">
         <h2>4. Distributed State Machine &amp; Locking Workflow</h2>
-        <p>The idempotency layer operates as a finite state machine anchored by an ACID relational database (e.g., MySQL or PostgreSQL):</p>
+        <p>The idempotency layer operates as a finite state machine anchored by an ACID relational database (e.g., MySQL or PostgreSQL). ACID stands for atomicity, consistency, isolation and durability. A finite state machine is a fixed set of states (here: no record, <code>PROCESSING</code>, <code>COMPLETED</code>) with defined transitions between them.</p>
 
         <div class="mermaid">
 flowchart TD
-  Req["Client Request with<br/>Idempotency-Key"] --> Check{"Key Exists in Database?"}
-  
-  Check -- "No (First Arrival)" --> Lock["1. Atomic Insert: status = 'PROCESSING'<br/>Acquire DB Row Lock"]
-  Lock --> Exec["2. Execute Banking Charge<br/>&amp; Mutate Ledger"]
-  Exec --> Save["3. Update DB: status = 'COMPLETED'<br/>Store Response Code &amp; Body"]
-  Save --> Resp["4. Return HTTP<br/>200 OK to Client"]
+  Req["Client request<br/>with key"] --> Check{"Key in database?"}
 
-  Check -- "Yes: Status = 'COMPLETED'" --> Verify{"Payload SHA-256 Matches?"}
-  Verify -- "Yes" --> Replay["Short-Circuit Execution!<br/>Return Cached Response Body<br/>Header: Idempotent-Replay: true"]
-  Verify -- "No (Mismatch)" --> Error["HTTP 400 Bad Request:<br/>Key reused with different parameters"]
+  Check -- "No (first)" --> Lock["1. Insert as PROCESSING<br/>take row lock"]
+  Lock --> Exec["2. Charge and<br/>update ledger"]
+  Exec --> Save["3. Set COMPLETED<br/>store response"]
+  Save --> Resp["4. Return 200 OK"]
 
-  Check -- "Yes: Status = 'PROCESSING'" --> Concurrent{"Concurrent Retry<br/>in-flight?"}
-  Concurrent --> Wait["Block / Poll on DB Lock<br/>or Return HTTP 409 Conflict"]
+  Check -- "Yes: COMPLETED" --> Verify{"Hash matches?"}
+  Verify -- "Yes" --> Replay["Replay stored<br/>response"]
+  Verify -- "No" --> Error["HTTP 400<br/>key reused"]
+
+  Check -- "Yes: PROCESSING" --> Concurrent{"Still in flight?"}
+  Concurrent --> Wait["Wait on lock<br/>or HTTP 409"]
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the states in this workflow</div>
+          <ul>
+            <li><strong>PROCESSING:</strong> the first request has inserted the key and is running the charge. Other requests with the same key must wait or be refused.</li>
+            <li><strong>COMPLETED:</strong> the charge is done and its response is stored. Any retry gets that stored response back.</li>
+            <li><strong>Row lock:</strong> a database lock on one row. Other transactions that need the row wait until the lock is released.</li>
+            <li><strong>HTTP 409 Conflict:</strong> the server's reply when the request clashes with the current state of the resource. Here it means the earlier attempt is still in progress.</li>
+            <li><strong>Idempotent-Replay header:</strong> a response header that tells the client this reply was replayed from a stored result, not newly executed.</li>
+          </ul>
         </div>
       </section>
 
@@ -206,7 +216,7 @@ flowchart TD
         <h2>5. SHA-256 Payload Hashing &amp; Mismatch Detection</h2>
         <p>A critical vulnerability in naive idempotency implementations is <strong>key collision / accidental reuse</strong>. What happens if a buggy client uses the same key <code>"checkout-step-1"</code> for two completely different payments (e.g., <code>$10.00</code> for User A, and <code>$500.00</code> for User B)?</p>
 
-        <p>If the server naively replayed the first cached response, User B would receive an invalid receipt, and the <code>$500</code> payment would never process. To prevent this, Stripe computes a cryptographic <strong>SHA-256 hash of the normalized request body and URI path</strong>:</p>
+        <p>If the server naively replayed the first cached response, User B would receive an invalid receipt, and the <code>$500</code> payment would never process. To prevent this, Stripe computes a cryptographic <strong>SHA-256 hash of the normalized request body and URI path</strong>. SHA-256 is a hash function that produces a 256-bit fingerprint of its input, and any change to the input changes the fingerprint. "Normalized" means the body is serialized in a canonical form (for example, with keys sorted) so that equal payloads always produce identical bytes:</p>
 
         $$H_{\text{req}} = \text{SHA256}(\text{Method} \parallel \text{Path} \parallel \text{CanonicalJSON}(\text{Body}))$$
 
@@ -219,22 +229,22 @@ flowchart TD
 
       <section id="handling-concurrency-failures">
         <h2>6. Handling Concurrency Races &amp; Zombie Locks</h2>
-        <p>High-concurrency systems must handle race conditions when two identical retries arrive within milliseconds of each other:</p>
+        <p>High-concurrency systems must handle race conditions, where two identical retries arrive within milliseconds of each other and both try to run the charge:</p>
 
         <h3>1. Atomic Insertion via Unique Constraints</h3>
         <p>Concurrent worker threads attempt to insert the key simultaneously. The database enforces uniqueness on <code>(user_id, idempotency_key)</code>. One thread wins and obtains the lock; the losing thread catches the duplicate key exception and transitions to waiting or polling mode.</p>
 
         <h3>2. Zombie Lock Recovery</h3>
-        <p>What happens if the server crashes (e.g., kernel panic, OOM killer) after setting <code>status = 'PROCESSING'</code> but before updating it to <code>'COMPLETED'</code>?</p>
+        <p>What happens if the server crashes (e.g., a kernel panic, which is a fatal operating-system crash, or the OOM killer, which stops processes that use too much memory) after setting <code>status = 'PROCESSING'</code> but before updating it to <code>'COMPLETED'</code>? The lock would stay held forever, so the system needs a way to recover it. A zombie lock is a lock whose owner has died.</p>
 
         <div class="note-box">
-          <strong>Heartbeating &amp; Lock Leases:</strong> The row records a <code>locked_at</code> timestamp. If a subsequent retry observes a row stuck in <code>'PROCESSING'</code> for longer than a threshold (e.g., 90 seconds), the lock is classified as a zombie. The recovery handler queries upstream banking rails with a deterministic transfer reference to verify if the charge was processed upstream before releasing or re-acquiring the lock.
+          <strong>Heartbeating &amp; Lock Leases:</strong> A lease is a lock that expires unless its holder renews it. Heartbeating means the holder periodically renews the lease to show it is alive. The row records a <code>locked_at</code> timestamp. If a subsequent retry observes a row stuck in <code>'PROCESSING'</code> for longer than a threshold (e.g., 90 seconds), the lock is classified as a zombie. The recovery handler queries upstream banking rails with a deterministic transfer reference to verify if the charge was processed upstream before releasing or re-acquiring the lock.
         </div>
       </section>
 
       <section id="production-implementation">
         <h2>7. Production Python &amp; SQL Implementation</h2>
-        <p>Below is a production-grade implementation of an idempotency middleware layer utilizing PostgreSQL with row-level locks:</p>
+        <p>Below is a simplified implementation of an idempotency middleware layer that uses PostgreSQL with row-level locks (a lock on one row, so other transactions wait for it):</p>
 
         <div class="code-wrapper">
           <div class="code-header">
@@ -317,8 +327,8 @@ class IdempotencyMiddleware:
         <div class="note-box">
           <ul>
             <li><strong>Client-Generated Keys Solve Network Ambiguity:</strong> Because clients generate the idempotency key prior to dispatch, retries carry identical tokens regardless of TCP timeouts.</li>
-            <li><strong>Atomic Locks Prevent Double Execution:</strong> Relational unique constraints on <code>(account_id, idempotency_key)</code> guarantee that only one concurrent worker thread enters the mutating execution block.</li>
-            <li><strong>Cryptographic Hashes Prevent Key Collisions:</strong> SHA-256 verification of request parameters guarantees that accidental key reuses are caught and rejected before causing financial corruption.</li>
+            <li><strong>Atomic Locks Prevent Double Execution:</strong> Relational unique constraints on <code>(account_id, idempotency_key)</code> ensure that only one concurrent worker thread enters the mutating execution block.</li>
+            <li><strong>Cryptographic Hashes Prevent Key Collisions:</strong> SHA-256 verification of request parameters ensures that accidental key reuses are caught and rejected before they cause financial errors.</li>
             <li><strong>Short-Circuiting Protects Banking Rails:</strong> Replaying stored responses directly from database records ensures downstream payment processors are never invoked twice.</li>
           </ul>
         </div>

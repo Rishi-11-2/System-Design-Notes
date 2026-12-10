@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Airbnb Himeji: Centralized Zanzibar-Inspired Authorization at Scale — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Airbnb's Himeji: centralized graph-based authorization, Zanzibar-inspired relation tuples, sub-10ms permission evaluations, and eliminating microservice auth sprawl.">
+  <meta name="description" content="Technical explanation of Airbnb's Himeji: centralized graph-based authorization, Zanzibar-inspired relation tuples, sub-10ms permission evaluations, and eliminating microservice auth sprawl.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -74,14 +74,14 @@
         </div>
         <h1>Airbnb Himeji: Centralized Zanzibar-Inspired Authorization at Scale</h1>
         <p class="lead-text">
-          Decentralized authorization logic scattered across hundreds of microservices is a catastrophic security liability. Discover how Airbnb engineered Himeji—a centralized, high-throughput authorization platform inspired by Google Zanzibar—evaluating complex transitive relational access control in under 10 milliseconds across billions of daily RPCs.
+          Authorization logic scattered across hundreds of microservices is a serious security risk. This article explains how Airbnb built Himeji, a centralized, high-throughput authorization platform inspired by Google Zanzibar. Himeji evaluates complex, transitive (multi-step) relational access rules in under 10 milliseconds, across billions of daily RPCs (remote procedure calls between services).
         </p>
       </header>
 
       <section id="auth-sprawl">
         <h2>1. The Authorization Sprawl Problem</h2>
         <p>
-          In a complex multi-sided marketplace like Airbnb, access control is inherently relational:
+          In a complex multi-sided marketplace like Airbnb, access control is inherently relational. The answer depends on how people and objects are linked to each other, such as a user who is the host of a listing:
         </p>
         <div class="note-box">
           <ul>
@@ -115,6 +115,7 @@
             <li><code>reservation:500#parent_listing@listing:101</code> (Reservation 500 belongs to listing 101)</li>
             <li><code>reservation:500#can_view@listing:101#host</code> (Any host of listing 101 can view reservation 500)</li>
           </ul>
+          <p>Read each tuple as <em>object # relation @ user</em>. The tuple states that the user, or group of users, holds that relation to the object. A <em>UserSet</em> is such a group, for example all hosts of listing 101 in the last example.</p>
         </div>
       </section>
 
@@ -145,17 +146,28 @@
                                     │ Change Data Capture (Debezium)
                                     ▼
                        [ Kafka Cache Invalidator ]</div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the components in the diagram</div>
+          <ul>
+            <li><strong>gRPC:</strong> a remote procedure call framework, where a client calls a function on a server over the network.</li>
+            <li><strong>L1 and L2 caches:</strong> L1 is memory inside each Himeji process. L2 is a shared cache that all instances can read.</li>
+            <li><strong>Caffeine:</strong> a Java in-memory cache library. LRU (least recently used) eviction removes the entries that were used longest ago, and TTL (time to live) expires each entry after a set time.</li>
+            <li><strong>Source of truth:</strong> the store that holds the authoritative copy of the data. Caches hold copies that can go stale.</li>
+            <li><strong>Change data capture (CDC) and Debezium:</strong> CDC reads each committed change from the database's own log. Debezium does this for MySQL by reading its binary log (binlog) and publishing each change.</li>
+            <li><strong>Kafka:</strong> a distributed event log. Consumers read the change events from it.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="graph-traversal">
         <h2>4. Recursive Graph Traversal &amp; BFS</h2>
         <p>
-          When an application service dispatches a <code>Check(user:X, can_edit, listing:101)</code> query, Himeji translates permission evaluation into a directed graph reachability search:
+          When an application service dispatches a <code>Check(user:X, can_edit, listing:101)</code> query, Himeji treats permission evaluation as a search over a directed graph. The question is whether a chain of relation edges connects the object to the user:
         </p>
         <ol>
           <li><strong>Direct Edge Lookup:</strong> Himeji queries whether the direct tuple <code>listing:101#can_edit@user:X</code> exists. If found, returns <code>ALLOW</code> immediately.</li>
           <li><strong>Rule Expansion:</strong> The schema indicates that <code>can_edit</code> is satisfied by either <code>host</code> or <code>property_manager#admin</code>.</li>
-          <li><strong>Breadth-First Search (BFS):</strong> Himeji traverses outward along relation edges. To prevent infinite loops caused by accidental administrative cycles, the search incorporates a visited-set bitmask and a strict traversal depth cap (e.g., max 6 hops).</li>
+          <li><strong>Breadth-First Search (BFS):</strong> Himeji traverses outward along relation edges one layer at a time, checking the closest relations first. A cycle is a loop, such as group A containing group B which contains group A. To prevent infinite loops caused by accidental administrative cycles, the search keeps a visited set (a record of nodes already checked, stored as a bitmask) and applies a traversal depth cap (e.g., max 6 hops).</li>
         </ol>
       </section>
 
@@ -167,25 +179,25 @@
         <ul>
           <li><strong>L1 In-Process Cache:</strong> Local memory cache inside each Himeji instance holding frequently checked permissions (e.g., active host IDs). Resolves checks in under 0.2ms.</li>
           <li><strong>L2 Distributed Cache:</strong> A clustered Redis layer storing pre-evaluated permission graphs and hot tuple lists.</li>
-          <li><strong>CDC Invalidation Pipeline:</strong> When a user adds a co-host, MySQL writes the new tuple. Debezium captures the binlog mutation and publishes an event to Kafka. Dedicated cache invalidation workers evict affected Redis keys within 50 milliseconds.</li>
+          <li><strong>CDC Invalidation Pipeline:</strong> When a user adds a co-host, MySQL writes the new tuple. Debezium captures the binlog change and publishes an event to Kafka. Cache invalidation workers (workers that delete stale cached values) then evict affected Redis keys within 50 milliseconds.</li>
         </ul>
       </section>
 
       <section id="latency-sla">
         <h2>6. Sub-10ms Latency Optimizations</h2>
         <p>
-          To maintain strict sub-10ms p99 SLAs on auth checks:
+          The target is a sub-10ms p99 latency on auth checks. That means 99% of checks must finish within 10 milliseconds. Two techniques help:
         </p>
         <ul>
-          <li><strong>Consistent Hashing by Object:</strong> Queries for the same listing or reservation deterministically route to the same Himeji service instances, maximizing L1 cache hit rates (>98%).</li>
-          <li><strong>Parallel Sub-Graph Fanout:</strong> Independent branches of the relation schema (e.g., checking if user is host vs. checking if user is co-host) are evaluated concurrently using Go/Java thread pools, returning as soon as any branch yields <code>ALLOW</code>.</li>
+          <li><strong>Consistent Hashing by Object:</strong> Queries for the same listing or reservation deterministically route to the same Himeji service instances. Each object ID maps to a fixed instance, so repeated checks for it hit the same warm L1 cache, which keeps the L1 hit rate high (&gt;98%).</li>
+          <li><strong>Parallel Sub-Graph Fanout</strong> (splitting one check into several sub-checks that run at the same time): Independent branches of the relation schema (e.g., checking if user is host vs. checking if user is co-host) are evaluated concurrently using Go/Java thread pools, returning as soon as any branch yields <code>ALLOW</code>.</li>
         </ul>
       </section>
 
       <section id="fail-closed">
         <h2>7. Fail-Closed vs. Fail-Open Semantics</h2>
         <p>
-          When network partitions or downstream database stalls occur, authorization systems face a profound engineering trade-off:
+          When network partitions or downstream database stalls occur, authorization systems face a difficult trade-off. A fail-closed system denies the request when it cannot reach a decision. A fail-open system allows the request in that case.
         </p>
         <table>
           <thead>
@@ -199,7 +211,7 @@
             <tr>
               <td><strong>Mutating / Financial Actions</strong></td>
               <td><strong>Fail-Closed (Deny)</strong></td>
-              <td>Payout modifications, listing deletions, or refund requests are strictly rejected if Himeji times out. Safety takes precedence over availability.</td>
+              <td>Payout modifications, listing deletions, or refund requests are rejected if Himeji times out. Safety takes precedence over availability.</td>
             </tr>
             <tr>
               <td><strong>Public Read Views</strong></td>
