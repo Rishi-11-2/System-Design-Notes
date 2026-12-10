@@ -96,9 +96,9 @@
 
       <section id="scale-and-the-json-tax">
         <h2>1. Scale &amp; The "JSON Tax"</h2>
-        <p>LinkedIn operates one of the world's largest service-oriented architectures, encompassing thousands of microservices and over <strong>50,000 distinct API endpoints</strong>. At this hyperscale, millions of remote procedure calls (RPCs) traverse internal data center fabrics every second. For years, the default wire serialization protocol connecting these services via LinkedIn's open-source REST framework, <strong>Rest.li</strong>, was JSON.</p>
+        <p>LinkedIn operates one of the world's largest service-oriented architectures, encompassing thousands of microservices and over <strong>50,000 distinct API endpoints</strong>. At this scale, millions of remote procedure calls (RPCs, where one service calls a function on another over the network) cross internal data center networks every second. For years, the default wire serialization format (the byte layout used to send data between services) for these calls was JSON. The calls used LinkedIn's open-source REST framework, <strong>Rest.li</strong>.</p>
 
-        <p>While JSON provided human readability and seamless integration, it imposed an increasingly crippling penalty known as the <strong>"JSON Tax"</strong>. As deep call graphs emerged—where a single user request to LinkedIn's feed or search page triggered hundreds of fan-out down-stream RPCs—serialization and parsing overhead began to dominate end-to-end service latency.</p>
+        <p>JSON is easy for people to read and works with almost any language. However, it carries a cost that LinkedIn called the <strong>"JSON Tax"</strong>. A single user request to the feed or search page can trigger hundreds of downstream RPCs, a pattern called fan-out. Each hop has to serialize (encode) and parse (decode) its data, and that overhead began to dominate end-to-end latency (the total time from request to response).</p>
       </section>
 
       <section id="why-json-chokes-microservices">
@@ -107,14 +107,14 @@
 
         <ul>
           <li><strong>Textual Key Verbosity:</strong> In JSON, field names are transmitted as literal UTF-8 strings in every single message. In an entity like <code>{"memberProfileId": 9847291, "headlineSummary": "..."}</code>, the string metadata frequently consumes 50% to 75% of total payload bytes.</li>
-          <li><strong>Expensive Lexical Parsing &amp; String Allocations:</strong> A JSON parser (such as Jackson or Gson) must scan every byte sequentially, detect quotes, escape characters, allocate JVM <code>java.lang.String</code> objects on the heap, and convert ASCII digit sequences into machine integers. At high QPS, this triggers massive JVM Garbage Collection (GC) pressure and CPU cache thrashing.</li>
+          <li><strong>Expensive Lexical Parsing &amp; String Allocations:</strong> A JSON parser (such as Jackson or Gson) must scan every byte in order, detect quotes and escape characters, create Java <code>java.lang.String</code> objects on the heap (the JVM, or Java Virtual Machine, memory area for objects), and convert digit characters into integers. At high queries per second (QPS), this causes heavy garbage collection (GC) work, where the JVM pauses to reclaim unused memory, and CPU cache thrashing (frequent loss of data from fast CPU memory).</li>
           <li><strong>Absence of Field Skipping:</strong> To read a single routing field or member ID, an intermediate service or API gateway must parse the entire document tree into memory. It cannot jump directly to a known offset.</li>
         </ul>
       </section>
 
       <section id="protobuf-binary-mechanics">
         <h2>3. Protocol Buffers Binary Wire Format</h2>
-        <p>To eliminate this serialization tax, LinkedIn re-engineered Rest.li to support Google's <strong>Protocol Buffers (Protobuf)</strong> as a first-class binary wire format. Protobuf discards text keys entirely, replacing them with compact binary field tags and length-delimited byte arrays.</p>
+        <p>To remove this serialization cost, LinkedIn changed Rest.li to support Google's <strong>Protocol Buffers (Protobuf)</strong> as a built-in binary wire format. Protobuf is a schema-based format: the field names live in a shared <code>.proto</code> schema file, not in each message. Each message instead carries a small binary tag for every field, followed by its value. Variable-size values are prefixed with their length.</p>
 
         <h3>Key-Tag Encoding Formula</h3>
         <p>In the Protobuf wire format, every field is identified by a binary header combining its schema field number and wire type:</p>
@@ -157,20 +157,20 @@
         </div>
 
         <h3>Variable-Byte (Varint) Bit Manipulation</h3>
-        <p>Varints encode arbitrary-precision integers using one or more bytes. The Most Significant Bit (MSB) of each byte serves as a <strong>continuation bit</strong> (1 = more bytes follow, 0 = final byte). The remaining 7 bits store the two's-complement data in little-endian order:</p>
+        <p>A varint (variable-length integer) stores an unsigned integer in one or more bytes. Small numbers take one byte and large numbers take more. The Most Significant Bit (MSB, the top bit of each byte) is a <strong>continuation bit</strong>: 1 means more bytes follow, and 0 marks the final byte. The other 7 bits of each byte hold the value, with the lowest group of 7 bits first (little-endian order):</p>
 
         $$\text{Value } 300_{10} = 00000001 \; 00101100_2 \quad\Longrightarrow\quad \underbrace{10101100}_{\text{Byte 1 (0xAC)}} \;\; \underbrace{00000010}_{\text{Byte 2 (0x02)}}$$
 
-        <p>For signed integers, standard varints would encode negative numbers using 10 bytes (due to sign extension). Protobuf uses <strong>ZigZag encoding</strong> to fold negative numbers into positive space:</p>
+        <p>Negative numbers are a problem for plain varints. A negative int32 is sign-extended to 64 bits, so it always takes the full 10 bytes. For signed fields that are often small and negative, Protobuf uses <strong>ZigZag encoding</strong>, which interleaves positive and negative values so that small magnitudes become small unsigned numbers:</p>
 
         $$Z(n) = (n \ll 1) \oplus (n \gg 31)$$
 
-        <p>This maps small negative numbers like $-1 \mapsto 1, -2 \mapsto 3, 1 \mapsto 2$, ensuring compact 1-byte wire representations.</p>
+        <p>Here $\ll$ is a left bit shift, $\gg$ is an arithmetic right shift, and $\oplus$ is bitwise XOR. The formula maps $-1 \mapsto 1$, $1 \mapsto 2$, $-2 \mapsto 3$, so small negative numbers also fit in one byte.</p>
       </section>
 
       <section id="restli-framework-architecture">
         <h2>4. Rest.li Architectural Integration</h2>
-        <p>LinkedIn did not discard Rest.li's rich ecosystem of schemas, type safety, and REST semantics. Instead, they decoupled Rest.li's data model (Pegasus Data Schemas, <code>.pdsc</code>) from wire representation, creating a dual-format serialization engine.</p>
+        <p>LinkedIn did not discard Rest.li's schemas, type safety, and REST semantics. Instead, they separated Rest.li's data model (Pegasus Data Schemas, <code>.pdsc</code> files, which describe the data types) from the wire format. The result is one serialization engine that can produce either JSON or Protobuf.</p>
 
         <div class="mermaid">
 flowchart TD
@@ -191,18 +191,18 @@ flowchart TD
   end
         </div>
 
-        <p>By standardizing on HTTP content negotiation (<code>Content-Type: application/x-protobuf</code>), services dynamically negotiate binary serialization while preserving complete fallback to JSON for external browser clients or legacy services.</p>
+        <p>The services use HTTP content negotiation, where the client and server agree on a format through HTTP headers such as <code>Content-Type</code> (the format of the body being sent) and <code>Accept</code> (the formats the client can read). Services that support Protobuf use it, and JSON remains available for external browser clients and legacy services.</p>
       </section>
 
       <section id="field-skipping-zerocopy">
         <h2>5. O(1) Field Skipping &amp; Zero-Copy Netty Buffers</h2>
-        <p>A critical architectural breakthrough in LinkedIn's Protobuf adoption was <strong>Field Skipping</strong>. Because wire type <code>2</code> (Length-delimited) explicitly encodes the length of nested strings or sub-messages as a varint before the payload:</p>
+        <p>A key benefit of LinkedIn's Protobuf adoption was <strong>Field Skipping</strong>. A field with wire type <code>2</code> (Length-delimited) stores the length of its nested string or sub-message as a varint before the payload. A reader that does not need the field can skip the payload by length, without parsing it:</p>
 
         <div class="callout">
           <code>[Tag: Field 4, WireType 2] [Length: 1048 bytes] [Payload: 1048 bytes of member profile]</code>
         </div>
 
-        <p>An intermediate router or downstream consumer that only cares about Field 1 (e.g., <code>tenantId</code>) reads Field 1, encounters the tag for Field 4, reads the length prefix (1048), and immediately advances the Netty <code>ByteBuf</code> reader index:</p>
+        <p>An intermediate router or downstream consumer that only cares about Field 1 (e.g., <code>tenantId</code>) reads Field 1, then reaches the tag for Field 4. It reads the length prefix (1048) and moves the reader position of the Netty <code>ByteBuf</code> (Netty is a Java networking library, and a ByteBuf is its byte buffer) forward by 1048 bytes:</p>
 
         <pre><code class="language-java">// Zero-copy field skipping in Netty ByteBuf
 public void skipLengthDelimitedField(ByteBuf in) {
@@ -212,12 +212,12 @@ public void skipLengthDelimitedField(ByteBuf in) {
 }
 </code></pre>
 
-        <p>This eliminates JVM memory allocations completely, allowing edge proxies and mesh routers to process multi-megabyte payloads in microsecond time.</p>
+        <p>Because the skipped bytes are never copied or turned into objects, the router allocates no new JVM memory for them. This lets edge proxies and mesh routers handle multi-megabyte payloads in microseconds. "Zero-copy" means the data is not duplicated in memory on the way through.</p>
       </section>
 
       <section id="production-migration-protocol">
-        <h2>6. Seamless Dual-Protocol Rollout Protocol</h2>
-        <p>Migrating 50,000 live microservice endpoints cannot be performed with a big-bang restart. LinkedIn implemented a phased Canary negotiation protocol:</p>
+        <h2>6. Dual-Protocol Rollout Protocol</h2>
+        <p>Migrating 50,000 live microservice endpoints cannot be done with a big-bang restart (switching everything at once). LinkedIn used a phased canary rollout (a small group goes first, and the rest follow once it is proven safe), with the two formats negotiated at each step:</p>
 
         <ol>
           <li><strong>Phase 1 (Server Capability Upgrade):</strong> Upstream servers are upgraded with the dual-format Rest.li engine. They continue accepting JSON, but register Protobuf decoding capabilities.</li>
@@ -233,7 +233,7 @@ public void skipLengthDelimitedField(ByteBuf in) {
 
       <section id="empirical-results">
         <h2>7. Empirical Latency &amp; CPU Benchmarks</h2>
-        <p>Across production clusters, the transition from JSON to Protocol Buffers yielded transformative infrastructure gains:</p>
+        <p>Across production clusters, the move from JSON to Protocol Buffers gave the following results. p95 means 95% of RPCs finished within that time, and p99 means 99% did. The p99 value shows the slowest 1% of calls, which users notice most.</p>
 
         <div class="comparison-table">
           <table>
@@ -267,7 +267,7 @@ public void skipLengthDelimitedField(ByteBuf in) {
               <tr>
                 <td><strong>Server CPU Utilization</strong></td>
                 <td>68% (Heavy GC churn)</td>
-                <td><strong>43% (Clean heap)</strong></td>
+                <td><strong>43% (less GC churn)</strong></td>
                 <td><span class="badge badge-success">36.7% CPU Saved</span></td>
               </tr>
             </tbody>
@@ -279,10 +279,10 @@ public void skipLengthDelimitedField(ByteBuf in) {
         <h2>8. Key Architectural Takeaways</h2>
         <div class="note-box">
           <ul>
-            <li><strong>Text Formats Do Not Scale Across Deep Topologies:</strong> While JSON is ideal for public client-facing edges, using textual serialization across multi-tier microservice fan-outs imposes severe CPU and latency taxes.</li>
-            <li><strong>Varints and Tag Encodings Eliminate Overhead:</strong> Replacing string keys with small integer field numbers shrinks wire payloads by over 60%, drastically reducing cross-switch network congestion.</li>
-            <li><strong>O(1) Field Skipping Saves Millions in Compute:</strong> Length-delimited binary schemas allow gateways and proxies to bypass nested records without deserializing memory.</li>
-            <li><strong>Dynamic Content Negotiation Enables Zero-Downtime Migration:</strong> By abstracting serialization behind Rest.li and leveraging HTTP content negotiation, LinkedIn migrated 50,000 endpoints with zero customer downtime.</li>
+            <li><strong>Text Formats Do Not Scale Across Deep Topologies:</strong> JSON suits public client-facing edges well, but using text serialization across multi-tier microservice fan-outs adds heavy CPU and latency costs.</li>
+            <li><strong>Varints and Tag Encodings Reduce Overhead:</strong> Replacing string keys with small integer field numbers shrinks wire payloads by over 60%, which reduces network traffic between services.</li>
+            <li><strong>O(1) Field Skipping Saves Compute:</strong> Length-delimited binary schemas allow gateways and proxies to skip nested records without parsing them.</li>
+            <li><strong>Content Negotiation Enables Zero-Downtime Migration:</strong> By hiding serialization behind Rest.li and using HTTP content negotiation, LinkedIn migrated 50,000 endpoints with zero customer downtime.</li>
           </ul>
         </div>
       </section>
@@ -297,7 +297,7 @@ public void skipLengthDelimitedField(ByteBuf in) {
         <li><a href="#protobuf-binary-mechanics">3. Protocol Buffers Binary Wire Format</a></li>
         <li><a href="#restli-framework-architecture">4. Rest.li Architectural Integration</a></li>
         <li><a href="#field-skipping-zerocopy">5. O(1) Field Skipping &amp; Zero-Copy Netty Buffers</a></li>
-        <li><a href="#production-migration-protocol">6. Seamless Dual-Protocol Rollout Protocol</a></li>
+        <li><a href="#production-migration-protocol">6. Dual-Protocol Rollout Protocol</a></li>
         <li><a href="#empirical-results">7. Empirical Latency &amp; CPU Benchmarks</a></li>
         <li><a href="#architectural-takeaways">8. Key Architectural Takeaways</a></li>
       </ul>

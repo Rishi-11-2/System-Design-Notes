@@ -119,8 +119,8 @@ SELECT COUNT(*) + 1 AS rank FROM user_scores WHERE score > (
 
         <h3>The Architectural Breakdown</h3>
         <ul>
-          <li><strong>B-Tree Index Contention &amp; Page Splits:</strong> At 100,000 updates/sec, continuous writes to the <code>score</code> column mutate the B-Tree index concurrently. This triggers heavy write amplification, page splitting, lock contention, and buffer pool churn.</li>
-          <li><strong>$O(N)$ Rank Queries:</strong> Computing a user's exact rank via <code>COUNT(*) WHERE score > X</code> forces the database engine to traverse all preceding index leaf pages or perform index range scans. For a player ranked at position 500,000 in a 10-million player table, the query scans half a million index tuples, causing database CPU spikes and multi-second latencies.</li>
+          <li><strong>B-Tree Index Contention &amp; Page Splits:</strong> A B-Tree is the sorted index structure most relational databases use. At 100,000 updates/sec, continuous writes to the <code>score</code> column change the B-Tree concurrently. Each change can rewrite index pages, split full pages into two, and wait on locks. The result is heavy write amplification (one logical write becomes many physical page writes), lock contention, and buffer pool churn (cached pages are constantly evicted and reloaded).</li>
+          <li><strong>$O(N)$ Rank Queries:</strong> Computing a user's exact rank via <code>COUNT(*) WHERE score > X</code> makes the database count every player with a higher score. $O(N)$ means the work grows in proportion to the number of rows. For a player ranked at position 500,000 in a 10-million player table, the query scans half a million index entries, causing database CPU spikes and multi-second latencies.</li>
         </ul>
       </section>
 
@@ -172,12 +172,17 @@ SELECT COUNT(*) + 1 AS rank FROM user_scores WHERE score > (
         <h2>3. Under the Hood: SkipList &amp; Span Array Mechanics</h2>
         <p>Redis implements a Sorted Set using a combination of a <strong>dict (Hash Table)</strong> and a custom <strong>zskiplist (Skip List)</strong>. The hash table provides $O(1)$ lookups from member string to score, while the SkipList provides $O(\log N)$ range and ordering operations.</p>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: how a skip list works</div>
+          <p>A skip list is a sorted linked list with extra "express lanes". The bottom level (Level 1) links every element in order. Higher levels link only some of the elements, so a search can jump far ahead and then drop down a level. Each element picks its number of levels at random, with each extra level kept with probability $p$ (here 0.25). On average this gives the search speed of a balanced tree with much simpler insert and delete code.</p>
+        </div>
+
         <h3>Why SkipList Instead of Red-Black / AVL Trees?</h3>
         <p>William Pugh invented the Skip List in 1989 as a probabilistic alternative to balanced binary search trees. Salvatore Sanfilippo chose SkipLists for Redis because:</p>
         <ol>
           <li>SkipLists are memory-efficient and structurally simpler to implement than self-balancing trees.</li>
-          <li>Range queries (e.g., <code>ZRANGEBYSCORE</code>) are trivial: find the start node in $O(\log N)$ and follow the Level 1 forward pointers sequentially.</li>
-          <li>Crucially, SkipLists can be augmented with <strong>node spans</strong> to compute exact ranks in $O(\log N)$ time.</li>
+          <li>Range queries (e.g., <code>ZRANGEBYSCORE</code>) are simple: find the start node in $O(\log N)$ and follow the Level 1 forward pointers in order.</li>
+          <li>Importantly, SkipLists can be augmented with <strong>node spans</strong> (the count of bottom-level elements that each pointer skips) to compute exact ranks in $O(\log N)$ time.</li>
         </ol>
 
         <div class="mermaid">
@@ -230,7 +235,7 @@ typedef struct zskiplistNode {
 
       <section id="ingestion-pipeline">
         <h2>4. High-Throughput Write Ingestion via Kafka</h2>
-        <p>While a single Redis instance can execute 100k+ operations per second, large global games experience massive write spikes during live tournaments (millions of game-over events per second). Hitting Redis directly with individual network round-trips saturates the single-threaded Redis event loop.</p>
+        <p>While a single Redis instance can execute 100k+ operations per second, large global games see large write spikes during live tournaments (millions of game-over events per second). Sending each update to Redis as its own network request means one round trip per update, which saturates the single-threaded Redis event loop. The fix is to buffer events in <strong>Apache Kafka</strong>, a distributed log system that stores events durably and lets many consumers read them. Workers then write to Redis in bulk.</p>
 
         <div class="mermaid">
 flowchart TD
@@ -256,15 +261,15 @@ flowchart TD
   W2 -->|Pipeline ZADD| R2
         </div>
 
-        <p>Stateless ingestion workers consume from Kafka in micro-batches (e.g., 500 events or 10ms window), deduplicate updates for the same player, and flush commands to Redis using <strong>Redis Pipelining</strong>. Pipelining executes hundreds of <code>ZADD</code> commands within a single TCP packet, amortizing system call and context-switching overhead.</p>
+        <p>Stateless ingestion workers (workers that keep no data between requests) consume from Kafka in micro-batches (e.g., 500 events or a 10ms window). They deduplicate updates for the same player, so only the latest score is kept. Then they flush the commands to Redis using <strong>Redis Pipelining</strong>, which sends many commands before waiting for any replies. Pipelining sends hundreds of <code>ZADD</code> commands in a few large writes instead of one network round trip each. This spreads the cost of system calls and context switches over many commands.</p>
       </section>
 
       <section id="horizontal-sharding">
         <h2>5. Horizontal Sharding: Range vs Hash Partitioning</h2>
-        <p>When dataset size exceeds a single node's RAM, or when network interface throughput saturates, the leaderboard must be sharded across multiple nodes. Two sharding strategies exist:</p>
+        <p>When the dataset is larger than one node's RAM, or when network throughput saturates one node, the leaderboard must be split (sharded) across multiple nodes. Two sharding strategies exist:</p>
 
         <h3>A. Hash Partitioning (Redis Cluster)</h3>
-        <p>Members are hashed to shards via $\text{hash}(userId) \pmod M$. While this balances write throughput perfectly, <strong>global ranking is broken</strong>. To find the global top 100, the application must query every single shard and perform an external $k$-way merge sort. Worse, computing a player's global rank requires querying all shards for their relative position ($O(M \log N)$), which is latency-prohibitive.</p>
+        <p>Members are hashed to shards via $\text{hash}(userId) \pmod M$. While this spreads writes evenly across shards, <strong>global ranking is broken</strong>. Each shard only knows its own players, so to find the global top 100 the application must ask every shard for its top players and then perform a $k$-way merge (combine $k$ already-sorted lists into one sorted list). Worse, computing a player's global rank requires asking all shards for their relative position ($O(M \log N)$ work for $M$ shards), which is too slow for a live query.</p>
 
         <h3>B. Score-Range Partitioning (Hierarchical Bucketing)</h3>
         <p>Data is partitioned by fixed score ranges across distinct Redis instances:</p>
@@ -275,25 +280,25 @@ flowchart TD
           <li>Shard 4: Scores $0 - 1,000$ (Bronze Tier)</li>
         </ul>
 
-        <p>Each shard maintains its local ZSET plus a shared atomic counter recording its total member count ($C_k$). A player's global rank in Shard $k$ is computed instantly:</p>
+        <p>Each shard maintains its local ZSET plus a counter recording its total member count ($C_k$). Shard 1 holds the highest scores, so every player in a higher-numbered shard has all the players in lower-numbered shards ahead of them. A player's global rank is therefore the number of players in the shards above, plus the player's local rank inside their own shard (local ranks start at 1):</p>
 
-        $$\text{GlobalRank}(u) = 1 + \left( \sum_{j > k} C_j \right) + \text{LocalRank}_k(u)$$
+        $$\text{GlobalRank}(u) = \left( \sum_{j \lt k} C_j \right) + \text{LocalRank}_k(u)$$
 
         <p>Fetching the Top 100 players only ever touches Shard 1, isolating query traffic from the vast majority of lower-tier players.</p>
       </section>
 
       <section id="read-scaling-caching">
         <h2>6. Read Path Scaling &amp; Local Edge Caching</h2>
-        <p>Leaderboard access patterns are overwhelmingly read-heavy: for every 1 player score update, hundreds of players refresh the leaderboard. Querying Redis for identical Top-100 lists wastes socket buffers.</p>
+        <p>Leaderboard access is overwhelmingly read-heavy: for every 1 player score update, hundreds of players refresh the leaderboard. Sending a Redis query for the same Top-100 list to every viewer repeats identical work and uses network and socket capacity for no gain.</p>
 
         <div class="note-box">
-          <strong>The Top-100 Cache Strategy:</strong> The global Top-100 list does not require millisecond-perfect consistency. A background worker refreshes an in-memory cache at the API Gateway or CDN edge every <strong>2.0 seconds</strong>. 99.8% of leaderboard read requests are served directly from API Gateway RAM in sub-millisecond time.
+          <strong>The Top-100 Cache Strategy:</strong> The global Top-100 list does not require millisecond-perfect consistency. A background worker refreshes an in-memory cache at the API Gateway or at a CDN (content delivery network, a set of edge servers close to users) every <strong>2.0 seconds</strong>. 99.8% of leaderboard read requests are served directly from API Gateway RAM in sub-millisecond time.
         </div>
       </section>
 
       <section id="production-implementation">
         <h2>7. Production Python &amp; Redis Implementation</h2>
-        <p>Below is an enterprise Python client implementing pipelined score updates, relative tier ranking, and cached top-K retrieval:</p>
+        <p>Below is a Python client that implements pipelined score updates, player standing lookups, and cached top-K retrieval:</p>
 
         <div class="code-wrapper">
           <div class="code-header">
@@ -352,7 +357,7 @@ class RealTimeLeaderboard:
         <h2>8. Key Architectural Takeaways</h2>
         <div class="note-box">
           <ul>
-            <li><strong>B-Trees Break Under Sort+Write:</strong> Avoid RDBMS <code>ORDER BY score LIMIT K</code>; high-frequency writes cause catastrophic index lock contention and B-tree page splits.</li>
+            <li><strong>B-Trees Break Under Sort+Write:</strong> Avoid RDBMS <code>ORDER BY score LIMIT K</code>; high-frequency writes cause severe index lock contention and B-tree page splits.</li>
             <li><strong>SkipLists Enable O(log N) Ranking:</strong> Redis ZSETs leverage span-augmented SkipLists to compute exact user ranks in microseconds, regardless of dataset size.</li>
             <li><strong>Decouple Ingestion with Kafka:</strong> Buffer raw game-over events in Kafka and write to Redis using pipelined micro-batches to prevent event-loop saturation.</li>
             <li><strong>Score-Range Sharding Preserves Global Ordering:</strong> For datasets exceeding a single node, partition by score tiers with atomic shard counters rather than hash sharding.</li>

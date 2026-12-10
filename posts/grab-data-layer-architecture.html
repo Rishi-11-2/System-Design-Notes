@@ -106,18 +106,18 @@
         
 <div class="callout callout-note">
   <div class="callout-title">📌 Executive Summary</div>
-  <p>Grab processes tens of millions of rides, food deliveries (GrabFood), and grocery mart orders (GrabMart) across Southeast Asia daily. The core engineering challenge lies in the database tier: handling massive, unpredictable traffic spikes during lunch and dinner hours while simultaneously serving real-time transactional writes and rich analytical history queries. Grab solved this not with a single monolithic database, but through a <strong>bifurcated storage architecture</strong> pairing <strong>Amazon DynamoDB (OLTP)</strong> with <strong>MySQL (OLAP)</strong>, connected via a resilient <strong>Kafka $\to$ SQS $\to$ DLQ fallback pipeline</strong> with idempotent upsert and timestamp reconciliation.</p>
+  <p>Grab processes tens of millions of rides, food deliveries (GrabFood), and grocery mart orders (GrabMart) across Southeast Asia daily. The core engineering challenge lies in the database tier: handling massive, unpredictable traffic spikes during lunch and dinner hours while simultaneously serving real-time transactional writes and rich analytical history queries. Grab solved this not with a single monolithic database, but through a <strong>bifurcated storage architecture</strong> pairing <strong>Amazon DynamoDB (OLTP, online transaction processing)</strong> with <strong>MySQL (OLAP, online analytical processing)</strong>. The two are connected by a resilient <strong>Kafka $\to$ SQS $\to$ DLQ fallback pipeline</strong>. DLQ stands for dead letter queue, a holding queue for messages that could not be processed. The pipeline uses idempotent upserts (writes that can be repeated safely) and timestamp reconciliation (keeping the newest version of each record).</p>
 </div>
 
 <h2 id="introduction">1. The Multi-Million Transaction Challenge at Grab</h2>
-<p>In Southeast Asia's hyper-dense metropolitan areas (Singapore, Jakarta, Bangkok, Manila), consumer food and transit demand follows extreme spiky curves:</p>
+<p>In Southeast Asia's very dense metropolitan areas (Singapore, Jakarta, Bangkok, Manila), consumer food and transit demand follows extreme spiky curves:</p>
 <ul>
   <li>During quiet mid-afternoon hours, the system handles baseline transactional traffic.</li>
   <li>Between 11:30 AM – 1:30 PM (lunch rush) and 6:30 PM – 8:30 PM (dinner rush), queries per second (QPS) surge by <strong>10x to 20x</strong> within minutes.</li>
   <li>Special flash sales, promotional campaigns, or sudden monsoon storms trigger localized traffic avalanches in specific urban sectors.</li>
 </ul>
 
-<p>In any high-scale web platform, the database is universally the most brittle and difficult layer to scale elastically. Unlike stateless application servers or API gateways that can spin up in containers within seconds, database clusters face physical state constraints, storage volume attachments, schema locks, buffer pool warm-ups, and replication lag.</p>
+<p>In any high-scale web platform, the database is usually the most fragile and difficult layer to scale up and down quickly. Unlike stateless application servers or API gateways that can spin up in containers within seconds, database clusters face physical state constraints, storage volume attachments, schema locks, buffer pool warm-ups, and replication lag.</p>
 
 <div class="callout callout-important">
   <div class="callout-title">The Monolithic Database Pitfall</div>
@@ -125,7 +125,7 @@
 </div>
 
 <h2 id="query-types">2. Workload Bifurcation: OLTP vs OLAP Dual Query Model</h2>
-<p>To design a rock-solid data layer, Grab systematically classified all incoming database queries into two distinct architectural patterns:</p>
+<p>To design a robust data layer, Grab classified all incoming database queries into two distinct patterns:</p>
 
 <div class="table-wrapper">
   <table>
@@ -144,7 +144,7 @@
       </tr>
       <tr>
         <td><strong>Latency Target</strong></td>
-        <td>Strictly <strong>sub-10 milliseconds</strong> ($p99 < 15\text{ ms}$).</td>
+        <td>Under <strong>10 milliseconds</strong> for typical requests ($p99 &lt; 15\text{ ms}$, meaning 99% of requests finish in under 15 ms).</td>
         <td>Tolerant: <strong>100 ms to 2 seconds</strong> is fully acceptable.</td>
       </tr>
       <tr>
@@ -211,13 +211,13 @@ flowchart TB
 <ul>
   <li><strong>Fully Managed Serverless Scalability:</strong> DynamoDB transparently handles horizontal partitioning, hardware provisioning, replication across three Availability Zones (AZs), and SSD storage management without manual maintenance windows.</li>
   <li><strong>Strong Read Consistency:</strong> When querying by partition key (<code>order_id</code>), DynamoDB supports strongly consistent reads, guaranteeing that the driver dispatch service immediately sees the latest order state.</li>
-  <li><strong>Automated Hot Partition Mitigation:</strong> In distributed key-value stores, sudden spikes in traffic to specific keys (e.g., thousands of orders placed at McDonald's during a lunch promotion) can overwhelm a single partition. DynamoDB automatically rebalances capacity by moving infrequently accessed partition slices to shared physical hardware and allocating dedicated SSD I/O bandwidth to hot partitions, seamlessly preventing hotkey throttling.</li>
+  <li><strong>Automated Hot Partition Mitigation:</strong> In distributed key-value stores, sudden spikes in traffic to specific keys (e.g., thousands of orders placed at McDonald's during a lunch promotion) can overwhelm a single partition. DynamoDB automatically rebalances capacity by moving infrequently accessed partition slices to shared physical hardware and allocating dedicated SSD I/O bandwidth to hot partitions. This prevents hotkey throttling, where requests to one key are rejected because that key's partition is overloaded.</li>
 </ul>
 
 <h3 id="sparse-gsi-optimization">Key Innovation: Sparse Partial Indexing in DynamoDB</h3>
 <p>While DynamoDB handles point lookups on <code>order_id</code> with single-digit millisecond latency, a critical business feature required querying: <em>"Show the user their currently active orders"</em>.</p>
 
-<p>In a naïve design, an engineer would create a Global Secondary Index (GSI) on <code>user_id</code>. However, this creates a catastrophic index bloat problem:</p>
+<p>In a naïve design, an engineer would create a Global Secondary Index (GSI, an extra index on a different attribute than the primary key) on <code>user_id</code>. However, this creates a severe index bloat problem:</p>
 <ul>
   <li>If an active user places 200 orders a year, a standard GSI on <code>user_id</code> would index <strong>all 200 orders</strong> forever.</li>
   <li>Over years across 50+ million users, the GSI would store hundreds of millions of dead historical orders.</li>
@@ -226,13 +226,13 @@ flowchart TB
 
 <div class="callout callout-tip">
   <div class="callout-title">The Engineering Solution: Partial Indexing with <code>user_id_gsi</code></div>
-  <p>Grab leveraged DynamoDB's native <strong>Sparse Index</strong> mechanics through an ingenious attribute management pattern:</p>
+  <p>Grab used DynamoDB's built-in <strong>Sparse Index</strong> behaviour (an index that only contains items with a given attribute) with a simple attribute pattern:</p>
   <ol>
     <li>Instead of indexing <code>user_id</code> directly, Grab created a dedicated attribute named <code>user_id_gsi</code> and created a GSI with <code>user_id_gsi</code> as the partition key.</li>
     <li>When an order is created (in state <code>PENDING</code>, <code>ACCEPTED</code>, or <code>ON_THE_WAY</code>), the application explicitly sets <code>user_id_gsi = user_id</code>.</li>
     <li>As long as the order is ongoing, DynamoDB includes the record in the GSI. When the mobile app asks for active orders, it queries the GSI on <code>user_id_gsi</code> and instantly retrieves only the 1 or 2 ongoing orders.</li>
     <li>The moment the order transitions to a terminal state (<code>DELIVERED</code> or <code>CANCELLED</code>), the application issues an update that sets <code>user_id_gsi = null</code> (or removes the attribute entirely).</li>
-    <li><strong>DynamoDB's Sparse Index Rule:</strong> If an item does not possess the attribute defined as the GSI partition key, DynamoDB does not write that item to the GSI!</li>
+    <li><strong>DynamoDB's Sparse Index Rule:</strong> If an item does not have the attribute defined as the GSI partition key, DynamoDB does not write that item to the GSI.</li>
   </ol>
 </div>
 
@@ -246,36 +246,36 @@ flowchart LR
   end
 
   subgraph GSI["Global Secondary Index (GSI on user_id_gsi)"]
-    GSI_Entry["Entry: U104 -> Order #991<br/>(Only Active Orders!)"]
+    GSI_Entry["Entry: U104 to Order #991<br/>(only active orders)"]
   end
 
   O1 -->|"Auto-indexed in GSI"| GSI_Entry
   O2 -->|"Remains in GSI"| GSI_Entry
-  O3 -->|"Removed from GSI automatically!"| GSI
+  O3 -->|"Removed from GSI automatically"| GSI
   </div>
   <div class="diagram-caption">Figure 2: The sparse GSI lifecycle: orders automatically enter the index on creation and vanish upon completion.</div>
 </div>
 
-<p>The mathematical and operational impact of this single architectural optimization is profound:</p>
+<p>The effect of this single change on size, latency and cost is large:</p>
 <ul>
   <li><strong>99% Size Reduction:</strong> At any given minute, only $\approx 0.1\%$ of total historical orders are actively ongoing. The GSI size drops from hundreds of gigabytes down to a few megabytes.</li>
-  <li><strong>Instant Query Latency:</strong> Scanning an index with 1 entry takes $< 5\text{ ms}$, whereas scanning an index with thousands of historical rows takes tens of milliseconds and consumes heavy read capacity.</li>
+  <li><strong>Instant Query Latency:</strong> Scanning an index with 1 entry takes $&lt; 5\text{ ms}$, whereas scanning an index with thousands of historical rows takes tens of milliseconds and consumes heavy read capacity.</li>
   <li><strong>Substantial Cost Savings:</strong> DynamoDB charges for GSI storage and GSI write capacity. Eliminating historical data from the GSI slashed Grab's DynamoDB infrastructure spend.</li>
   <li><strong>Automatic Lifecycle Purging via TTL:</strong> To prevent the primary table from accumulating unbounded historical rows, Grab configured a DynamoDB <strong>Time to Live (TTL)</strong> of 3 months. After 90 days, DynamoDB automatically deletes expired rows in the background at zero write cost, keeping the transactional cluster lean.</li>
 </ul>
 
 <h3 id="olap-mysql">4.2 OLAP: MySQL for Operational Analytics &amp; Order History</h3>
-<p>While massive analytical data warehouses (such as Snowflake, Google BigQuery, or Amazon Redshift) are ideal for enterprise business intelligence (BI) dashboards, they are unsuitable for serving high-concurrency end-user web traffic. Cloud warehouses have high query startup overhead ($100\text{ ms} - 2000\text{ ms}$) and charge steep pricing per terabyte scanned.</p>
+<p>While massive analytical data warehouses (such as Snowflake, Google BigQuery, or Amazon Redshift) are ideal for enterprise business intelligence (BI) dashboards, they are unsuitable for serving high-concurrency end-user web traffic. Cloud warehouses have high query startup overhead ($100\text{ ms} - 2000\text{ ms}$) and charge for each terabyte scanned.</p>
 
 <p>Grab chose <strong>MySQL</strong> as their operational analytical store:</p>
 <ul>
   <li><strong>Relational Flexibility:</strong> Supports rich SQL capabilities: joining order items, filtering by date ranges, grouping by restaurant or merchant category, and calculating user lifetime savings.</li>
-  <li><strong>Smart Sharding:</strong> Tables are sharded by <code>user_id</code> and partitioned by <code>created_at</code>. When a user requests their historical order feed in the Grab app, the query hits a single shard and a single time partition, eliminating expensive cross-shard distributed joins.</li>
-  <li><strong>Read Replicas:</strong> Multiple MySQL read replicas absorb read queries from customer support dashboards, merchant portals, and user apps, completely shielding the transactional write tier.</li>
+  <li><strong>Smart Sharding:</strong> Tables are sharded (split across several database servers) by <code>user_id</code> and partitioned (split into separate pieces) by <code>created_at</code>. When a user requests their historical order feed in the Grab app, the query hits a single shard and a single time partition, eliminating expensive cross-shard distributed joins.</li>
+  <li><strong>Read Replicas:</strong> Multiple MySQL read replicas absorb read queries from customer support dashboards, merchant portals, and user apps, shielding the transactional write tier from this load.</li>
 </ul>
 
 <h2 id="synchronization-pipeline">5. Data Synchronization Pipeline: Multi-Tiered Fallbacks</h2>
-<p>Because DynamoDB is the transactional source of truth, all order updates must be reliably synchronized to MySQL. Doing this via synchronous dual-writes from the application service is a known anti-pattern: if MySQL is slow or temporarily unreachable, the user's food order would fail, degrading business availability.</p>
+<p>Because DynamoDB is the transactional source of truth, all order updates must be reliably synchronized to MySQL. A dual write means the application writes to both databases in the same request. Doing this is a known anti-pattern: if MySQL is slow or temporarily unreachable, the user's food order would fail, degrading business availability.</p>
 
 <p>Grab engineered an <strong>asynchronous, event-driven ingestion pipeline</strong> designed for high availability and zero data loss.</p>
 
@@ -324,13 +324,13 @@ flowchart TD
 </ol>
 
 <h3 id="multi-tier-fallback">The High Availability Fallback Architecture</h3>
-<p>Apache Kafka clusters provide an industry-standard <strong>99.95% availability SLA</strong>. However, at Grab's scale, a 0.05% downtime allowance equals roughly <strong>4.38 hours of potential outages per year</strong>. During a Kafka broker degradation or network split, dropping order updates would permanently corrupt the MySQL analytical store.</p>
+<p>Apache Kafka clusters are commonly offered with a <strong>99.95% availability SLA</strong> (a service-level agreement, the uptime the provider promises). However, at Grab's scale, a 0.05% downtime allowance equals roughly <strong>4.38 hours of potential outages per year</strong>. During a Kafka broker degradation or network split, dropping order updates would permanently corrupt the MySQL analytical store.</p>
 
 <p>Grab engineered a multi-tiered failover strategy:</p>
 <ul>
-  <li><strong>Tier 1 — Apache Kafka:</strong> Serves 99.95%+ of traffic with ultra-high throughput and sub-second replication latency.</li>
-  <li><strong>Tier 2 — AWS SQS Failover:</strong> The Order Service producer wraps Kafka publishing in a circuit breaker. If Kafka emits connection timeouts, broker exceptions, or latency spikes exceeding 500 ms, the application automatically routes event messages to <strong>Amazon Simple Queue Service (SQS)</strong>. SQS is a highly resilient, multi-AZ cloud queue with near-zero operational maintenance.</li>
-  <li><strong>Tier 3 — Dead Letter Queue (DLQ):</strong> If an event payload is malformed or if downstream MySQL ingestion encounters repeated deadlocks, the consumer exhausts its exponential backoff retries and routes the poison-pill message to a DLQ. High-priority PagerDuty alerts notify on-call engineers to inspect and replay the message safely.</li>
+  <li><strong>Tier 1 — Apache Kafka:</strong> Serves 99.95%+ of traffic with high throughput and sub-second replication latency.</li>
+  <li><strong>Tier 2 — AWS SQS Failover:</strong> The Order Service producer wraps Kafka publishing in a circuit breaker, a switch that stops calls to a failing service and sends work elsewhere. If Kafka emits connection timeouts, broker exceptions, or latency spikes exceeding 500 ms, the application routes event messages to <strong>Amazon Simple Queue Service (SQS)</strong>, a managed queue. SQS is a highly resilient, multi-AZ cloud queue with near-zero operational maintenance.</li>
+  <li><strong>Tier 3 — Dead Letter Queue (DLQ):</strong> If an event payload is malformed or if downstream MySQL ingestion encounters repeated deadlocks, the consumer exhausts its exponential backoff retries (retries with growing waits between attempts) and routes the poison-pill message (a message that fails every time it is processed) to a DLQ. High-priority PagerDuty alerts notify on-call engineers to inspect and replay the message safely.</li>
 </ul>
 
 <h2 id="out-of-order-reconciliation">6. Out-of-Order Message Reconciliation Mechanics</h2>
@@ -339,10 +339,10 @@ flowchart TD
 <div class="callout callout-warning">
   <div class="callout-title">The Out-of-Order Race Condition</div>
   <p>Consider this real-world scenario: An order is placed at 12:00:00 (Event $E_1$: <code>status = CREATED</code>). The user cancels it 2 seconds later at 12:00:02 (Event $E_2$: <code>status = CANCELLED</code>).</p>
-  <p>Due to consumer worker thread scheduling or a temporary network retry on $E_1$, Event $E_2$ reaches the consumer and updates MySQL first. Seconds later, Event $E_1$ arrives. If the consumer naively overwrites MySQL, the order status in MySQL will revert from <code>CANCELLED</code> back to <code>CREATED</code>! The user would see a cancelled order appear as active in their history, causing support escalations.</p>
+  <p>Due to consumer worker thread scheduling or a temporary network retry on $E_1$, Event $E_2$ reaches the consumer and updates MySQL first. Seconds later, Event $E_1$ arrives. If the consumer naively overwrites MySQL, the order status in MySQL will revert from <code>CANCELLED</code> back to <code>CREATED</code>. The user would see a cancelled order appear as active in their history, causing support escalations.</p>
 </div>
 
-<p>To guarantee eventual consistency and absolute data correctness, Grab implemented two low-level database patterns:</p>
+<p>To guarantee eventual consistency (all copies converge to the same state, given time) and full data correctness, Grab implemented two low-level database patterns:</p>
 
 <h3 id="idempotent-upserts">1. Idempotent MySQL Upserts</h3>
 <p>Consumers never execute plain <code>INSERT</code> or <code>UPDATE</code> statements. Instead, all writes to MySQL use <strong>atomic upserts</strong> via <code>INSERT ... ON DUPLICATE KEY UPDATE</code>:</p>
@@ -369,10 +369,15 @@ ON DUPLICATE KEY UPDATE
     total_amount = IF(VALUES(updated_at) &gt; updated_at, VALUES(total_amount), total_amount),
     updated_at   = IF(VALUES(updated_at) &gt; updated_at, VALUES(updated_at), updated_at);</code></pre>
 
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: upsert and idempotent</div>
+  <p>An <strong>upsert</strong> is a single statement that inserts a row if it does not exist and updates it if it does. An operation is <strong>idempotent</strong> if running it several times has the same effect as running it once. Kafka's at-least-once delivery means an event can arrive more than once, so the database write must be idempotent.</p>
+</div>
+
 <p>This provides two vital guarantees:</p>
 <ol>
   <li>If an <code>UPDATE</code> event arrives before the initial <code>CREATE</code> event has arrived, MySQL creates the row immediately with the partial update data, rather than crashing with a foreign key or row-not-found error. When the <code>CREATE</code> event arrives later, it updates the missing initial fields.</li>
-  <li>If the exact same event is delivered twice due to Kafka's at-least-once semantics, the statement evaluates as a complete no-op, maintaining idempotency.</li>
+  <li>If the exact same event is delivered twice, the second statement changes nothing, so the result stays the same.</li>
 </ol>
 
 <h3 id="timestamp-monotonicity">2. Strict Monotonic Timestamp Invariants</h3>
@@ -407,7 +412,7 @@ ON DUPLICATE KEY UPDATE
         <td><code>OrderCreated</code></td>
         <td><code>12:00:00.000</code></td>
         <td><code>12:00:02.000</code></td>
-        <td><strong>Conflict Detected:</strong> $12:00:00 \le 12:00:02$. Timestamp check fails! Status remains <code>CANCELLED</code>. Missing non-status fields (merchant, items) populated cleanly.</td>
+        <td><strong>Conflict Detected:</strong> $12:00:00 \le 12:00:02$. The timestamp check fails, so the status remains <code>CANCELLED</code>. The missing non-status fields (merchant, items) are still filled in.</td>
       </tr>
     </tbody>
   </table>
@@ -428,7 +433,7 @@ ON DUPLICATE KEY UPDATE
       <tr>
         <td><strong>Storage Bifurcation</strong></td>
         <td>DynamoDB for OLTP; MySQL for OLAP.</td>
-        <td>Completely isolates mission-critical transactional mutations from heavy, lock-inducing analytical queries.</td>
+        <td>Isolates mission-critical transactional writes from heavy analytical queries that hold locks.</td>
       </tr>
       <tr>
         <td><strong>Index Optimization</strong></td>
@@ -443,7 +448,7 @@ ON DUPLICATE KEY UPDATE
       <tr>
         <td><strong>Pipeline Fault Tolerance</strong></td>
         <td>Kafka $\to$ AWS SQS $\to$ DLQ.</td>
-        <td>Provides multi-tiered fallback: wire-speed Kafka streaming in steady state, automatic SQS queueing during broker downtime.</td>
+        <td>Provides multi-tiered fallback: fast Kafka streaming in steady state, automatic SQS queueing during broker downtime.</td>
       </tr>
       <tr>
         <td><strong>Data Consistency</strong></td>

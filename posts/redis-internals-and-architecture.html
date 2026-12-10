@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Redis Deep Dive — Single-Threaded Event Loop, RESP Protocol &amp; Data Structures — System Design Notes</title>
-  <meta name="description" content="17-module masterclass on Redis internals: I/O multiplexing (epoll/kqueue), RESP protocol specification, Active/Passive Expiration, LRU/LFU approximation algorithms, Persistence (RDB &amp; AOF), Quicklists, Ziplists, Intsets, Geohashing, and HyperLogLog.">
+  <meta name="description" content="17-module deep dive on Redis internals: I/O multiplexing (epoll/kqueue), RESP protocol specification, Active/Passive Expiration, LRU/LFU approximation algorithms, Persistence (RDB &amp; AOF), Quicklists, Ziplists, Intsets, Geohashing, and HyperLogLog.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -106,7 +106,7 @@
         
 <div class="callout callout-note">
   <div class="callout-title">📌 In-Memory Data Store Internals</div>
-  <p>Redis (Remote Dictionary Server) is widely renowned for serving over 100,000 queries per second on a single CPU core with sub-millisecond latencies. This comprehensive 17-module deep dive extracts the complete inner mechanics of Redis: the single-threaded event loop, non-blocking I/O multiplexing, the RESP serialization wire protocol, key expiration mechanisms, memory eviction algorithms (Approximated LRU & LFU), persistence tradeoffs (RDB vs AOF), and compact in-memory data structures (SDS, Intset, Ziplist, Quicklist, Geohash, HyperLogLog).</p>
+  <p>Redis (Remote Dictionary Server) is widely known for serving over 100,000 queries per second on a single CPU core with sub-millisecond latencies. This 17-module deep dive explains the inner mechanics of Redis: the single-threaded event loop, non-blocking I/O multiplexing, the RESP serialization wire protocol, key expiration, memory eviction algorithms (approximated least recently used, LRU, and least frequently used, LFU, policies), persistence tradeoffs (RDB snapshots vs AOF logs), and compact in-memory data structures (SDS, Intset, Ziplist, Quicklist, Geohash, HyperLogLog).</p>
 </div>
 
 <h2 id="special">Module 01: What Makes Redis Special?</h2>
@@ -119,30 +119,34 @@
 
 <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart TD
-  Client1["Client 1 (Socket FD 14)"] -->|"RESP Command"| Epoll["Kernel I/O Multiplexer<br/>(epoll / kqueue)"]
-  Client2["Client 2 (Socket FD 18)"] -->|"RESP Command"| Epoll
-  Client3["Client 3 (Socket FD 21)"] -->|"RESP Command"| Epoll
+flowchart TB
+  Client1["Clients 1, 2 and 3<br/>(sockets FD 14, 18, 21)"] -->|"RESP commands"| Epoll["Kernel I/O multiplexer<br/>(epoll or kqueue)"]
 
-  subgraph RedisCore["Redis Single-Threaded<br/>Core Process"]
-    EventLoop["AeEventLoop<br/>(File Event Dispatcher)"]
-    CommandProcessor["Command Dispatcher<br/>& Table"]
-    Dict["Key-Value Hash Table<br/>(dict)"]
-    MemoryManager["Memory Tracker<br/>& Eviction Pool"]
+  subgraph RedisCore["Redis single-threaded core process"]
+    direction TB
+    EventLoop["Event loop<br/>(AeEventLoop)"]
+    CommandProcessor["Command dispatcher<br/>and table"]
+    Dict["Key-value hash table<br/>(dict)"]
+    MemoryManager["Memory tracker<br/>and eviction pool"]
 
-    Epoll -->|"Ready FDs"| EventLoop
+    Epoll -->|"ready FDs"| EventLoop
     EventLoop --> CommandProcessor
     CommandProcessor --> Dict
     Dict --- MemoryManager
   end
 
-  EventLoop -->|"RESP Response"| Client1
+  EventLoop -->|"RESP responses"| Client1
   </div>
   <div class="diagram-caption">Figure 9: Redis single-threaded event loop and non-blocking I/O multiplexer architecture.</div>
 </div>
 
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: what an event loop is</div>
+  <p>An event loop is a single thread that waits for "something is ready" notifications and handles them one at a time. Instead of one thread per client, the loop asks the operating system which sockets have data to read or room to write, handles each one quickly, then waits again. Because only one thread touches the data, no locks are needed.</p>
+</div>
+
 <h2 id="resp">Module 02: Redis Serialization Protocol (RESP)</h2>
-<p>Redis communicates over TCP using the human-readable, binary-safe <strong>RESP (REdis Serialization Protocol)</strong>. Every data type is identified by its first byte character:</p>
+<p>Redis communicates over TCP using the human-readable, binary-safe <strong>RESP (REdis Serialization Protocol)</strong>. Every data type is identified by its first byte character. Lines end with CRLF, the two bytes carriage return and line feed (<code>\r\n</code>):</p>
 <table>
   <thead>
     <tr>
@@ -199,7 +203,7 @@ name
 
 <h2 id="io-multiplex">Module 03: Non-Blocking I/O & IO Multiplexing</h2>
 <p>Why does Redis stay single-threaded? CPUs are rarely the bottleneck for in-memory caches; network I/O and memory bandwidth are.</p>
-<p>Instead of spawning a blocking thread for each incoming socket connection (which consumes 1MB+ stack space per thread and triggers heavy OS context switches), Redis uses <strong>I/O Multiplexing</strong> (Linux <code>epoll</code>, macOS/BSD <code>kqueue</code>, Solaris <code>evport</code>):</p>
+<p>Instead of spawning a blocking thread for each incoming socket connection (which consumes 1MB+ stack space per thread and triggers heavy OS context switches), Redis uses <strong>I/O Multiplexing</strong>, a kernel facility that watches many sockets at once and reports which ones are ready. The names differ by operating system: Linux <code>epoll</code>, macOS and BSD <code>kqueue</code>, Solaris <code>evport</code>:</p>
 <ol>
   <li>Sockets are marked non-blocking (<code>O_NONBLOCK</code>).</li>
   <li>Socket file descriptors (FDs) are registered with the kernel multiplexer.</li>
@@ -208,20 +212,20 @@ name
 </ol>
 
 <h2 id="expiration">Module 04: Key Expiration Internals</h2>
-<p>When a key is set with a Time-To-Live (<code>EXPIRE key 60</code>), Redis stores the absolute expiration Unix timestamp in a separate expires dictionary (<code>db-&gt;expires</code>). Redis uses a two-pronged strategy to evict expired keys without blocking:</p>
+<p>When a key is set with a Time-To-Live (<code>EXPIRE key 60</code>), Redis stores the absolute expiration Unix timestamp in a separate expires dictionary (<code>db-&gt;expires</code>). Redis uses a two-pronged strategy to remove expired keys without blocking the event loop:</p>
 <ul>
-  <li><strong>Passive (Lazy) Expiration:</strong> When a client queries a key (e.g., <code>GET user:1</code>), Redis first checks if the key exists in <code>db-&gt;expires</code>. If expired, Redis immediately deletes it and returns <code>(nil)</code>.</li>
-  <li><strong>Active (Periodic) Expiration:</strong> Running 10 times per second (10Hz) inside the <code>serverCron</code> cycle:
+  <li><strong>Passive (Lazy) Expiration:</strong> When a client queries a key (e.g., <code>GET user:1</code>), Redis first checks if the key exists in <code>db-&gt;expires</code>. If the key has expired, Redis deletes it on the spot and returns <code>(nil)</code>. A key that nobody reads is not removed by this path, which is why the second path exists.</li>
+  <li><strong>Active (Periodic) Expiration:</strong> Redis runs this check 10 times per second (10Hz) inside its <code>serverCron</code> housekeeping cycle:
     <ol>
-      <li>Test 20 random keys with configured expirations.</li>
-      <li>Delete all found expired keys.</li>
-      <li>If more than 25% of the sampled keys were expired, repeat immediately! This ensures memory is reclaimed aggressively without letting expired keys accumulate.</li>
+      <li>Test 20 random keys that have an expiration time set.</li>
+      <li>Delete all of the sampled keys that have expired.</li>
+      <li>If more than 25% of the sampled keys were expired, run the cycle again immediately. This reclaims memory aggressively when many keys expire together, so expired keys do not pile up.</li>
     </ol>
   </li>
 </ul>
 
 <h2 id="eviction">Module 05: Memory Eviction Policies</h2>
-<p>When memory usage reaches <code>maxmemory</code>, Redis frees space using the chosen eviction policy:</p>
+<p>When memory usage reaches <code>maxmemory</code> (the configured memory limit), Redis frees space using the chosen eviction policy. The policy names combine a scope (<code>allkeys</code> = any key, <code>volatile</code> = only keys that have a TTL) with a rule (LRU, LFU, TTL or random):</p>
 <ul>
   <li><code>noeviction</code>: Returns out-of-memory errors on new write operations (default).</li>
   <li><code>allkeys-lru</code>: Evicts the least recently used keys across all keys.</li>
@@ -234,7 +238,7 @@ name
 
 <h2 id="pipelining">Module 06: Pipelining Mechanics</h2>
 <p>In standard request-response cycles, a client sends command 1, waits for network Round-Trip Time (RTT, e.g. 20ms), receives response 1, then sends command 2. 50 commands take $50 \times 20\text{ms} = 1000\text{ms}$.</p>
-<p><strong>Pipelining</strong> enables clients to queue 50 commands, transmit them as a single TCP packet burst, and read all 50 responses in one batch. Redis processes them in sequence in memory. Execution time drops from 1000ms down to ~25ms!</p>
+<p><strong>Pipelining</strong> lets the client queue 50 commands, send them together as a burst of TCP packets, and then read all 50 responses in one batch. Redis still runs the commands one after another in memory, but the network wait is paid once instead of 50 times. Execution time drops from 1000ms to about 25ms.</p>
 
 <h2 id="persistence">Module 07: Redis Persistence (RDB vs AOF)</h2>
 <table>
@@ -249,8 +253,8 @@ name
   <tbody>
     <tr>
       <td><strong>RDB (Redis Database)</strong></td>
-      <td>Point-in-time binary snapshot saved to disk (e.g. every 15 min). Forks a background child process via <code>bgsave</code> utilizing Linux Copy-on-Write (COW).</td>
-      <td>Extremely compact; fast recovery on restart; zero parent thread disk I/O overhead.</td>
+      <td>Point-in-time binary snapshot saved to disk (e.g. every 15 min). Forks a background child process via <code>bgsave</code>. A fork creates a copy of the process that initially shares memory with the parent. Linux Copy-on-Write (COW) copies a memory page only when one side changes it, so the child sees a frozen snapshot while the parent keeps serving writes.</td>
+      <td>Extremely compact; fast recovery on restart; the parent thread does almost no disk I/O.</td>
       <td>Data between snapshots (e.g. last 5-15 min) is lost if server crashes unexpectedly.</td>
     </tr>
     <tr>
@@ -280,7 +284,7 @@ name
     void *ptr;             // Pointer to actual in-memory representation
 } robj;</code></pre>
 </div>
-<p><strong>Small Integer Optimization:</strong> Redis pre-allocates and shares <code>robj</code> instances for integers between <code>0</code> and <code>9999</code> at startup. If 10,000 keys store the value <code>100</code>, all 10,000 keys point to the exact same shared memory pointer, consuming zero additional heap space!</p>
+<p><strong>Small Integer Optimization:</strong> Redis pre-allocates and shares <code>robj</code> instances for integers between <code>0</code> and <code>9999</code> at startup. If 10,000 keys store the value <code>100</code>, all 10,000 keys point to the same shared object, so the value takes no extra heap space per key. The <code>refcount</code> field counts how many references point to an object, so Redis knows when it can be freed.</p>
 
 
 <h2 id="stats">Module 09: Server Stats &amp; Monitoring via INFO</h2>
@@ -306,14 +310,14 @@ name
 </div>
 
 <h2 id="lru-internals">Module 10: Internals of Approximated LRU</h2>
-<p>A true Least-Recently-Used (LRU) algorithm requires maintaining every key in a doubly-linked list. Every read operation moves the accessed node to the head of the list. In a cache holding 100 million keys, maintaining pointers and lock contention consumes massive memory overhead.</p>
-<p>Redis implements <strong>Approximated LRU</strong>:</p>
+<p>A true Least-Recently-Used (LRU) algorithm requires maintaining every key in a doubly-linked list (a chain where each node points to the next and previous node). Every read moves the accessed node to the head of the list. In a cache holding 100 million keys, the extra pointers and the locking needed to keep the list consistent cost a lot of memory and time.</p>
+<p>Redis implements <strong>Approximated LRU</strong> instead:</p>
 <ol>
-  <li>Each <code>robj</code> stores a 24-bit timestamp (<code>lru</code> clock).</li>
+  <li>Each <code>robj</code> stores a 24-bit timestamp (<code>lru</code> clock) of its last access.</li>
   <li>When eviction is required, Redis randomly samples <strong>$N$ keys</strong> (default <code>maxmemory-samples = 5</code>).</li>
-  <li>It maintains a 16-element candidate pool sorted by idle time ($\text{current\_time} - \text{lru}$).</li>
+  <li>It keeps a pool of 16 candidates, sorted by idle time ($\text{current\_time} - \text{lru}$), and carries the pool over between eviction rounds.</li>
   <li>The key with the greatest idle time in the pool is evicted.</li>
-  <li>With $N=10$, Approximated LRU matches theoretical true LRU within 1% accuracy while saving gigabytes of RAM!</li>
+  <li>With $N=10$, the notes report that Approximated LRU matches theoretical true LRU within 1% accuracy, without the cost of a full list.</li>
 </ol>
 
 
@@ -331,11 +335,11 @@ name
   <li><strong>Command Drainage:</strong> Ensures all currently executing commands finish execution completely.</li>
   <li><strong>Persistence Flush:</strong> Flushes append-only file (AOF) buffers and writes an RDB snapshot to disk if configured.</li>
   <li><strong>Resource Cleanup:</strong> Closes active client sockets and listening TCP/Unix domain descriptors.</li>
-  <li><strong>Unlink and Exit:</strong> Unlinks the PID file and exits cleanly with exit code 0.</li>
+  <li><strong>Unlink and Exit:</strong> Removes the PID file (the small file that records the server's process ID) and exits with exit code 0, which means success.</li>
 </ol>
 
 <h3>Fatal Crash Signals: Diagnostic Core Dumps</h3>
-<p>When catastrophic faults occur, Redis intercepts hardware and OS exceptions rather than vanishing silently:</p>
+<p>When a serious fault occurs, Redis catches the hardware or OS error signal instead of exiting silently:</p>
 <ul>
   <li><code>SIGSEGV</code>: Segmentation fault caused by accessing invalid or out-of-bounds memory addresses.</li>
   <li><code>SIGBUS</code>: Bus error resulting from invalid physical memory addressing or alignment faults.</li>
@@ -349,18 +353,18 @@ name
 
 <h2 id="structures">Modules 12-16: Advanced Compact Data Structures</h2>
 <h3 id="sds">Simple Dynamic String (SDS)</h3>
-<p>C strings are null-terminated arrays (<code>char*</code>), which suffer from $O(N)$ strlen lookups and buffer overflow risks. Redis uses SDS:</p>
+<p>C strings are null-terminated arrays (<code>char*</code>). To find a string's length, C code must scan until it reaches the terminator, which takes $O(N)$ time (time that grows in proportion to the string length). C code also risks buffer overflows when it writes past the end of the allocated memory. Redis uses its own string type, SDS (Simple Dynamic String), instead:</p>
 <ul>
   <li>Stores explicit <code>len</code> ($O(1)$ length check) and <code>alloc</code> (preallocated buffer space).</li>
   <li>Binary-safe: can store raw image bytes or serialized protobufs containing embedded null bytes (<code>\0</code>).</li>
 </ul>
 
 <h3 id="quicklist">Ziplist & Quicklist</h3>
-<p>Standard linked lists waste 16-24 bytes of pointer overhead per element. A <strong>Ziplist</strong> stores sequential elements contiguously in a single flat memory buffer. To avoid reallocating huge buffers on large lists, Redis 3.2+ introduced <strong>Quicklist</strong>: a doubly-linked list where each node is a compact Ziplist chunk!</p>
+<p>A standard linked list spends about 16 to 24 bytes of pointer overhead on each element. A <strong>Ziplist</strong> stores the elements one after another in a single flat memory buffer, so there are no per-element pointers. A single buffer becomes expensive to resize as it grows. To avoid that on large lists, Redis 3.2 and later introduced <strong>Quicklist</strong>: a doubly-linked list (each node points to the next and previous node) where each node holds a compact Ziplist chunk.</p>
 
 
 <h3 id="intset">Module 13: SET Internals with Intset</h3>
-<p>Redis provides the <code>SET</code> data type, which represents an unordered collection of unique elements. By default, a set is implemented as a standard Hash Table (where keys are the set members and values are <code>NULL</code>). However, when a set contains exclusively integer values, Redis switches to a hyper-optimized compact data structure called <strong>Intset</strong>.</p>
+<p>Redis provides the <code>SET</code> data type, which represents an unordered collection of unique elements. By default, a set is implemented as a standard hash table (where keys are the set members and values are <code>NULL</code>). A hash table stores pointers and empty buckets for every element. When a set contains only integer values, Redis switches to a compact data structure called <strong>Intset</strong> (integer set).</p>
 
 <div class="callout callout-note">
   <div class="callout-title">Intset Memory Layout</div>
@@ -371,7 +375,7 @@ name
 
 <p>Operational characteristics of Intset:</p>
 <ul>
-  <li><strong>Membership Checks (<code>SISMEMBER</code>):</strong> Takes $O(\log N)$ time because the integer elements are strictly sorted, enabling rapid binary search lookups.</li>
+  <li><strong>Membership Checks (<code>SISMEMBER</code>):</strong> Takes $O(\log N)$ time. The integers are kept sorted, so Redis can use binary search (halving the search range at each step) to find a value.</li>
   <li><strong>Insert and Delete:</strong> Takes $O(N)$ time. When adding or removing an element, Redis uses <code>memmove</code> to shift adjacent memory bytes left or right. Despite the linear movement cost, the absence of pointer overhead and memory fragmentation makes Intset exceptionally fast for small-to-medium collections.</li>
   <li><strong>Automatic Encoding Upgrades:</strong> If an existing 16-bit Intset receives a 32-bit integer, Redis reallocates the contiguous memory buffer, traverses the existing elements from right to left, converts them to 32-bit representations in-place without data loss, and inserts the new element. Downgrades are never performed.</li>
   <li><strong>Threshold Escalation:</strong> The configuration parameter <code>set-max-intset-entries</code> (default 512) caps the maximum number of items allowed in an Intset. Once element count exceeds this threshold or a non-integer string is added, Redis reallocates the data into a standard Hash Table (<code>OBJ_ENCODING_HT</code>).</li>
@@ -387,30 +391,30 @@ name
 
 <p>How Redis computes and queries Geohash:</p>
 <ol>
-  <li><strong>Relative Coordinate Normalization:</strong> The Earth's coordinates ($\text{lat} \in [-85.05112878, 85.05112878]$, $\text{long} \in [-180, 180]$) are normalized into 32-bit unsigned integer offsets.</li>
-  <li><strong>Bit-Interleaving:</strong> The 32-bit latitude and 32-bit longitude offsets are interleaved bit-by-bit into a unified 64-bit (or 52-bit) integer:
+  <li><strong>Relative Coordinate Normalization:</strong> The Earth's coordinates ($\text{lat} \in [-85.05112878, 85.05112878]$, $\text{long} \in [-180, 180]$) are scaled into 26-bit integer offsets, one for latitude and one for longitude. The latitude limit of about 85 degrees is the edge of the Web Mercator map projection.</li>
+  <li><strong>Bit-Interleaving:</strong> The two 26-bit offsets are interleaved bit by bit into one 52-bit integer:
     <ul>
-      <li>Odd bits store the longitude representation.</li>
-      <li>Even bits store the latitude representation.</li>
+      <li>Even bit positions store the latitude bits.</li>
+      <li>Odd bit positions store the longitude bits.</li>
     </ul>
   </li>
-  <li><strong>Zoom Mechanics:</strong> Truncating bits from the least-significant end (right) corresponds to zooming out to a broader rectangular bounding box. Preserving more bits corresponds to zooming in with sub-meter spatial precision. Modern CPU architectures execute these interleaving transformations via hyper-fast 64-bit bitwise instructions without looping.</li>
-  <li><strong>Sorted Set (ZSET) Storage:</strong> Redis stores the 52-bit Geohash integer directly as the <code>score</code> inside a standard Sorted Set (backed by a Skip List). A radial proximity query computes the bounding box prefix ranges and performs logarithmic range scans ($O(\log N)$) across the skip list.</li>
+  <li><strong>Zoom Mechanics:</strong> Dropping bits from the least-significant end (right) corresponds to zooming out to a broader rectangular cell. Keeping more bits corresponds to a smaller cell and finer precision. Each step of the bit-interleaving can be computed with fast bitwise operations.</li>
+  <li><strong>Sorted Set (ZSET) Storage:</strong> Redis stores the 52-bit Geohash integer directly as the <code>score</code> inside a standard Sorted Set. Internally a sorted set uses a skip list, a linked list with shortcut lanes that allows binary-search-like lookups. A radius query computes the prefix ranges of the cells that cover the search area and runs $O(\log N)$ range scans over the skip list.</li>
 </ol>
 
 <h3 id="hyperloglog">HyperLogLog</h3>
-<p>Used to estimate the unique cardinality of billions of items (e.g. unique website visitors) using only <strong>12 kilobytes of memory</strong> with a standard error of <strong>0.81%</strong>!</p>
+<p>HyperLogLog estimates the <em>cardinality</em> (the number of distinct items) of a very large set, such as unique website visitors, using only <strong>12 kilobytes of memory</strong> with a standard error of <strong>0.81%</strong>. It does not store the items themselves.</p>
 <ul>
-  <li>Hashes incoming items into a 64-bit bitstring.</li>
-  <li>Uses 14 bits to address 16,384 registers.</li>
-  <li>Estimates cardinality based on the maximum number of leading zeros observed across registers (probabilistic LogLog theorem).</li>
+  <li>Hashes each incoming item into a 64-bit bitstring.</li>
+  <li>Uses the first 14 bits to pick one of 16,384 registers (small counters).</li>
+  <li>Uses the remaining bits to count leading zeros. Rare long runs of zeros suggest that many distinct items were seen. The registers are combined into one estimate (the LogLog method).</li>
 </ul>
 
 <h2 id="lfu-approx">Module 17: LFU With Approximate Counting</h2>
-<p>Least Frequently Used (LFU) protects against scan anomalies where a rarely accessed key is read once and stays in cache. Redis packs both the last access time and frequency into the 24-bit <code>lru</code> field:</p>
+<p>Least Frequently Used (LFU) eviction keeps keys that are read often. Under LRU, a one-off scan that touches many rarely used keys can push out hot keys. LFU resists this, because the scanned keys have low access counts. Redis packs both the last decrement time and the access counter into the 24-bit <code>lru</code> field:</p>
 <ul>
-  <li><strong>16 bits:</strong> Last Decr Time (<code>ldt</code>) — timestamp in minutes. Used to decay frequency over time.</li>
-  <li><strong>8 bits:</strong> Logarithmic Counter (<code>logc</code>) — Uses Morris Approximate Counting. Instead of incrementing on every access ($255$ max), the counter increments with probability $\frac{1}{1 + \text{counter} \times \text{lfu\_log\_factor}}$, allowing an 8-bit byte to represent up to 1,000,000 accesses!</li>
+  <li><strong>16 bits:</strong> Last Decr Time (<code>ldt</code>), a timestamp in minutes. Used to lower the frequency count over time, so a key that was popular long ago does not stay protected forever.</li>
+  <li><strong>8 bits:</strong> Logarithmic Counter (<code>logc</code>), which uses Morris approximate counting. This is a probabilistic counter: the counter goes up on only a fraction of accesses, and that fraction shrinks as the counter grows. The probability is $\frac{1}{1 + \text{counter} \times \text{lfu\_log\_factor}}$. The counter stops at 255, but with this scheme it can represent up to about 1,000,000 accesses.</li>
 </ul>
 
       </article>

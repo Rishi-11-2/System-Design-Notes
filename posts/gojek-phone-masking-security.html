@@ -89,8 +89,8 @@
           </p>
           <ul>
             <li><strong>Harassment &amp; Stalking:</strong> Drivers or customers retaining personal phone numbers after order completion.</li>
-            <li><strong>Off-Platform Disintermediation:</strong> Parties bypassing platform transaction fees for future recurring services.</li>
-            <li><strong>Regulatory Non-Compliance:</strong> Violation of strict national data protection laws (e.g., GDPR, Singapore PDPA, Indonesian PDP Law).</li>
+            <li><strong>Off-Platform Disintermediation:</strong> Parties arranging future work directly, outside the app, to avoid paying platform fees.</li>
+            <li><strong>Regulatory Non-Compliance:</strong> Violation of national data protection laws (e.g., the EU's General Data Protection Regulation (GDPR), Singapore's Personal Data Protection Act (PDPA), or Indonesia's personal data protection law).</li>
           </ul>
         </div>
       </section>
@@ -98,8 +98,7 @@
       <section id="masking-foundations">
         <h2>2. Virtual Number Masking Primitives</h2>
         <p>
-          To protect user privacy, Gojek introduces an intermediate proxy tier known as <strong>Number Masking</strong>:
-        </p>
+          To protect user privacy, Gojek introduces an intermediate proxy tier known as <strong>Number Masking</strong>. Each party dials a shared virtual number instead of the other person's real number. A telecom carrier receives the call and sends a webhook (an HTTP request the carrier makes to Gojek's server) asking where to connect it:</p>
         <div class="code-box">
 [ Customer Real Phone (P_C) ]                         [ Driver Real Phone (P_D) ]
              │                                                     │
@@ -122,14 +121,14 @@
       <section id="pooling-problem">
         <h2>3. Virtual Number Pool Optimization &amp; Economics</h2>
         <p>
-          Telecom operators lease virtual DID (Direct Inward Dialing) phone numbers on a recurring monthly fee. Purchasing a dedicated virtual number for every simultaneous trip would cost millions of dollars each month.
+          Telecom operators lease virtual DID (Direct Inward Dialing, a phone number that routes incoming calls to a system) numbers on a recurring monthly fee. Purchasing a dedicated virtual number for every simultaneous trip would cost millions of dollars each month.
         </p>
         <div class="note-box">
           <p>
             <strong>The Core Scaling Challenge:</strong> How do we support 1,000,000 active concurrent orders using a limited pool of only 1,000 to 5,000 virtual phone numbers?
           </p>
           <p>
-            A single virtual number $V_K$ can be simultaneously assigned to Order 1 (between Customer A and Driver B) and Order 2 (between Customer C and Driver D), <strong>as long as none of the participants overlap</strong>. When Driver B calls $V_K$, the gateway uniquely identifies Order 1 because the caller's Caller Line Identification (CLI) is Driver B!
+            A single virtual number $V_K$ can be simultaneously assigned to Order 1 (between Customer A and Driver B) and Order 2 (between Customer C and Driver D), <strong>as long as none of the participants overlap</strong>. When Driver B calls $V_K$, the gateway identifies Order 1 because the caller's number (its Caller Line Identification, CLI) is Driver B.
           </p>
         </div>
       </section>
@@ -137,21 +136,25 @@
       <section id="allocation-algorithm">
         <h2>4. Graph Coloring &amp; Bipartite Matching Allocation</h2>
         <p>
-          Assigning virtual numbers to active orders without collision can be modeled mathematically as a <strong>Vertex Coloring Problem on an Interval Graph</strong>:
+          Assigning virtual numbers to active orders without collision can be modeled as a <strong>vertex coloring problem</strong>. Each active order is a vertex, and two orders are joined by an edge if they conflict. Each virtual number is a "color", and the task is to give conflicting orders different colors. Coloring the vertices of this conflict graph is the core of the model.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: why not an interval graph</div>
+          <p>An interval graph has an edge only when two time intervals overlap (<a href="https://en.wikipedia.org/wiki/Interval_graph">Wikipedia: Interval graph</a>). The conflict here is different: two orders conflict when they share a person, even if their times differ. The graph is therefore a general conflict graph. Coloring a general graph is harder than coloring an interval graph, which can be done greedily in time order. Bipartite matching, which pairs items from two groups so that each item is used at most once, is the related technique for assigning one number per order.</p>
+        </div>
         <ul>
           <li><strong>Conflict Condition:</strong> Two concurrent orders $O_1(C_1, D_1)$ and $O_2(C_2, D_2)$ cannot share virtual number $V_K$ if $\{C_1, D_1\} \cap \{C_2, D_2\} \neq \emptyset$. (i.e., if the same driver or customer is active on multiple simultaneous orders).</li>
-          <li><strong>Least Recently Used (LRU) Pool Recycling:</strong> Available virtual numbers are indexed in a Redis Sorted Set scored by timestamp of last order completion. The system greedily selects the virtual number that has rested longest in cooldown, preventing delayed callbacks from reaching previous tenants.</li>
+          <li><strong>Least Recently Used (LRU) Pool Recycling:</strong> Available virtual numbers are stored in a Redis Sorted Set (a set ordered by score) whose score is the timestamp of each number's last order completion. The system greedily selects the virtual number that has rested longest in cooldown, preventing delayed callbacks from reaching previous tenants.</li>
         </ul>
       </section>
 
       <section id="routing-gateway">
         <h2>5. Low-Latency Telco Webhook Gateway</h2>
         <p>
-          Telecom carrier switches enforce strict timeouts: if the phone masking gateway does not respond within <strong>1,500 milliseconds</strong>, the telecommunication switch drops the phone call with an audible busy tone.
+          Telecom carriers (telcos) set timeouts on their switches (the systems that route calls). If the phone masking gateway does not respond within <strong>1,500 milliseconds</strong>, the switch drops the phone call with an audible busy tone.
         </p>
         <p>
-          Gojek's gateway delivers sub-100ms p99 responses through lean Go microservices:
+          Gojek's gateway returns p99 responses (the time that 99% of responses beat) in under 100 ms, using lean Go microservices:
         </p>
         <pre><code class="language-go">// High-performance Call Routing Handler in Go
 func HandleIncomingCallWebhook(w http.ResponseWriter, r *http.Request) {
@@ -204,17 +207,17 @@ func HandleIncomingCallWebhook(w http.ResponseWriter, r *http.Request) {
             <tr>
               <td><strong>Redis Cluster Failure</strong></td>
               <td>Gateway cannot resolve mapping</td>
-              <td>Fallback to in-memory local cache sidecar + secondary Redis replica in under 5ms</td>
+              <td>Fallback to in-memory local cache sidecar (a helper process next to the app) + secondary Redis replica in under 5ms</td>
             </tr>
             <tr>
               <td><strong>Carrier Webhook Timeout</strong></td>
               <td>Telco drops call</td>
-              <td>In-app VoIP calling (WebRTC) offered as one-tap backup</td>
+              <td>In-app VoIP calling (WebRTC, a standard for calls made inside an app or browser) offered as one-tap backup</td>
             </tr>
             <tr>
               <td><strong>Number Pool Exhaustion</strong></td>
               <td>All numbers allocated to active trips</td>
-              <td>Dynamic surge pool expansion via secondary telecom carrier SIP trunks</td>
+              <td>Dynamic surge pool expansion via secondary telecom carrier SIP trunks (phone lines that connect to a carrier over IP networks)</td>
             </tr>
           </tbody>
         </table>
@@ -225,9 +228,9 @@ func HandleIncomingCallWebhook(w http.ResponseWriter, r *http.Request) {
         <div class="note-box">
           <ul>
             <li><strong>Virtual Number Multiplexing Saves Millions:</strong> By identifying active orders via the combination of Caller CLI + Virtual Number, a single virtual number can safely serve hundreds of simultaneous trips.</li>
-            <li><strong>Telecom Webhooks Demand Extreme Latency SLAs:</strong> Telco switches terminate calls within 1.5s of silence. In-memory data structures (Redis) and zero-allocation Go handlers guarantee sub-100ms routing.</li>
+            <li><strong>Telecom Webhooks Demand Strict Latency Targets:</strong> Telco switches end calls that get no answer within 1.5s. In-memory data structures (Redis) and lean Go handlers help keep routing under 100 ms.</li>
             <li><strong>Automate Bridge Teardowns with TTLs:</strong> Enforce strict time-to-live policies to automatically expire bridges post-trip, preventing lingering harassment channels.</li>
-            <li><strong>Provide VoIP Fallback Channels:</strong> Network carriers will experience regional trunk outages. In-app WebRTC calling provides a seamless, carrier-independent fallback.</li>
+            <li><strong>Provide VoIP Fallback Channels:</strong> Network carriers will experience regional trunk outages. In-app WebRTC calling provides a smooth fallback that does not depend on any one carrier.</li>
           </ul>
         </div>
       </section>

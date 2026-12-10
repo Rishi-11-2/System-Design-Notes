@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Google Maps Global Outage Dissection: Bad Rollouts &amp; Cascading Retries — System Design Notes</title>
-  <meta name="description" content="Comprehensive engineering dissection of Google Maps' global March 2022 outage: bad feature rollout, synchronous dependency deadlocks, tile rendering collapse, and circuit-breaker remediation.">
+  <meta name="description" content="Engineering breakdown of Google Maps' global March 2022 outage: bad feature rollout, synchronous dependency deadlocks, tile rendering collapse, and circuit-breaker remediation.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -84,25 +84,25 @@
       <section id="executive-summary">
         <h2>1. Executive Summary &amp; Outage Scope</h2>
         <p>
-          On March 18, 2022, Google Maps suffered a catastrophic global outage lasting over two and a half hours. Across mobile navigation applications, ridesharing platforms, third-party JavaScript embeds, and web browsers, users worldwide were greeted by completely blank <strong>grey map tiles</strong>.
+          On March 18, 2022, Google Maps suffered a severe global outage lasting over two and a half hours. Across mobile navigation applications, ridesharing platforms, third-party JavaScript embeds, and web browsers, users worldwide saw blank <strong>grey map tiles</strong> (the small square map images that make up a map).
         </p>
         <p>
-          The platform metrics during the incident were staggering:
+          The platform metrics during the incident were very high:
         </p>
         <ul>
           <li><strong>Map Tiles API:</strong> Complete global failure lasting 3 hours and 45 minutes.</li>
-          <li><strong>Directions API:</strong> 65% failure rate; 99th percentile latency exploded to <strong>8,500 milliseconds</strong>.</li>
+          <li><strong>Directions API:</strong> 65% failure rate; 99th percentile latency (the time that 99% of requests finished within) rose to <strong>8,500 milliseconds</strong>.</li>
           <li><strong>Navigation SDK:</strong> 37% error rate across Android and iOS in-flight navigation sessions.</li>
         </ul>
         <p>
-          The failure originated from a routine feature rollout in an internal shared backend service. The new code contained a resource leak that exhausted memory and CPU, throwing the service into an immediate crash-reboot loop. Because the upstream tile rendering engine held a <strong>hard synchronous dependency</strong> on this service, failing requests triggered unconstrained retries, creating a cascading retry storm that overwhelmed Google's frontend rendering tiers.
+          The failure started with a routine feature rollout (releasing new code to production) in an internal shared backend service. The new code had a resource leak (memory and CPU that were never released), which exhausted the service's resources and sent it into a crash-reboot loop, where it kept crashing and restarting. The upstream tile rendering engine had a <strong>hard synchronous dependency</strong> on this service. "Synchronous" means the caller waits for each reply before continuing. Its failing requests were retried without limit, which created a cascading retry storm (failures that trigger more traffic, which causes more failures) that overwhelmed Google's frontend rendering tiers.
         </p>
       </section>
 
       <section id="microservice-dependency-graph">
         <h2>2. Architecture Context: The Synchronous Tile Pipeline</h2>
         <p>
-          Google Maps processes hundreds of millions of map tile requests per minute. When an end user pans or zooms, the client requests 256x256 pixel raster or vector tiles from the <strong>Map Tile API</strong>:
+          Google Maps processes hundreds of millions of map tile requests per minute. When an end user pans or zooms, the client requests 256x256 pixel raster (image) or vector (shape-based) tiles from the <strong>Map Tile API</strong>:
         </p>
 
         <div class="diagram-wrapper">
@@ -154,7 +154,7 @@
       <section id="the-anatomy-of-the-cascade">
         <h2>3. Anatomy of the Cascading Retry Storm</h2>
         <p>
-          In a distributed microservice architecture, synchronous RPCs create tight temporal coupling. When an internal service fails, the standard failure mode in poorly tuned clients is an immediate, unjittered retry.
+          In a distributed microservice architecture, synchronous RPCs create tight coupling in time: the caller cannot move on until the callee answers. When an internal service fails, the usual failure mode in poorly tuned clients is an immediate retry with no randomness (an "unjittered" retry).
         </p>
         <p>
           When the internal service crashed, the tile renderer received RPC deadline exceeded errors after its 2.0-second timeout. Because the client was configured to retry up to 3 times before failing, every inbound tile request spawned <strong>four total RPC attempts</strong>.
@@ -162,7 +162,7 @@
         <div class="callout danger">
           <div class="callout-title">The Retry Explosion Factor</div>
           <p>
-            If a system normally processes 100,000 requests per second with an average latency of 20ms, an unjittered retry loop with $R=3$ retries transforms standard ingress into <strong>400,000 requests per second</strong> with 2,000ms latency. The volume of queued requests in memory expands by $200\times$, instantly inducing Out-Of-Memory (OOM) panics on the calling servers.
+            If a system normally processes 100,000 requests per second with an average latency of 20ms, an unjittered retry loop with $R=3$ retries turns that ingress (incoming traffic) into <strong>400,000 requests per second</strong> with 2,000ms latency. The number of requests in flight at once (held in memory) grows by $400\times$, because Little's Law (explained in Section 4) multiplies the rate by the time each request waits: $400{,}000 \times 2\text{ s} = 800{,}000$ in flight, compared with $100{,}000 \times 0.02\text{ s} = 2{,}000$ healthy. This instantly induces Out-Of-Memory (OOM) panics on the calling servers.
           </p>
         </div>
       </section>
@@ -170,7 +170,7 @@
       <section id="mathematical-model">
         <h2>4. Mathematical Formalism: Traffic Amplification &amp; Little's Law</h2>
         <p>
-          Let $\lambda$ be the external request arrival rate, and $P_f$ be the probability of request failure at the internal dependency. If clients retry up to $K$ times:
+          Let $\lambda$ be the external request arrival rate (requests per second), and $P_f$ be the probability that one request fails at the internal dependency. If clients retry up to $K$ times, the total number of attempts is the sum of the first attempt and up to $K$ retries, so the effective rate is:
         </p>
         $$\lambda_{\text{effective}} = \lambda \cdot \sum_{i=0}^{K} P_f^i = \lambda \cdot \left(\frac{1 - P_f^{K+1}}{1 - P_f}\right)$$
         <p>
@@ -181,7 +181,7 @@
           With $K=3$, the effective request rate quadruples ($\lambda_{\text{effective}} = 4\lambda$).
         </p>
         <p>
-          Simultaneously, the average request duration spikes from its healthy baseline $W_{\text{healthy}} = 20\text{ ms}$ to the timeout budget $W_{\text{timeout}} = 2,000\text{ ms}$. By Little's Law, the number of concurrent in-flight requests $L$ stored in server memory queues is:
+          Simultaneously, the average request duration rises from its healthy baseline $W_{\text{healthy}} = 20\text{ ms}$ to the timeout budget $W_{\text{timeout}} = 2,000\text{ ms}$. Little's Law states that the average number of items in a system equals the arrival rate times the average time each item spends there ($L = \lambda W$). Applying it, the number of concurrent in-flight requests $L$ stored in server memory queues is:
         </p>
         $$L = \lambda_{\text{effective}} \cdot W_{\text{timeout}} = (4\lambda) \cdot (100 \cdot W_{\text{healthy}}) = 400 \cdot L_{\text{healthy}}$$
         <p>
@@ -192,22 +192,22 @@
       <section id="recovery-lag">
         <h2>5. The Hysteresis of Recovery: Why Outages Outlive Rollbacks</h2>
         <p>
-          A critical insight highlighted in Google's incident post-mortem is the <strong>recovery lag</strong>. Once engineers identified the bad feature rollout and rolled back the release (taking approximately 30 minutes), the platform remained severely degraded for more than an hour.
+          A key point from Google's incident post-mortem (the internal report written after an incident) is the <strong>recovery lag</strong>. Hysteresis is the general term for this: the system's state depends on its recent history, so it does not return to normal as soon as the trigger is removed. Once engineers identified the bad feature rollout and rolled back the release (taking approximately 30 minutes), the platform remained severely degraded for more than an hour.
         </p>
         <p>
           Why does recovery lag occur?
         </p>
         <ol>
           <li><strong>Client-Side Backlogs:</strong> Millions of mobile devices, browsers, and embedded apps had piled up unfulfilled requests, continuously retrying against edge load balancers.</li>
-          <li><strong>Cold Cache Penalties:</strong> During the crash-reboot cycle, in-memory caches and JIT compilations were flushed. Recovering instances had to warm caches from scratch while handling $4\times$ normal load.</li>
-          <li><strong>TCP Socket Saturation:</strong> Thousands of lingering TCP connections in <code>CLOSE_WAIT</code> or <code>TIME_WAIT</code> consumed OS file descriptors, preventing new healthy connections from establishing.</li>
+          <li><strong>Cold Cache Penalties:</strong> During the crash-reboot cycle, in-memory caches and just-in-time (JIT) compiled code were flushed. Recovering instances had to warm caches from scratch while handling $4\times$ normal load.</li>
+          <li><strong>TCP Socket Saturation:</strong> Thousands of lingering TCP connections in <code>CLOSE_WAIT</code> or <code>TIME_WAIT</code> states (connections that are closing or waiting to be fully cleaned up) consumed OS file descriptors (the operating system's handles for open sockets and files), preventing new healthy connections from establishing.</li>
         </ol>
       </section>
 
       <section id="google-prevention-strategy">
         <h2>6. Architecture Solutions: Google's Remediation Playbook</h2>
         <p>
-          Google outlined four fundamental architectural improvements to prevent synchronous service failures from propagating sitewide:
+          Google outlined four architectural improvements to keep failures in synchronous services from spreading across the whole site:
         </p>
 
         <div class="cards-grid">
@@ -226,13 +226,13 @@
           <div class="card">
             <h3 class="card-title">3. Traffic-Class Circuit Breakers</h3>
             <p>
-              During degradation, automatically shed low-priority internal analytics, batch syncs, and telemetry traffic to preserve 100% of compute capacity for end-user navigation.
+              During degradation, automatically shed (drop) low-priority internal analytics, batch syncs, and telemetry traffic, so that end-user navigation keeps all of the compute capacity it needs.
             </p>
           </div>
           <div class="card">
             <h3 class="card-title">4. Client Retry Budgets</h3>
             <p>
-              Enforce client-side retry budgets (e.g., maximum 10% retries) combined with <strong>Exponential Backoff and Full Jitter</strong> to break synchronized request resonance.
+              Enforce client-side retry budgets (e.g., maximum 10% retries) combined with <strong>Exponential Backoff and Full Jitter</strong>. Exponential backoff makes each wait longer than the last. Full jitter picks each wait at random between zero and that limit, so clients stop retrying in sync.
             </p>
           </div>
         </div>

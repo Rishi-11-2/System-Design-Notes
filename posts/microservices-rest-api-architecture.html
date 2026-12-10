@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Everything You Need to Know About REST: Constraints, HTTP Semantics & Trade-offs — System Design Notes</title>
-  <meta name="description" content="Comprehensive breakdown of REST architectural constraints, HTTP safe and idempotent verbs, status codes, Richardson Maturity Model, HTTP caching, and REST vs gRPC trade-offs.">
+  <meta name="description" content="Breakdown of REST architectural constraints, HTTP safe and idempotent verbs, status codes, Richardson Maturity Model, HTTP caching, and REST vs gRPC trade-offs.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -85,7 +85,7 @@
       <section id="rest-architectural-constraints">
         <h2>1. Roy Fielding's REST Architectural Style: The 6 Constraints</h2>
         <p>
-          <strong>Representational State Transfer (REST)</strong> was formulated in Roy Fielding's seminal 2000 doctoral dissertation. REST is not a protocol, standard, or software library; it is an <strong>architectural style</strong> defined by six foundational constraints:
+          <strong>Representational State Transfer (REST)</strong> was described in Roy Fielding's 2000 doctoral dissertation. REST is not a protocol, standard, or software library; it is an <strong>architectural style</strong>, a set of design rules. It is defined by six constraints:
         </p>
 
         <div class="grid-2">
@@ -119,8 +119,13 @@
       <section id="http-verbs-and-idempotency">
         <h2>2. HTTP Verbs: Safe &amp; Idempotent Semantics</h2>
         <p>
-          The power of REST emerges from aligning domain resources with HTTP protocol semantics:
+          The power of REST comes from mapping domain resources onto HTTP methods (verbs) whose meaning is already defined. Two properties matter most:
         </p>
+        <ul>
+          <li><strong>Safe:</strong> the request does not change server state. Reading a resource is safe.</li>
+          <li><strong>Idempotent:</strong> sending the same request several times leaves the server in the same state as sending it once. A retried <code>PUT</code> that sets a price to 10 is idempotent. A retried <code>POST</code> that creates an order may create two orders, so it is not.</li>
+        </ul>
+        <p>Clients, proxies and load balancers rely on these properties to decide when a request can be retried safely.</p>
 
         <table>
           <thead>
@@ -175,7 +180,7 @@
       <section id="richardson-maturity-model">
         <h2>3. The Richardson Maturity Model: Levels 0 to 3</h2>
         <p>
-          Leonard Richardson categorized REST implementations across four evolutionary levels:
+          Leonard Richardson categorized REST implementations across four levels, from 0 (plain RPC over HTTP) to 3 (HATEOAS, which stands for Hypermedia As The Engine Of Application State, meaning responses contain links to the next available actions):
         </p>
 
         <div class="diagram-wrapper">
@@ -213,10 +218,10 @@
       <section id="http-tooling-and-caching">
         <h2>4. The HTTP Tooling Synergy: Caching &amp; Proxies</h2>
         <p>
-          The immense popularity of REST is not solely due to elegance; it is driven by the <strong>massive global ecosystem of HTTP-aware infrastructure</strong>:
+          REST is popular not only for its design but also because of the large ecosystem of HTTP-aware infrastructure:
         </p>
         <ul>
-          <li><strong>Edge CDN Caching:</strong> Akamai, Cloudflare, and Fastly cache HTTP <code>GET</code> responses automatically using <code>Cache-Control: public, max-age=3600</code> and <code>ETag</code> entity tags. Millions of read requests can be satisfied without hitting backend origin servers.</li>
+          <li><strong>Edge CDN Caching:</strong> A CDN (content delivery network) is a set of servers placed close to users. Akamai, Cloudflare, and Fastly cache HTTP <code>GET</code> responses automatically when the response says they may. They use the <code>Cache-Control: public, max-age=3600</code> header (cache for 3,600 seconds) and <code>ETag</code> entity tags (version fingerprints that let a cache check whether its copy is still current). Many read requests can be answered without reaching the origin servers.</li>
           <li><strong>Universal Tooling:</strong> Every programming language, browser, debug proxy (Wireshark, Charles), and load balancer natively understands HTTP/1.1 and HTTP/2 headers.</li>
         </ul>
       </section>
@@ -224,7 +229,7 @@
       <section id="downsides-of-rest">
         <h2>5. Downsides of REST in Microservices: The Microservice Tax</h2>
         <p>
-          While unmatched for public-facing edge APIs, REST exhibits serious drawbacks for internal east-west microservice communication:
+          REST suits public-facing APIs well. Traffic between services inside a data centre, called east-west traffic (as opposed to north-south traffic between users and the data centre), has several drawbacks with REST:
         </p>
         <div class="grid-2">
           <div class="card">
@@ -233,7 +238,7 @@
           </div>
           <div class="card">
             <div class="card-title">2. Text-Based Serialization Tax</div>
-            <p>JSON serialization consumes up to 40% of microservice CPU cycles at high throughput, compared to zero-copy binary protocols like FlatBuffers or Protobuf.</p>
+            <p>JSON serialization consumes up to 40% of microservice CPU cycles at high throughput, compared to binary protocols such as FlatBuffers or Protocol Buffers (Protobuf), which are designed to be read with little or no copying.</p>
           </div>
         </div>
       </section>
@@ -266,9 +271,9 @@
       <section id="production-checklist">
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
-          <li><strong>RFC 7807 Problem Details:</strong> Standardize HTTP error responses using <code>application/problem+json</code> with type, title, status, and detail.</li>
-          <li><strong>ETag Conditional Updates:</strong> Prevent lost updates on concurrent <code>PUT/PATCH</code> calls using <code>If-Match</code> headers.</li>
-          <li><strong>Idempotency Keys on POST:</strong> Protect non-idempotent order and payment endpoints against duplicate transmissions.</li>
+          <li><strong>RFC 9457 Problem Details:</strong> Standardize HTTP error responses using <code>application/problem+json</code> with type, title, status, and detail. RFC 9457 (July 2023) replaces the earlier RFC 7807 with the same format.</li>
+          <li><strong>ETag Conditional Updates:</strong> Prevent lost updates on concurrent <code>PUT/PATCH</code> calls using <code>If-Match</code> headers. The client sends the ETag (a version tag) it last read. The server applies the update only if the resource still has that tag, and otherwise returns <code>412 Precondition Failed</code>.</li>
+          <li><strong>Idempotency Keys on POST:</strong> Protect non-idempotent order and payment endpoints against duplicate transmissions. The client sends a unique key with each logical request. If the request is retried, the server returns the saved result instead of creating a second order or charge.</li>
           <li><strong>OpenAPI Specification (OAS 3.0):</strong> Maintain automated contract schemas to generate client SDKs and mock tests.</li>
         </ul>
       </section>
