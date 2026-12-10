@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Blacksmith Architecture: High-Clock Silicon, Firecracker MicroVMs, and CI Acceleration — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Blacksmith's CI acceleration architecture: how high-clock gaming CPUs (5.7 GHz), Firecracker microVMs, NVMe copy-on-write snapshotting, and colocated caching run GitHub Actions 2x faster with zero code changes.">
+  <meta name="description" content="Technical deep dive into Blacksmith's CI acceleration architecture: how high-clock gaming CPUs (5.7 GHz), Firecracker microVMs, NVMe copy-on-write snapshotting, and colocated caching are claimed to make GitHub Actions about 2x faster without changing workflow code.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -75,7 +75,7 @@
       <div class="article-meta">
         <span>Architecture Synthesis</span>
         <span>•</span>
-        <span>20 min read</span>
+        <span>28 min read</span>
         <span>•</span>
         <span>Updated October 2026</span>
       </div>
@@ -96,13 +96,14 @@
 
       <section id="ci-bottleneck">
         <h2>1. The CI Latency Bottleneck</h2>
-        <p>Continuous Integration (CI) is the primary feedback loop of modern software engineering organizations. However, as codebases grow, CI test and build suites routinely expand into 20–45 minute slogs. Standard cloud-hosted CI runners (such as default GitHub-hosted runners running on Azure <code>Standard_DS2_v2</code> or AWS EC2 instances) present severe performance ceilings.</p>
+        <p>Continuous Integration (CI) is the primary feedback loop of modern software engineering organizations. However, as codebases grow, CI test and build suites routinely expand into 20–45 minute runs. Standard cloud-hosted CI runners (such as default GitHub-hosted runners running on Azure <code>Standard_DS2_v2</code> or AWS EC2 instances) set firm limits on performance.</p>
 
         <p>Software compilation (e.g., <code>rustc</code>, <code>cargo build</code>, <code>go build</code>, <code>tsc</code> typechecking, Webpack/Vite bundlers) is fundamentally constrained by <strong>single-thread CPU frequency and memory latency</strong>. According to Amdahl's Law:</p>
 
         $$S_{\text{latency}} = \frac{1}{(1 - p) + \frac{p}{s}}$$
 
-        <p>Where $p$ is the parallelizable fraction of the compilation pipeline, and $s$ is the speedup factor of the parallel execution units. Even in heavily multi-threaded compilers, the non-parallelizable stages ($1-p$)—such as dependency graph topological sorting, global link-time optimization (LTO), and single-threaded lock acquisition—dominate the critical path. Running these stages on high-core-count, low-frequency cloud processors introduces massive latency overhead.</p>
+        <p>In the formula, $p$ is the fraction of the build that can run in parallel, and $s$ is how much faster those parallel parts run on the parallel hardware. The remaining fraction $(1-p)$ must run one step after another. Even in heavily multi-threaded compilers, these serial stages dominate the critical path (the longest chain of steps that cannot overlap). Examples include sorting the dependency graph into a valid build order, global link-time optimization (LTO, a whole-program optimization pass run at link time), and acquiring single-threaded locks.</p>
+        <p>The formula also shows a limit. As $s$ grows without bound, the speedup approaches $\frac{1}{1-p}$, so extra cores help less and less once the serial part is large. Running these serial stages on high-core-count, low-frequency cloud processors adds latency.</p>
       </section>
 
       <section id="hardware-first-paradigm">
@@ -150,7 +151,15 @@
           </table>
         </div>
 
-        <p>The ~2x increase in raw clock speed, combined with lower memory access latency, cuts compiler instruction cycles in half without requiring a single modification to the user's build scripts or source code.</p>
+        <p>The raw clock ratio is about 2x (5.7 GHz divided by 2.8 GHz). The notes add lower memory access latency to this and claim the combined effect halves compile time, with no change to the user's build scripts or source code.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the memory and clock terms</div>
+          <ul>
+            <li><strong>CAS latency (CL):</strong> the number of memory clock cycles between asking the RAM for data and receiving it. A lower CL means less delay.</li>
+            <li><strong>ECC (error-correcting code) memory:</strong> RAM that detects and fixes single-bit errors; servers use it. Registered (buffered) modules add a register chip between the memory controller and the memory chips.</li>
+            <li><strong>Boost clock:</strong> the higher frequency a CPU runs at for short periods when power and temperature limits allow. The sustained speed depends on cooling and load.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="firecracker-isolation">
@@ -158,11 +167,11 @@
         <p>A cloud CI platform executes arbitrary, untrusted customer code. Developers demand <code>sudo</code> access, root Docker privileges, and kernel namespace manipulation. This introduces a major security challenge:</p>
 
         <ul>
-          <li><strong>Why Docker Containers Fail for CI Isolation:</strong> Containers share the host Linux kernel. Running Docker-in-Docker (DinD) requires granting <code>--privileged</code> flags, exposing the host system to container escape vulnerabilities (e.g., CVE-2022-0185, kernel eBPF exploits).</li>
-          <li><strong>Why Traditional QEMU VMs Fail:</strong> Traditional virtual machines (KVM/QEMU) provide strong hardware isolation, but their boot process requires emulating legacy PCI devices, IDE controllers, and complex ACPI tables, requiring <strong>25 to 60 seconds</strong> to initialize.</li>
+          <li><strong>Why Docker Containers Fail for CI Isolation:</strong> Containers share the host Linux kernel. Running Docker-in-Docker (DinD, a Docker daemon running inside a container) requires granting <code>--privileged</code> flags, which exposes the host system to container escape vulnerabilities. For example, CVE-2022-0185 is a heap overflow (a memory-corruption bug) in the kernel's filesystem-context code that could be used to escape Kubernetes containers.</li>
+          <li><strong>Why Traditional QEMU VMs Fail:</strong> Traditional virtual machines (KVM for hardware acceleration, QEMU for device emulation) provide strong hardware isolation. Their boot process, however, emulates legacy PCI devices (older expansion-bus hardware), IDE disk controllers and complex ACPI tables (firmware descriptions of power and devices). That takes <strong>25 to 60 seconds</strong> to initialize.</li>
         </ul>
 
-        <p>Blacksmith leverages <strong>AWS Firecracker</strong>, an open-source Virtual Machine Monitor (VMM) written in Rust. Firecracker strips away all legacy PC peripherals, providing only minimal virtio devices (virtio-net, virtio-block, virtio-vsock, and serial console).</p>
+        <p>Blacksmith leverages <strong>AWS Firecracker</strong>, an open-source Virtual Machine Monitor (VMM) written in Rust. Firecracker strips away all legacy PC peripherals, providing only minimal virtio devices (virtio-net for networking, virtio-block for disks, virtio-vsock for host-to-guest sockets, and a serial console). Virtio is a standard for simple virtual devices that the guest kernel drives efficiently.</p>
 
         <div class="mermaid">
 flowchart TD
@@ -186,14 +195,14 @@ flowchart TD
   VM2 --> Proxy
         </div>
 
-        <p>Firecracker launches a dedicated Linux kernel with complete hardware virtualization in <strong>under 150 milliseconds</strong>. Wrapped inside the <code>jailer</code> daemon, each microVM runs under strict Linux namespaces (chroot, cgroups v2, seccomp filters), dropping root privileges immediately after KVM ioctl binding.</p>
+        <p>Firecracker launches a dedicated Linux kernel with complete hardware virtualization in <strong>under 150 milliseconds</strong>. Wrapped inside the <code>jailer</code> daemon, each microVM runs under strict Linux isolation controls: namespaces, a chroot (a restricted view of the filesystem), cgroups v2 (limits on CPU and memory use) and seccomp filters (limits on which system calls the process may make). It drops root privileges right after it attaches to KVM.</p>
       </section>
 
       <section id="cow-storage-snapshotting">
         <h2>4. Copy-on-Write NVMe Rootfs Snapshotting</h2>
-        <p>Standard CI runners spend 30–90 seconds pulling base images and preparing the root filesystem. Blacksmith achieves near-instantaneous runner initialization through <strong>Copy-on-Write (COW) root filesystem snapshotting</strong> directly on high-speed PCIe 5.0 NVMe SSDs.</p>
+        <p>Standard CI runners spend 30–90 seconds pulling base images and preparing the root filesystem. Blacksmith achieves near-instantaneous runner initialization through <strong>Copy-on-Write (COW) root filesystem snapshotting</strong> directly on high-speed PCIe 5.0 NVMe SSDs. In copy-on-write, the snapshot shares the base image's blocks (fixed-size chunks of disk) and stores only the blocks that change, in a separate delta.</p>
 
-        <p>Base runner images containing pre-warmed runtimes (Ubuntu 22.04 LTS, Docker Engine, Node.js, Python, Rust toolchains, Go) are maintained in read-only golden base volumes. When a GitHub Actions workflow job is scheduled:</p>
+        <p>Base runner images containing pre-warmed runtimes (Ubuntu 22.04 LTS, Docker Engine, Node.js, Python, Rust toolchains, Go) are kept as read-only "golden" base volumes, which serve as the master copy. When a GitHub Actions workflow job is scheduled:</p>
 
         <pre><code class="language-bash"># Instantaneous COW snapshot creation via Linux device-mapper
 # 1. Allocate a sparse COW delta device
@@ -208,18 +217,18 @@ dmsetup create runner_snap_10492 --table \
 # Boot time: < 45 ms
 </code></pre>
 
-        <p>Writes made by the CI job (temporary build artifacts, apt packages, docker image layers) write exclusively to the volatile COW delta device. Upon job completion, the device-mapper target is torn down and discarded in $O(1)$ time, guaranteeing that subsequent jobs receive pristine zero-contamination environments.</p>
+        <p>Writes made by the CI job (temporary build artifacts, apt packages, docker image layers) write exclusively to the volatile COW delta device. When the job finishes, the device-mapper target (the kernel mapping that connects the snapshot to the disk) is torn down and its COW delta is discarded. The notes put this at $O(1)$ time, meaning the cost does not grow with how much the job wrote. Each later job then starts from an unchanged base image.</p>
       </section>
 
       <section id="colocated-caching">
         <h2>5. Colocated Caching vs Remote Blob Egress</h2>
-        <p>Standard GitHub Actions dependency caching (<code>actions/cache</code>) transfers tar archives over public WAN networks to Azure Blob Storage. This creates severe throughput bottlenecks: transfers are typically bandwidth-capped at 100–300 MB/s, subject to rate limits and 10GB archive ceilings.</p>
+        <p>Standard GitHub Actions dependency caching (<code>actions/cache</code>) packs the dependencies into tar archives (single bundled files) and transfers them over the public internet (a wide-area network, or WAN) to Azure Blob Storage. This creates throughput bottlenecks: transfers are typically bandwidth-capped at 100–300 MB/s, subject to rate limits and 10GB archive ceilings.</p>
 
         <div class="note-box">
           <strong>The Network Hop Disadvantage:</strong> Downloading a 5 GB dependency cache over a 200 MB/s connection adds 25 seconds of idle wait time before compilation can even start.
         </div>
 
-        <p>Blacksmith resolves this by deploying a <strong>colocated caching reverse proxy</strong> situated directly on the bare-metal host network or adjacent Top-of-Rack (ToR) 100 GbE switches. Cache reads and writes bypass the public internet entirely, transferring at full PCIe/NVMe-over-Fabrics speeds:</p>
+        <p>Blacksmith resolves this by deploying a <strong>colocated caching reverse proxy</strong> situated on the bare-metal host itself or on the Top-of-Rack (ToR) switch in the same server rack. The ToR switch is the network switch that connects the machines in one rack, and 100 GbE means 100 gigabit-per-second Ethernet. Cache reads and writes stay off the public internet and run at PCIe and NVMe speeds (PCIe is the bus that links the SSD to the CPU). The throughput is capped by the slower of the two links, which the min() term in the formula expresses:</p>
 
         $$\text{Throughput}_{\text{colocated}} = \min(B_{\text{NVMe}}, B_{\text{100GbE}}) \approx 3.2\text{--}4.5\text{ GB/s}$$
 
@@ -228,7 +237,7 @@ dmsetup create runner_snap_10492 --table \
 
       <section id="drop-in-integration">
         <h2>6. Drop-In GitHub Actions Runner Mechanics</h2>
-        <p>Adoption friction is the primary barrier to infrastructure migrations. Blacksmith acts as a drop-in runner backend by implementing the GitHub Actions self-hosted runner protocol. Teams integrate Blacksmith simply by changing a single line in their workflow YAML:</p>
+        <p>Adoption friction is the primary barrier to infrastructure migrations. A self-hosted runner is a machine that runs GitHub Actions jobs instead of GitHub's own machines. Blacksmith acts as a drop-in runner backend by implementing that protocol. Teams integrate Blacksmith simply by changing a single line in their workflow YAML:</p>
 
         <div class="code-wrapper">
           <div class="code-header">
@@ -262,6 +271,10 @@ jobs:
           cargo test --all
 </code></pre>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: what changes in the workflow</div>
+          <p>The <code>runs-on</code> label is the change that moves the jobs to Blacksmith's runners. The example's cache step also uses <code>useblacksmith/cache</code>, a Blacksmith action, in place of <code>actions/cache</code>, so the workflow change is not only the <code>runs-on</code> line.</p>
+        </div>
       </section>
 
       <section id="tradeoffs-engineering">
@@ -269,20 +282,20 @@ jobs:
         <p>Operating bare-metal gaming silicon at cloud scale introduces unique engineering trade-offs that standard cloud hypervisors do not encounter:</p>
 
         <h3>1. Multi-Tenant CPU Throttling vs. Core Pinning</h3>
-        <p>Consumer CPUs dynamically boost clock frequencies based on thermal headroom (Precision Boost Overdrive / Thermal Velocity Boost). If multiple tenants on the same physical chip execute AVX-512 instructions simultaneously, the CPU will throttle all cores down to prevent exceeding Thermal Design Power (TDP). Blacksmith mitigates this via strict <strong>Linux cgroups v2 <code>cpuset</code> pinning</strong>, assigning dedicated physical cores to active microVMs rather than hyperthreaded virtual threads.</p>
+        <p>Consumer CPUs raise their clock speeds automatically when there is thermal headroom, meaning spare capacity before the chip gets too hot (AMD's Precision Boost Overdrive and Intel's Thermal Velocity Boost are examples). If several tenants on the same physical chip run AVX-512 instructions (wide vector instructions that draw a lot of power) at the same time, the CPU lowers the clock on all cores to stay within its Thermal Design Power (TDP, the heat and power budget it is designed for). Blacksmith mitigates this via strict <strong>Linux cgroups v2 <code>cpuset</code> pinning</strong>, assigning dedicated physical cores to active microVMs rather than hyperthreaded virtual threads (two logical threads that share one physical core).</p>
 
         <h3>2. Lack of Hyperscaler Elastic Autoscaling</h3>
-        <p>Unlike AWS EC2, where an API call provisions 1,000 instances in minutes, bare-metal hardware must be physical racking, stacked, and managed. Blacksmith must maintain warm pools of pre-booted microVMs and predict peak customer commit spikes (typically 9 AM – 11 AM EST) using predictive time-series forecasting models.</p>
+        <p>Unlike AWS EC2, where an API call provisions 1,000 instances in minutes, bare-metal hardware must be physical racking, stacked, and managed. Blacksmith must maintain warm pools of pre-booted microVMs and predict peak customer commit spikes (typically 9 AM – 11 AM EST) using forecasting models built on time-series data (measurements taken at regular intervals over time).</p>
       </section>
 
       <section id="key-takeaways">
         <h2>8. Key Architectural Takeaways</h2>
         <div class="note-box">
           <ul>
-            <li><strong>Single-Thread IPC Trumps Core Count:</strong> CI/CD compilation is constrained by Amdahl's Law. Upgrading from 2.6 GHz server Xeons to 5.7 GHz workstation silicon delivers a 2x latency reduction out of the box.</li>
-            <li><strong>Firecracker Solves the Security/Speed Dilemma:</strong> Sub-150ms microVM boot times enable ephemeral, zero-trust virtual machines that allow full root/Docker privileges without container escape risks.</li>
+            <li><strong>Single-Thread IPC (instructions per clock) Trumps Core Count:</strong> CI/CD compilation is constrained by Amdahl's Law. Upgrading from 2.6 GHz server Xeons to 5.7 GHz workstation silicon delivers a 2x latency reduction out of the box.</li>
+            <li><strong>Firecracker Solves the Security/Speed Dilemma:</strong> Sub-150ms microVM boot times enable ephemeral (created per job and discarded afterwards), zero-trust virtual machines that allow full root and Docker privileges without the shared-kernel risk of containers.</li>
             <li><strong>Colocate the Cache:</strong> IO bottlenecks negate CPU speedups. Moving the cache from remote Azure Blob storage to host-local NVMe cuts cache restore times from 25s to 1.2s.</li>
-            <li><strong>Zero Migration Friction:</strong> Compatibility with existing GitHub Actions workflow manifests eliminates engineering friction and accelerates organizational adoption.</li>
+            <li><strong>Low Migration Cost:</strong> Existing GitHub Actions workflow files can be reused with a runner label change, which lowers the cost of adoption.</li>
           </ul>
         </div>
       </section>
