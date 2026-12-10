@@ -103,6 +103,19 @@
         <div class="note-box">
           <strong>The Rockset Solution:</strong> Decouple query compute completely from storage state. By employing stateless <strong>Aggregator</strong> pools that compile distributed query plans and execute push-down operations across stateful <strong>Leaf</strong> nodes, query compute scales horizontally on demand in seconds without re-sharding storage.
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Head-of-line blocking:</strong> a slow request at the front of a queue holds up every request behind it.</li>
+            <li><strong>Tail latency:</strong> the slow end of the response-time range. p99 latency is the time that 99% of requests beat, so tail latency is the time the slowest 1% take.</li>
+            <li><strong>ANSI SQL:</strong> the standard SQL dialect that most relational databases share, so queries written for one engine run on others with few changes.</li>
+            <li><strong>Aggregator and Leaf:</strong> an Aggregator is a stateless node that plans and coordinates a query. A Leaf is a stateful node that stores a part of the data and does the scanning and filtering close to that data.</li>
+            <li><strong>Converged Index:</strong> Rockset's term for storing each field in several index types at once, so that the optimizer can choose among them.</li>
+            <li><strong>RocksDB:</strong> an open-source embedded key-value storage engine that Rockset used underneath its indexes.</li>
+            <li><strong>Stateless versus stateful:</strong> a stateless node holds no data of its own and can be replaced at any time. A stateful node holds data, so moving or replacing it takes more work.</li>
+          </ul>
+          <p>Source for the company history: OpenAI announced on June 21, 2024 that it had acquired Rockset (<a href="https://openai.com/index/openai-acquires-rockset/" target="_blank" rel="noopener">OpenAI announcement</a>). The notes below describe the architecture as it was designed.</p>
+        </div>
       </section>
 
       <section id="aggregator-query-lifecycle">
@@ -138,7 +151,17 @@ flowchart TD
 
       <section id="cbo-predicate-pushdown">
         <h2>3. Cost-Based Optimization &amp; Predicate Pushdown</h2>
-        <p>Rockset's Cost-Based Optimizer (CBO) leverages metadata continuously maintained by the <strong>Converged Index</strong>—such as hyperloglog cardinality estimations, min/max values, and null counts—to transform logical relational expressions into optimal physical operators.</p>
+        <p>Rockset's Cost-Based Optimizer (CBO) leverages metadata continuously maintained by the <strong>Converged Index</strong>, such as HyperLogLog cardinality estimates, min/max values, and null counts. It uses this metadata to transform logical relational expressions into optimal physical operators. A cost-based optimizer compares the estimated cost of each possible plan and picks the cheapest one.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the optimizer statistics</div>
+          <ul>
+            <li><strong>Cardinality:</strong> the number of distinct values in a column. HyperLogLog is a method that estimates this count in a small, fixed amount of memory.</li>
+            <li><strong>Min/max values:</strong> the smallest and largest value stored in a column. The optimizer uses them to skip data that cannot match a filter.</li>
+            <li><strong>Selectivity:</strong> the fraction of rows that a filter keeps. A filter with 5% selectivity keeps 5% of rows.</li>
+            <li><strong>Predicate:</strong> the filter condition, such as <code>status = 'COMPLETED'</code>.</li>
+            <li><strong>Projection:</strong> the list of columns that the query needs. Pushing it down means the Leaf reads only those columns.</li>
+          </ul>
+        </div>
 
         <h3>1. Aggressive Predicate &amp; Projection Pushdown</h3>
         <p>Rather than pulling raw records across the network into the Aggregator, the optimizer pushes filtering predicates and mathematical projections directly down to the Leaf nodes hosting the relevant RocksDB shards. If a query filters <code>WHERE created_at > 1704067200 AND status = 'COMPLETED'</code>, the Leaf node uses its local Inverted Index to isolate qualifying rows before paging any data into memory.</p>
@@ -154,7 +177,16 @@ flowchart TD
 
       <section id="leaf-vectorized-execution">
         <h2>4. Leaf-Level Vectorized Execution (SIMD)</h2>
-        <p>Traditional database engines use the classic <strong>Volcano Iterator Model</strong>, where each relational operator calls <code>next()</code> to evaluate one tuple at a time. This introduces massive virtual function call overhead, poor instruction cache locality, and zero CPU SIMD utilization.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: vectorized execution terms</div>
+          <ul>
+            <li><strong>Volcano iterator model:</strong> each operator (scan, filter, join) exposes a <code>next()</code> call that returns one row, and operators are chained so that each one pulls rows from the one below.</li>
+            <li><strong>SIMD (single instruction, multiple data):</strong> one CPU instruction that operates on several values at once. AVX2 and AVX-512 are Intel instruction sets for this, and Neon is the ARM equivalent.</li>
+            <li><strong>Columnar chunk:</strong> a block of values from one column stored next to each other, which lets the CPU read them in one pass.</li>
+            <li><strong>NVMe:</strong> a fast type of solid-state disk that connects directly to the PCIe bus.</li>
+          </ul>
+        </div>
+        <p>Traditional database engines use the classic <strong>Volcano Iterator Model</strong>, where each relational operator calls <code>next()</code> to evaluate one tuple at a time. This introduces large virtual function call overhead, poor instruction cache locality, and almost no use of CPU SIMD.</p>
 
         <p>Rockset's Leaf execution engine operates on <strong>vectorized batches of 1024 values</strong>. Implemented in modern C++, the engine compiles vector kernels that leverage hardware SIMD instructions (Intel AVX2, AVX-512, and ARM Neon):</p>
 
@@ -192,10 +224,21 @@ void vectorized_sum_kernel(const double* __restrict__ values,
         <p>Unlike search engines that forbid joins, Rockset supports full distributed ANSI SQL joins. The Aggregator selects the join algorithm based on cost and table cardinality:</p>
 
         <h3>A. Broadcast Hash Join</h3>
-        <p>When joining a massive fact collection (e.g., 500M <code>transactions</code>) with a smaller dimension collection (e.g., 50k <code>merchants</code>), the Aggregator pulls the small dimension table, builds an in-memory hash table, and <strong>broadcasts</strong> the entire hash table to all Leaf nodes. Each Leaf evaluates the join locally against its local fact shards with zero network data shuffling.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: join terms</div>
+          <ul>
+            <li><strong>Join:</strong> combines rows from two tables where a key matches, such as a customer ID in <code>orders</code> and in <code>customers</code>.</li>
+            <li><strong>Hash join:</strong> builds a hash table (a lookup table keyed by the join column) from one table, then probes it with each row of the other table.</li>
+            <li><strong>Fact and dimension tables:</strong> a fact table holds one row per event, such as a payment. A dimension table holds descriptive data about the things those events refer to, such as merchants.</li>
+            <li><strong>Cardinality (in joins):</strong> the number of rows, which decides which table is small enough to copy to every node.</li>
+          </ul>
+        </div>
+        <p>When joining a massive fact collection (e.g., 500M <code>transactions</code>) with a smaller dimension collection (e.g., 50k <code>merchants</code>), the Aggregator pulls the small dimension table, builds an in-memory hash table, and <strong>broadcasts</strong> the entire hash table to all Leaf nodes.</p>
+        <p>Broadcasting means sending a full copy to every node. It works only when the copy is small enough to fit in memory on each node.</p> Each Leaf evaluates the join locally against its local fact shards with zero network data shuffling.</p>
 
         <h3>B. Distributed Hash Shuffle Join</h3>
         <p>When joining two massive collections (e.g., <code>orders</code> and <code>order_items</code>), neither fits in a single node's RAM. The Aggregator configures an intermediate hash shuffle: Leaf nodes partition intermediate result sets by $\text{hash}(\text{join\_key}) \pmod K$ and stream them across worker nodes, enabling horizontally scalable distributed hash joins.</p>
+        <p>The modulo step (mod K) assigns each row to one of K worker nodes. Rows with the same join key always get the same number, so matching rows from both tables meet on the same worker.</p>
       </section>
 
       <section id="elastic-aggregator-scaling">
@@ -209,6 +252,15 @@ void vectorized_sum_kernel(const double* __restrict__ values,
 
       <section id="production-benchmarks">
         <h2>7. Empirical Query Latency &amp; QPS Scaling</h2>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading the table</div>
+          <ul>
+            <li><strong>QPS:</strong> queries per second that the system handles at the same time.</li>
+            <li><strong>p50 (median):</strong> half of the queries finish faster than this time.</li>
+            <li><strong>p99:</strong> 99 out of 100 queries finish faster than this time.</li>
+            <li><strong>Aggregator CPU:</strong> how busy the Aggregator processors are. Higher values mean less spare capacity.</li>
+          </ul>
+        </div>
         <div class="comparison-table">
           <table>
             <thead>
@@ -260,7 +312,7 @@ void vectorized_sum_kernel(const double* __restrict__ values,
           <ul>
             <li><strong>Separate Coordination from Storage:</strong> Decoupling stateless Aggregators from stateful Leaves enables on-demand horizontal compute scaling in seconds.</li>
             <li><strong>Push Predicates to the Edge:</strong> Pushing filters and partial aggregations down to Leaf nodes eliminates 90% of inter-node network data transfer.</li>
-            <li><strong>Vectorized SIMD Execution is Mandatory:</strong> Modern analytics engines must ditch tuple-at-a-time Volcano models in favor of 1024-value AVX vector blocks to saturate memory bandwidth.</li>
+            <li><strong>Vectorized SIMD Execution is Mandatory:</strong> Modern analytics engines must replace tuple-at-a-time Volcano models in favor of 1024-value AVX vector blocks to saturate memory bandwidth.</li>
             <li><strong>Hybrid Join Strategies Enable Real-Time SQL:</strong> Dynamically choosing between broadcast joins and distributed hash shuffles allows real-time execution of complex multi-table SQL queries.</li>
           </ul>
         </div>

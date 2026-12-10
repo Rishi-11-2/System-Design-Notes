@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>API Composition Pattern: Query Aggregation & In-Memory Joins — System Design Notes</title>
-  <meta name="description" content="Master the API Composition Pattern in microservices: parallel fan-out, API gateways, aggregation layers, handling tail latency amplification, partial failures, and comparison with CQRS.">
+  <meta name="description" content="Learn the API Composition Pattern in microservices: parallel fan-out, API gateways, aggregation layers, handling tail latency amplification, partial failures, and comparison with CQRS.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -68,7 +68,7 @@
           <span class="source-link">Dissection based on <a href="https://www.youtube.com/watch?v=5pYLlYsy6fQ" target="_blank" rel="noopener">Architecture Series (video)</a></span>
         </div>
         <h1 class="article-title">API Composition Pattern: Query Aggregation & In-Memory Joins</h1>
-        <p class="article-subtitle">Master the API Composition Pattern in microservices: parallel fan-out, API gateways, aggregation layers, handling tail latency amplification, partial failures, and comparison with CQRS.</p>
+        <p class="article-subtitle">Learn the API Composition Pattern in microservices: parallel fan-out, API gateways, aggregation layers, handling tail latency amplification, partial failures, and comparison with CQRS.</p>
         <div class="pdf-download-card">
           <div class="pdf-info">
             <span class="pdf-badge">Companion Resource</span>
@@ -99,6 +99,15 @@ WHERE o.id = 'ORD-9842';</code></pre>
         <p>
           In microservices, these tables reside in separate databases managed by different teams. The <strong>API Composition Pattern</strong> solves this by introducing a service (the API Composer, Aggregator, or API Gateway) that queries each microservice via RPC and merges the returned datasets in memory.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms in this section</div>
+          <ul>
+            <li><strong>Database per Service:</strong> each microservice owns its own database, and no other service reads that database directly.</li>
+            <li><strong>RPC (remote procedure call):</strong> calling a function on another service over the network, usually over HTTP or gRPC, and getting the result back.</li>
+            <li><strong>Join:</strong> combines rows from two tables where a key matches. In a monolith the database does this. With separate databases, the composer must do it in its own memory.</li>
+            <li><strong>Backend-for-Frontend (BFF):</strong> a small service built for one client type, such as the mobile app, that gathers the data that client needs.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="architecture-of-composer">
@@ -151,7 +160,7 @@ WHERE o.id = 'ORD-9842';</code></pre>
       <section id="parallelization-and-tail-latency">
         <h2>3. Concurrent Fan-Out &amp; Tail Latency Amplification</h2>
         <p>
-          Executing calls sequentially ($L = L_1 + L_2 + L_3 + L_4$) produces unacceptably high latency. An efficient Composer executes remote calls <strong>concurrently in parallel</strong> (using Go <code>errgroup</code>, Java <code>CompletableFuture</code>, or Node.js <code>Promise.all</code>).
+          Executing calls sequentially ($L = L_1 + L_2 + L_3 + L_4$) produces unacceptably high latency. An efficient Composer executes remote calls <strong>concurrently in parallel</strong> (using Go <code>errgroup</code>, which runs goroutines together and collects their errors; Java <code>CompletableFuture</code>; or Node.js <code>Promise.all</code>, which waits for a set of promises).
         </p>
         <p>
           Overall response time becomes:
@@ -160,10 +169,18 @@ WHERE o.id = 'ORD-9842';</code></pre>
 
         <h3>Tail Latency (p99) Amplification</h3>
         <p>
-          However, fan-out architectures suffer from severe tail latency amplification. If each of the 4 downstream services has a 99th percentile (p99) latency of 200ms, the probability that <em>at least one</em> downstream call hits the p99 tail is:
+          However, fan-out architectures suffer from large tail latency amplification. If each of the 4 downstream services has a 99th percentile (p99) latency of 200ms, the probability that <em>at least one</em> downstream call hits the p99 tail is:
           $$P(\text{tail}) = 1 - (1 - 0.01)^4 = 1 - (0.99)^4 \approx 3.94\%$$
-          If the Composer fans out to 15 microservices, $1 - (0.99)^{15} \approx 14\%$. Nearly 1 out of every 7 requests to the Composer suffers p99 tail latency!
+          If the Composer fans out to 15 microservices, $1 - (0.99)^{15} \approx 14\%$. Nearly 1 in every 7 requests to the Composer suffers p99 tail latency.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: why the tail adds up</div>
+          <ul>
+            <li><strong>p99 latency:</strong> 99 out of 100 calls finish faster than this time. The slowest 1% are the tail.</li>
+            <li><strong>Fan-out:</strong> one incoming request that triggers many downstream calls. The composer waits for all of them, so the slowest call sets the response time.</li>
+            <li><strong>Why the formula works:</strong> each call has a 1% chance (0.01) of being in its tail. The chance that none of the calls is in its tail is $(0.99)^k$ for k calls, so the chance that at least one is in its tail is $1 - (0.99)^k$. This assumes the calls are independent.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="multilevel-composition">
@@ -192,10 +209,22 @@ WHERE o.id = 'ORD-9842';</code></pre>
           <li><strong>Fail-Open Degradation (Non-Essential Domains):</strong> Return the primary order and shipping details, but return an empty array or cached fallback for recommendations (<code>"recommendations": []</code>). The user experience remains functional.</li>
           <li><strong>Fail-Closed Abort (Mission-Critical Domains):</strong> If the core Order or Payment service fails, the entire aggregated request must abort immediately with a <code>502 Bad Gateway</code> or <code>504 Gateway Timeout</code>, rather than rendering a corrupted checkout screen.</li>
         </ul>
+        <p>
+          The two terms describe what happens when a dependency fails. <strong>Fail-open</strong> keeps serving the request without that dependency. <strong>Fail-closed</strong> refuses the request. The choice depends on whether the missing data is critical. A 502 error means the gateway received a bad response from an upstream service. A 504 error means the upstream service did not answer in time.
+        </p>
       </section>
 
       <section id="api-composition-vs-cqrs">
         <h2>6. API Composition vs. CQRS Materialized Views</h2>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: CQRS and materialized views</div>
+          <ul>
+            <li><strong>CQRS (command query responsibility segregation):</strong> writes and reads use separate models. The read side is a copy built for queries.</li>
+            <li><strong>Materialized view:</strong> a stored, precomputed result that is updated when the source data changes, so reads do not need joins at query time.</li>
+            <li><strong>CDC (change data capture):</strong> a method that streams each database change as an event, so other systems can update their copy.</li>
+            <li><strong>Eventual consistency:</strong> the copy catches up after a short delay, so a read just after a write can return older data.</li>
+          </ul>
+        </div>
         <table>
           <thead>
             <tr>
@@ -233,9 +262,9 @@ WHERE o.id = 'ORD-9842';</code></pre>
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
           <li><strong>Timeout Budget Enforcement:</strong> Enforce parallel context deadlines; abort downstream RPCs as soon as the composer budget expires.</li>
-          <li><strong>In-Memory Join Memory Bounds:</strong> Limit query page sizes (e.g. <code>max_items = 50</code>) to prevent OOM panics during in-memory joining.</li>
+          <li><strong>In-Memory Join Memory Bounds:</strong> Limit query page sizes (e.g. <code>max_items = 50</code>) to prevent out-of-memory (OOM) crashes during in-memory joining.</li>
           <li><strong>Circuit Breakers on Fan-Out:</strong> Equip each downstream client stub with an isolated circuit breaker.</li>
-          <li><strong>Distributed Tracing Context:</strong> Propagate the composer's span context to all concurrent downstream goroutines/threads.</li>
+          <li><strong>Distributed Tracing Context:</strong> Propagate the composer's trace context (the ID that links all the steps of one request in a distributed trace) to all concurrent downstream goroutines (Go's lightweight threads) or threads.</li>
         </ul>
       </section>
 

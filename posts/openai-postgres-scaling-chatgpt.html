@@ -92,9 +92,9 @@
       </blockquote>
 
       <h2 id="hypergrowth-context">1. Hypergrowth &amp; The Monolith Counter-Narrative</h2>
-      <p>When ChatGPT launched in late 2022, it became the fastest-growing consumer application in internet history, surging to over 800 million active users. During this multi-order-of-magnitude demand explosion, conventional industry wisdom dictated that an infrastructure team must immediately migrate to distributed NewSQL databases (e.g., CockroachDB, Spanner, YugabyteDB) or execute complex horizontal database sharding.</p>
+      <p>When ChatGPT launched in late 2022, it became one of the fastest-growing consumer applications in internet history, reaching over 800 million active users. Conventional industry advice at this point was to move the database to a distributed NewSQL system (a database that keeps SQL and transactions but spreads data across many machines, such as CockroachDB, Spanner or YugabyteDB). The other common option was to split the data across many databases, which is called sharding.</p>
 
-      <p>OpenAI chose an audacious counter-narrative: <strong>keep the core relational database on a single monolithic PostgreSQL primary instance</strong> and scale everything around it through extreme application-layer discipline, connection pooling, and aggressive read-replica fanout.</p>
+      <p>OpenAI took an unusual approach. It kept the core relational database on a single PostgreSQL primary instance, which is the one server that accepts writes. It then scaled everything around that server through strict limits in the application, connection pooling, and many read replicas (copies of the database that serve reads).</p>
 
       <div class="stats-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin: 1.5rem 0;">
         <div style="background: var(--code-bg); border: 1px solid var(--border); padding: 1.25rem; border-radius: 8px;">
@@ -120,24 +120,24 @@
 
       <div class="mermaid">
 flowchart TD
-  subgraph ClientIngress["Global Client Ingress"]
-    WebClient["ChatGPT Web & Mobile Clients"] --> API["OpenAI API Gateway Fleet"]
+  subgraph ClientIngress["Client ingress"]
+    WebClient["ChatGPT clients"] --> API["API gateway fleet"]
   end
 
-  subgraph ConnectionLayer["Connection Pooling Fleet (PgBouncer)"]
-    API --> PgBPool["PgBouncer Cluster (Transaction-Level Mode)"]
+  subgraph ConnectionLayer["Connection pooling"]
+    API --> PgBPool["PgBouncer cluster<br/>(transaction mode)"]
   end
 
-  subgraph DatabaseTier["PostgreSQL Cluster Architecture"]
-    PgBPool -->|"Sync Transactional Writes (< 5%)"| Primary[("Single PostgreSQL Primary Writer")]
-    Primary -.->|"Asynchronous WAL Streaming Replication"| HotStandby[("Synchronous Hot Standby (Zero-Data-Loss Failover)")]
-    Primary -.->|"WAL Streaming"| ReplicaPool["~50 Geo-Distributed Read Replicas"]
-    
-    PgBPool -->|"Distributed Reads (> 95%)"| ReplicaPool
+  subgraph DatabaseTier["PostgreSQL cluster"]
+    PgBPool -->|"Writes (less than 5%)"| Primary[("Single primary<br/>writer")]
+    Primary -.->|"Asynchronous WAL<br/>streaming replication"| HotStandby[("Synchronous hot standby<br/>(zero-data-loss failover)")]
+    Primary -.->|"WAL streaming"| ReplicaPool["About 50 geo-distributed<br/>read replicas"]
+
+    PgBPool -->|"Reads (more than 95%)"| ReplicaPool
   end
 
-  subgraph OffloadedTier["NoSQL & Ephemeral Storage"]
-    API -.->|"Session Payloads & Prompt Tokens"| CosmosDB[("Azure Cosmos DB / Distributed Cache")]
+  subgraph OffloadedTier["NoSQL and ephemeral storage"]
+    API -.->|"Session payloads<br/>and prompt tokens"| CosmosDB[("Azure Cosmos DB<br/>and distributed cache")]
   end
       </div>
 
@@ -147,9 +147,29 @@ flowchart TD
         <li><strong>Synchronous Hot Standby:</strong> Maintains synchronous replication with an automated failover partner to ensure zero Recovery Point Objective ($RPO = 0$) during hardware faults.</li>
         <li><strong>50 Asynchronous Read Replicas:</strong> Absorb 95%+ of global read traffic, distributed across availability zones and regional clusters to minimize user latency.</li>
       </ul>
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: replication and failover terms</div>
+        <ul>
+          <li><strong>Primary and replica:</strong> the primary accepts all writes. Replicas receive a copy of every change and serve reads.</li>
+          <li><strong>WAL (write-ahead log):</strong> PostgreSQL's log of every change, written to disk before the change is applied. Streaming it to replicas is how they stay up to date.</li>
+          <li><strong>Hot standby:</strong> a running replica that can take over as primary if the primary fails.</li>
+          <li><strong>Asynchronous replication:</strong> the primary does not wait for replicas before confirming a write, so a replica can lag slightly behind.</li>
+          <li><strong>RPO (recovery point objective):</strong> how much recent data you can afford to lose in a failure. An RPO of zero means no committed write may be lost.</li>
+          <li><strong>Two-phase commit (2PC):</strong> a protocol in which several databases vote on a transaction and then all commit or all abort. Avoiding it is simpler when only one database accepts writes.</li>
+        </ul>
+      </div>
 
       <h2 id="connection-pooling">3. PgBouncer &amp; Connection Lifecycle Management</h2>
-      <p>PostgreSQL uses a process-per-connection concurrency model: every client TCP connection spawns a separate OS process, consuming ~10 MB of RAM plus internal buffer caches. If OpenAI allowed tens of thousands of container pods to connect directly to PostgreSQL, the database would crash from memory exhaustion and OS context-switch thrashing.</p>
+      <p>PostgreSQL uses a process-per-connection concurrency model: every client TCP connection spawns a separate OS process, consuming ~10 MB of RAM plus internal buffer caches. If OpenAI allowed tens of thousands of container pods to connect directly to PostgreSQL, the database would run out of memory. The operating system would also spend much of its time switching between processes (context-switch thrashing).</p>
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: connection terms</div>
+        <ul>
+          <li><strong>TCP connection:</strong> a network link between the application and the database. Each one is a separate channel.</li>
+          <li><strong>Context switch:</strong> the CPU stops one process and starts another. Each switch costs time, so too many active processes slow the machine down.</li>
+          <li><strong>Connection pool:</strong> a set of already open connections that many clients share, so no client has to open its own.</li>
+          <li><strong>Backend connection:</strong> a connection from the pooler to PostgreSQL itself.</li>
+        </ul>
+      </div>
 
       <div class="box">
         <div class="box-title">Transaction-Level Pooling via PgBouncer</div>
@@ -161,7 +181,7 @@ flowchart TD
       </div>
 
       <h2 id="read-write-split">4. Read/Write Segregation Architecture</h2>
-      <p>To keep the primary database from melting under 800 million users, the application layer strictly segregates write queries from read queries:</p>
+      <p>To keep the primary database from being overloaded by 800 million users, the application layer separates write queries from read queries:</p>
 
       <pre><code class="language-python"># Application routing decorator for Database Router
 class DatabaseRouter:
@@ -178,14 +198,18 @@ class DatabaseRouter:
 
       <p><strong>Managing Replication Lag:</strong></p>
       <p>Because read replicas receive updates via asynchronous WAL streaming, they experience a typical lag of 10–100ms. If a user updates their billing subscription and immediately reads their profile, querying a replica could show stale data (violating <em>Read-Your-Own-Writes Consistency</em>). OpenAI solves this by tracking the user's last mutation timestamp: if an edit occurred within the last 5 seconds, reads for that user are temporarily pinned to the primary.</p>
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: replication lag and read-your-own-writes</div>
+        <p><strong>Replication lag</strong> is the delay between a write on the primary and its appearance on a replica. <strong>Read-your-own-writes</strong> is the guarantee that a user always sees their own latest change. Pinning a user's reads to the primary for a short window restores this guarantee without sending all traffic to the primary.</p>
+      </div>
 
       <h2 id="application-hardening">5. Application-Layer Hardening &amp; Lazy Writes</h2>
-      <p>The primary database survived because OpenAI ruthlessly optimized query patterns in the application codebase:</p>
+      <p>The primary database stayed healthy because OpenAI carefully optimized query patterns in the application codebase:</p>
 
       <div class="grid-2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5rem 0;">
         <div style="background: var(--code-bg); border: 1px solid var(--border); padding: 1.25rem; border-radius: 8px;">
           <h4 style="color: var(--accent); margin-top: 0;">Eliminating N+1 ORM Joins</h4>
-          <p style="font-size: 0.9rem; margin-bottom: 0;">Default ORMs often generate massive, unindexed Cartesian product joins. OpenAI banned unindexed ORM queries, replacing them with hand-crafted SQL statements targeting explicit composite indexes.</p>
+          <p style="font-size: 0.9rem; margin-bottom: 0;">Default ORMs (object-relational mappers, libraries that generate SQL from code objects) can produce large joins with no index, which become a Cartesian product: every row of one table paired with every row of the other. OpenAI banned unindexed ORM queries, replacing them with hand-written SQL that uses explicit composite indexes (indexes on several columns together).</p>
         </div>
         <div style="background: var(--code-bg); border: 1px solid var(--border); padding: 1.25rem; border-radius: 8px;">
           <h4 style="color: var(--accent); margin-top: 0;">Lazy &amp; Batched Writes</h4>
@@ -201,14 +225,24 @@ class DatabaseRouter:
       </ul>
 
       <h2 id="failure-modes-sevs">7. Real-World SEVs: Cache Storms &amp; Retries</h2>
-      <p>Operating a single primary at this scale exposed critical failure modes during major incidents (SEVs):</p>
+      <p>Operating a single primary at this scale exposed serious failure modes during major incidents. SEV is the term for a severity-rated incident, where a higher severity means a bigger impact on users:</p>
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: failure terms</div>
+        <ul>
+          <li><strong>Cache stampede:</strong> a popular cache entry expires or is evicted, and many requests miss at the same moment and all query the database.</li>
+          <li><strong>Retry storm:</strong> clients retry failed requests at once, which adds more load to the system that is already struggling.</li>
+          <li><strong>Exponential backoff with jitter:</strong> each retry waits longer than the last, and a random offset spreads retries out so they do not arrive together.</li>
+          <li><strong>Load shedding:</strong> the server rejects some requests on purpose so that the rest can finish.</li>
+          <li><strong>Circuit breaker:</strong> stops calls to a failing dependency for a cool-down period, so it can recover.</li>
+        </ul>
+      </div>
 
       <div class="box">
         <div class="box-title">Anatomy of the Cascading Outage Loop</div>
         <ol style="margin-left: 14px; margin-bottom: 2px;">
           <li><strong>The Cache Stampede:</strong> An operational glitch in the Redis caching layer caused an eviction of popular tenant metadata. Suddenly, 50,000 requests/sec bypassed the cache and hit the PostgreSQL primary simultaneously.</li>
           <li><strong>Connection Queue Saturation:</strong> Query latencies spiked from 2ms to 800ms. PgBouncer queues filled up, causing API endpoints to time out.</li>
-          <li><strong>The Cascading Retry Storm:</strong> Upstream microservices and web clients automatically retried timed-out requests with aggressive retry policies. This multiplied the incoming write load by 3x, locking CPU utilization at 100% until upstream circuit breakers tripped and load shedders dropped traffic.</li>
+          <li><strong>The Cascading Retry Storm:</strong> Upstream microservices and web clients automatically retried timed-out requests with aggressive retry policies. This multiplied the incoming write load by 3x, keeping CPU utilization at 100% until upstream circuit breakers tripped and load shedders dropped traffic.</li>
         </ol>
       </div>
 
@@ -216,8 +250,8 @@ class DatabaseRouter:
 
       <h2 id="architectural-verdict">8. Engineering Takeaways: When NOT to Shard</h2>
       <ol>
-        <li><strong>Exhaust Monolithic Optimizations First:</strong> Sharding introduces severe distributed complexity: loss of cross-shard foreign keys, complex distributed transactions, and split-brain hazards. A tuned PostgreSQL primary with PgBouncer can handle hundreds of millions of users if reads are segregated.</li>
-        <li><strong>Read Scaling Buys Time:</strong> If your workload is >90% reads, 50 read replicas will absorb nearly all user traffic, letting a single writer focus entirely on state transitions.</li>
+        <li><strong>Exhaust Monolithic Optimizations First:</strong> Sharding adds large distributed complexity: loss of cross-shard foreign keys, complex distributed transactions, and split-brain risk (two parts of the system both accepting writes for the same data). A tuned PostgreSQL primary with PgBouncer can handle hundreds of millions of users if reads are segregated.</li>
+        <li><strong>Read Scaling Buys Time:</strong> If your workload is more than 90% reads, 50 read replicas will absorb nearly all user traffic, letting a single writer focus entirely on state transitions.</li>
         <li><strong>Defend the Database with Circuit Breakers:</strong> The database must never be the component that handles traffic surges. Rate limiters, request coalescing, and load shedding must protect the database at the edge.</li>
       </ol>
     </article>

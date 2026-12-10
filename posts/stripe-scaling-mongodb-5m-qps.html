@@ -113,16 +113,27 @@
         </div>
       </div>
 
-      <p>When Stripe was founded in 2011, cloud-managed database solutions (like MongoDB Atlas) did not exist. Facing hyper-growth, Stripe chose to build an in-house Database-as-a-Service (DBaaS) platform named <strong>DocDB</strong>, wrapping standard open-source MongoDB Community Edition in a resilient, horizontally scalable control plane.</p>
+      <p>When Stripe was founded in 2010, hosted database services such as MongoDB Atlas were not yet an option. Facing rapid growth, Stripe chose to build an in-house Database-as-a-Service (DBaaS) platform named <strong>DocDB</strong>. DocDB wraps standard open-source MongoDB Community Edition in a resilient, horizontally scalable control plane. The control plane is the layer that decides where data lives and how it moves.</p>
 
       <h2 id="why-docdb">2. Evolution: From Raw MongoDB to DocDB</h2>
       <p>While raw MongoDB provides document flexibility and JSON-native developer productivity, out-of-the-box cluster architectures face fundamental scaling ceilings under financial workloads:</p>
       <ul>
         <li><strong>Mongos Routing Ceilings:</strong> Native MongoDB sharding relies on <code>mongos</code> routing daemons and centralized config replica sets. At thousands of shards and millions of concurrent client connections, metadata synchronization becomes a severe contention point.</li>
-        <li><strong>Hot Shard Vulnerability:</strong> Large enterprise merchants (e.g., Shopify, Amazon, Zoom) generate massive transaction spikes that easily saturate a single physical shard's CPU, disk IOPS, and memory.</li>
+        <li><strong>Hot Shard Vulnerability:</strong> Large enterprise merchants (e.g., Shopify, Amazon, Zoom) generate large transaction spikes that easily saturate a single physical shard's CPU, disk IOPS, and memory.</li>
         <li><strong>Heavy Monolithic Shards:</strong> When physical shards swell past several terabytes, backup restoration, replica rebuilds, and disk resync operations take days, dramatically increasing Mean Time To Repair (MTTR).</li>
       </ul>
 
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: terms used in this post</div>
+        <ul>
+          <li><strong>QPS (queries per second):</strong> how many database queries arrive each second. 5M QPS means five million queries per second.</li>
+          <li><strong>Shard:</strong> one database cluster that holds a slice of the total data. Sharding splits the data across many of them.</li>
+          <li><strong>mongos:</strong> the MongoDB router process that sends each query to the right shard. Its metadata comes from the config replica set, a small cluster that stores the shard map.</li>
+          <li><strong>Hot shard:</strong> a shard that receives far more traffic than the others, so it becomes the bottleneck.</li>
+          <li><strong>MTTR (mean time to repair):</strong> the average time from a failure to a working system again. Restoring a multi-terabyte shard can take days, so the MTTR is high.</li>
+          <li><strong>Five-nines availability:</strong> 99.999% uptime, which allows about five minutes of downtime per year.</li>
+        </ul>
+      </div>
       <p>Stripe resolved these hurdles by engineering DocDB around a core principle: <strong>keep physical shards small, numerous, and dynamically movable with zero client downtime.</strong></p>
 
       <h2 id="proxy-architecture">3. The Go-Based Database Proxy Layer</h2>
@@ -135,10 +146,10 @@ flowchart TD
   App3["Application Service C"] --> ProxyCluster
 
   subgraph ProxyInternals["Stateless Go Proxy Responsibilities"]
-    AuthGate["Mutual TLS & Token Authentication"]
-    RateLimiter["Adaptive Admission Control & Rate Limiting"]
-    RouteResolver["Chunk Routing & Topology Cache"]
-    CircuitBreaker["Latency Tracking & Circuit Breaking"]
+    AuthGate["Mutual TLS and token authentication"]
+    RateLimiter["Adaptive admission control and rate limiting"]
+    RouteResolver["Chunk routing and topology cache"]
+    CircuitBreaker["Latency tracking and circuit breaking"]
     
     AuthGate --> RateLimiter
     RateLimiter --> RouteResolver
@@ -191,33 +202,37 @@ flowchart LR
       <p>Applications query data using logical partition keys (e.g., <code>merchant_id</code>). The mapping from logical chunk ID to physical host is maintained in a centralized Chunk Metadata Service. This allows the infrastructure team to migrate chunks between physical servers without changing a single line of application code.</p>
 
       <h2 id="data-movement">5. The Data Movement Platform</h2>
-      <p>To keep shards balanced, Stripe built an automated orchestration engine called the <strong>Data Movement Platform</strong>. Moving live financial collections across shards executes through five seamless stages:</p>
+      <p>To keep shards balanced, Stripe built an automated orchestration engine called the <strong>Data Movement Platform</strong>. Moving live financial collections across shards runs through the numbered steps below. Steps 2 to 5 copy the old data and keep the copy current while the source shard still serves traffic:</p>
 
       <div class="mermaid">
-sequenceDiagram
-  autonumber
-  participant Coord as Migration Coordinator
-  participant Source as Source Physical Shard
-  participant Target as Target Physical Shard
-  participant Proxy as Database Proxy Fleet
-  participant CDC as CDC / Kafka Stream
-
-  Coord->>Target: 1. Provision target collections & pre-warm secondary indexes
-  Coord->>Source: 2. Capture cursor snapshot point (T_0)
-  Source->>Target: 3. Parallel cursor bulk-copy historical records
-  Source->>CDC: 4. Capture change stream (live updates since T_0)
-  CDC->>Target: 5. Apply ongoing mutations continuously
-  Coord->>Coord: 6. Run automated verification & checksum parity audit
-  Coord->>Proxy: 7. Flip routing epoch (Versioned Config-Flip)
-  Note over Proxy,Target: All new traffic routes to Target Shard!
+flowchart TB
+  S1["1. Coordinator provisions target shard<br/>and creates its indexes"]
+  S2["2. Coordinator takes a snapshot at time T_0<br/>of the source shard"]
+  S3["3. Source shard bulk-copies historical records<br/>to the target shard"]
+  S4["4. Change stream captures writes made since T_0"]
+  S5["5. Those changes are applied to the target shard"]
+  S6["6. Coordinator checks checksums on both shards"]
+  S7["7. Coordinator flips the routing epoch<br/>so all new traffic goes to the target shard"]
+  S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
       </div>
 
       <h2 id="versioned-config-flip">6. The Versioned Config-Flip Mechanism</h2>
-      <p>In a distributed system with thousands of proxy nodes, broadcasting a routing update atomically to all proxies simultaneously is impossible. A distributed race condition occurs where some proxies continue routing writes to the old shard while others route to the new shard, causing catastrophic split-brain state.</p>
+      <p>In a distributed system with thousands of proxy nodes, broadcasting a routing update atomically to all proxies simultaneously is impossible. A race condition then occurs: some proxies keep sending writes to the old shard while others send them to the new shard. The data is now split between two places, a state called split-brain.</p>
+
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: epochs, split-brain and two-phase commit</div>
+        <ul>
+          <li><strong>Epoch:</strong> a version number for the routing table. Every proxy stamps its queries with the version it holds, so a shard can tell whether a request uses current routing.</li>
+          <li><strong>Split-brain:</strong> two parts of a system both believe they are the owner of the same data, so writes diverge.</li>
+          <li><strong>Two-phase commit (2PC):</strong> a protocol in which every participant first votes yes or no, and then all of them commit or all abort. Stripe avoids it for routing updates, as the steps below explain.</li>
+          <li><strong>Read-only shard:</strong> a shard that serves reads but rejects writes. The old shard becomes read-only so that no new writes land there after the flip.</li>
+        </ul>
+        <p>Source: <a href="https://stripe.dev/blog/how-stripes-document-databases-supported-99.999-uptime-with-zero-downtime-data-migrations" target="_blank" rel="noopener">Stripe engineering blog, DocDB zero-downtime data migrations</a>.</p>
+      </div>
 
       <p>Stripe resolved this with <strong>Versioned Routing Epochs</strong>:</p>
       <ul>
-        <li>Every chunk mapping has a monotonically increasing epoch number: $E_{\text{chunk}}$.</li>
+        <li>Every chunk mapping has an epoch number that only goes up: $E_{\text{chunk}}$.</li>
         <li>When the migration coordinator finishes data synchronization, it updates the epoch in the target shard: $E_{\text{new}} = E_{\text{old}} + 1$, and marks the old shard read-only.</li>
         <li>Proxies stamp every outbound query with their cached epoch version.</li>
         <li>If a proxy with a stale epoch attempts to write to the old shard, the shard explicitly rejects the query with a <code>STALE_ROUTING_EPOCH</code> exception.</li>
@@ -240,7 +255,7 @@ sequenceDiagram
 
       <h2 id="key-takeaways">8. Core Architectural Lessons</h2>
       <ol>
-        <li><strong>Small Shards are Healthy Shards:</strong> Large monolithic databases fail catastrophically. Dividing petabytes into thousands of small, easily restorable shards keeps MTTR low and failovers swift.</li>
+        <li><strong>Small Shards are Healthy Shards:</strong> Large monolithic databases take a long time to recover from failures. Dividing petabytes into thousands of small, easily restorable shards keeps MTTR low and failovers swift.</li>
         <li><strong>Decouple Applications from Topology:</strong> Proxies and logical-to-physical chunk abstractions allow infrastructure teams to migrate, split, and rebalance databases transparently without coordinating with product teams.</li>
         <li><strong>Embrace Lazy Consistency for Routing Updates:</strong> Rather than relying on fragile two-phase commit protocols across distributed proxy fleets, versioned epochs and rejection-triggered cache invalidation deliver reliable, split-brain-free cutovers.</li>
       </ol>

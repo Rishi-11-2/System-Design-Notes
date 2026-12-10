@@ -90,7 +90,7 @@
       <section id="client-evolution">
         <h2>1. Evolution of the Modern Developer API Client</h2>
         <p>
-          Developer API clients have undergone a massive paradigm shift. What once began as simple graphical <code>curl</code> wrappers has evolved into sophisticated developer environments supporting HTTP request construction, live network interception, rule-based redirection, mock servers, scripted test suites, and team collaboration. Tools like <strong>Requestly</strong>, <strong>Postman</strong>, <strong>Insomnia</strong>, and <strong>Hoppscotch</strong> must manage hundreds of thousands of requests, maintain offline-first capabilities, and serialize state cleanly for Git version control without cloud lock-in.
+          Developer API clients have changed a great deal. What once began as simple graphical <code>curl</code> wrappers has evolved into sophisticated developer environments supporting HTTP request construction, live network interception, rule-based redirection, mock servers, scripted test suites, and team collaboration. Tools like <strong>Requestly</strong>, <strong>Postman</strong>, <strong>Insomnia</strong>, and <strong>Hoppscotch</strong> must manage hundreds of thousands of requests, maintain offline-first capabilities, and save state as plain files that work with Git version control, without depending on a cloud service.
         </p>
         <p>
           Architecting an API client presents complex Low-Level Design (LLD) challenges:
@@ -99,8 +99,17 @@
           <li><strong>UI Responsiveness Under Load:</strong> Parsing and rendering a 50 MB JSON response payload without freezing the 60 FPS user interface.</li>
           <li><strong>Untrusted Code Execution:</strong> Running arbitrary JavaScript pre-request scripts and post-response test assertions without exposing host system files or shell execution capabilities.</li>
           <li><strong>Dynamic Scoped Interpolation:</strong> Resolving nested variable hierarchies (<code>{{base_url}}/api/{{version}}/users/{{user_id}}</code>) across Global, Environment, and Collection scopes in sub-millisecond time.</li>
-          <li><strong>Secret Security:</strong> Ensuring API tokens and bearer credentials can be used dynamically in requests while remaining strictly encrypted and excluded from public Git repositories.</li>
+          <li><strong>Secret Security:</strong> Ensuring API tokens and bearer credentials can be used dynamically in requests while staying encrypted and excluded from public Git repositories.</li>
         </ul>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Electron and Tauri:</strong> frameworks for building desktop apps with web technologies (HTML, CSS and JavaScript). Electron bundles the Chromium browser and Node.js; Tauri uses the operating system's own web view.</li>
+            <li><strong>Interpolation:</strong> replacing placeholders such as <code>{{base_url}}</code> in a template with real values before a request is sent.</li>
+            <li><strong>Scope:</strong> the level at which a variable is defined. A collection variable applies to one collection, while a global variable applies everywhere.</li>
+            <li><strong>FPS (frames per second):</strong> how many screen updates the interface draws each second. 60 FPS is the usual target for smooth motion.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="multi-process-architecture">
@@ -122,9 +131,9 @@ flowchart TD
         IPC[(Asynchronous IPC / Event Bus)]
     end
 
-    subgraph "Core Process (System & Network Engine)"
+    subgraph "Core Process (System and Network Engine)"
         DISP["Network Dispatcher Engine<br/>(libcurl / Fetch)"]
-        VAR["Variable Resolution<br/>& Template Parser"]
+        VAR["Variable Resolution<br/>and Template Parser"]
         VM["Sandboxed V8 Isolate<br/>/ Script Worker"]
         SYNC["Git-Native File Watcher<br/>& Storage Engine"]
         KEY["OS SafeStorage / Keychain<br/>Encryption"]
@@ -142,14 +151,25 @@ flowchart TD
         </div>
 
         <p>
-          This clean separation ensures that network latency, streaming file downloads, and script timeouts never block user interface interactions.
+          This separation ensures that network latency, streaming file downloads, and script timeouts never block user interface interactions.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: process terms</div>
+          <ul>
+            <li><strong>Process:</strong> a separate running program with its own memory. A crash or freeze in one process does not stop the others.</li>
+            <li><strong>Renderer process:</strong> the process that draws the user interface.</li>
+            <li><strong>Core process:</strong> the process that sends network requests, resolves variables, runs scripts and reads or writes files.</li>
+            <li><strong>IPC (inter-process communication):</strong> messages passed between the two processes, here through an event bus. An event bus is a shared channel where a sender publishes a named event and any listener can react to it.</li>
+            <li><strong>V8 isolate:</strong> an independent JavaScript engine instance, from the V8 engine used by Chrome and Node.js. Each isolate has its own heap and cannot touch objects in another isolate.</li>
+            <li><strong>libcurl:</strong> a widely used C library for making HTTP and other network requests.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="data-schema-modeling">
         <h2>3. Data Schema Modeling &amp; Entity Relationships</h2>
         <p>
-          To enable offline persistence, fast querying, and seamless Git diffing, data schemas are structured as normalized entity definitions:
+          To enable offline persistence, fast querying, and readable Git diffs, data schemas are structured as normalized entity definitions. Normalized means each fact is stored once, in one table, and other tables refer to it by ID:
         </p>
 
         <div class="mermaid-box">
@@ -208,6 +228,16 @@ erDiagram
           </pre>
         </div>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading the entity diagram</div>
+          <ul>
+            <li><strong>PK (primary key):</strong> the column that uniquely identifies a row.</li>
+            <li><strong>FK (foreign key):</strong> a column that holds the primary key of a row in another table, such as <code>collection_id</code> in <code>REQUEST</code>.</li>
+            <li><strong>Cardinality:</strong> the symbols on each line show how many rows can match. <code>||--o{</code> means one row on the left relates to zero or more rows on the right. <code>||--||</code> means exactly one to exactly one.</li>
+            <li><strong>Self-reference:</strong> the <code>FOLDER ||--o{ FOLDER</code> line means a folder can contain other folders, so folders nest to any depth.</li>
+          </ul>
+        </div>
+
         <h3>TypeScript Entity Definitions</h3>
         <pre><code class="language-typescript">export type HTTPMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';
 
@@ -258,10 +288,11 @@ export interface RequestEntity {
         <div class="note-box alert alert-info">
           <strong>Variable Precedence Hierarchy (Tightest to Widest Scope):</strong>
           $$\text{Transient Script Runtime} \succ \text{Folder / Collection Scope} \succ \text{Active Environment} \succ \text{Global Scope}$$
+          The symbol $\succ$ means "takes precedence over". If the same variable name is set at two levels, the value from the tighter (left) level wins.
         </div>
 
         <p>
-          The engine compiles the raw request template by executing a single-pass recursive replacement algorithm:
+          The engine compiles the raw request template by running a single replacement pass over the text. Each placeholder is looked up once and replaced with its value:
         </p>
         <pre><code class="language-typescript">export class VariableResolver {
   private readonly regex = /\{\{([a-zA-Z0-9_$.]+)\}\}/g;
@@ -290,11 +321,20 @@ export interface RequestEntity {
           Users frequently write custom JavaScript to calculate HMAC authentication signatures, generate dynamic nonce tokens, or validate response JSON schemas.
         </p>
         <p>
-          Running arbitrary user scripts inside the main application process is a catastrophic security vulnerability: a malicious shared collection could execute <code>child_process.exec('rm -rf /')</code> or exfiltrate private SSH keys.
+          Running arbitrary user scripts inside the main application process is a serious security risk: a malicious shared collection could execute <code>child_process.exec('rm -rf /')</code> or exfiltrate private SSH keys.
         </p>
         <div class="note-box alert alert-danger">
           <strong>Sandbox Isolation Principle:</strong> User scripts must run inside a completely isolated V8 Isolate (using <code>isolated-vm</code> in Node.js or a locked-down Web Worker in browser environments).
           All Node.js core modules (<code>fs</code>, <code>net</code>, <code>child_process</code>) are completely stripped.
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: what the sandbox removes</div>
+          <ul>
+            <li><strong>fs:</strong> the Node.js module for reading and writing files.</li>
+            <li><strong>net:</strong> the module for raw TCP and socket connections.</li>
+            <li><strong>child_process:</strong> the module that starts other programs, such as a shell command. Removing it stops a script from running commands on the computer.</li>
+            <li><strong>Web Worker:</strong> a browser feature that runs JavaScript on a background thread with no access to the page's DOM.</li>
+          </ul>
         </div>
 
         <pre><code class="language-javascript">// Exposed Sandboxed Context Object (rq / pm)
@@ -324,7 +364,7 @@ const contextBridge = {
           When an API returns a 50 MB response containing 500,000 JSON array items:
         </p>
         <ul>
-          <li><strong>Naive DOM Rendering Fails:</strong> Injecting 500,000 DOM nodes instantly crashes the browser with an Out-Of-Memory (OOM) heap limit.</li>
+          <li><strong>Naive DOM Rendering Fails:</strong> Injecting 500,000 DOM nodes instantly crashes the browser with an Out-Of-Memory (OOM) heap limit. The DOM (Document Object Model) is the browser's in-memory tree of page elements, and each node costs memory.</li>
           <li><strong>String Parsing Bottleneck:</strong> Executing <code>JSON.parse()</code> on the UI thread blocks event handling, freezing mouse clicks and keystrokes.</li>
         </ul>
 
@@ -332,7 +372,7 @@ const contextBridge = {
           <strong>The Virtualized Streaming Solution:</strong>
           <ol>
             <li><strong>Worker Parsing:</strong> Raw byte chunks stream from the network socket directly into a Web Worker.</li>
-            <li><strong>Tokenized Indexing:</strong> The worker generates a lightweight token index (line offsets, bracket matching, byte ranges) without building a heavy full-object AST.</li>
+            <li><strong>Tokenized Indexing:</strong> The worker generates a lightweight token index (line offsets, bracket matching, byte ranges) without building a heavy full-object AST. An AST (abstract syntax tree) is a full in-memory tree of every value in the JSON.</li>
             <li><strong>Window Virtualization:</strong> The UI only renders the 40 lines currently visible in the user's viewport ($y_{\text{scroll}}$ to $y_{\text{scroll}} + \text{height}$). As the user scrolls, DOM nodes are recycled instantly, maintaining a constant 60 FPS refresh rate.</li>
           </ol>
         </div>
@@ -345,8 +385,8 @@ const contextBridge = {
         </p>
         <ul>
           <li>Collections, folders, and requests are serialized as human-readable, deterministic JSON files inside a <code>.requestly/</code> or <code>.api/</code> folder directly within the user's code repository.</li>
-          <li>File system watchers (<code>chokidar</code>) detect external Git pulls or branch switches, hot-reloading the UI state without requiring a client restart.</li>
-          <li><strong>Secret Isolation:</strong> Sensitive variables marked as <code>secret: true</code> (passwords, private API keys) are <em>never</em> written to plain text Git files. They are encrypted using the host operating system's native keychain (via Electron's <code>safeStorage</code> API or macOS Keychain / Windows Credential Vault).</li>
+          <li>File system watchers (<code>chokidar</code>, a Node.js file-watching library) detect external Git pulls or branch switches, hot-reloading the UI state without requiring a client restart.</li>
+          <li><strong>Secret Isolation:</strong> Sensitive variables marked as <code>secret: true</code> (passwords, private API keys) are <em>never</em> written to plain text Git files. They are encrypted using the host operating system's native keychain. A keychain is the OS-managed store for passwords. On Electron this is reached through its <code>safeStorage</code> API, which uses macOS Keychain or the Windows Credential Vault.</li>
         </ul>
       </section>
 

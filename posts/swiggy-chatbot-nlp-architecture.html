@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Swiggy Chatbot Platform: Real-Time NLP, Multi-Turn Dialog State &amp; Automated Support at Scale — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Swiggy's customer support chatbot platform: real-time NLU intent classification, multi-turn dialog state machines, seamless human agent handoffs, and resolving millions of food delivery queries.">
+  <meta name="description" content="Technical deep dive into Swiggy's customer support chatbot platform: real-time NLU intent classification, multi-turn dialog state machines, human agent handoffs with full context, and resolving millions of food delivery queries.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -74,7 +74,7 @@
         </div>
         <h1>Swiggy Chatbot Platform: Real-Time NLP, Multi-Turn Dialog State &amp; Automated Support at Scale</h1>
         <p class="lead-text">
-          During peak lunch hours or severe monsoon downpours, food delivery support tickets surge 10x. Discover how Swiggy engineered its automated conversational support architecture—processing millions of chat sessions with sub-500ms response times using multi-stage NLU intent pipelines, stateful multi-turn dialog managers, automated refund policy engines, and zero-loss human agent handoffs.
+          During peak lunch hours or severe monsoon downpours, food delivery support tickets surge 10x. Discover how Swiggy engineered its automated conversational support architecture—processing millions of chat sessions with sub-500ms response times using multi-stage NLU intent pipelines, stateful multi-turn dialog managers, automated refund policy engines, and human agent handoffs that keep the full conversation.
         </p>
       </header>
 
@@ -85,7 +85,7 @@
         </p>
         <div class="note-box">
           <ul>
-            <li><strong>The Hungry Customer Constraint:</strong> A customer waiting for their dinner needs an immediate answer: <em>"Where is my delivery partner?"</em>, <em>"Why is my order 20 minutes late?"</em>, or <em>"The restaurant forgot my drink!"</em>.</li>
+            <li><strong>The Hungry Customer Constraint:</strong> A customer waiting for their dinner needs an immediate answer: <em>"Where is my delivery partner?"</em>, <em>"Why is my order 20 minutes late?"</em>, or <em>"The restaurant forgot my drink."</em>.</li>
             <li><strong>Severe Demand Spikes:</strong> Support chat volume spikes drastically within narrow 45-minute windows during lunch (1:00 PM) and dinner (8:30 PM), or during unannounced rainstorms. Human support fleets cannot scale instantly to meet these 10x surges.</li>
             <li><strong>The Bot Mandate:</strong> Automate &gt; 70% of repetitive order queries with sub-second response times while maintaining high customer satisfaction (CSAT).</li>
           </ul>
@@ -97,6 +97,16 @@
         <p>
           Customer text is filled with slang, typos, and Hinglish phrasing (e.g., <em>"bhai delivery boy kahan hai?"</em> or <em>"item missing in parcel"</em>). Swiggy's NLU pipeline operates in distinct stages:
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the NLU terms</div>
+          <ul>
+            <li><strong>Intent:</strong> what the customer wants to do or report, such as a quality complaint or a missing item.</li>
+            <li><strong>Confidence:</strong> a score from 0 to 1 that the model gives its own answer. A score of 0.94 means the model is fairly sure.</li>
+            <li><strong>Named entity recognition (NER):</strong> finds the spans of text that name things, such as an item (&quot;coke&quot;) or a problem type.</li>
+            <li><strong>Fine-tuned RoBERTa:</strong> RoBERTa is a large pretrained language model. &quot;Fine-tuned&quot; means it was further trained on Swiggy's labelled chat messages so that it learns food-delivery phrasing.</li>
+            <li><strong>Sentiment score:</strong> a number that estimates how angry or upset the message sounds. The pipeline uses it to set priority.</li>
+          </ul>
+        </div>
 
         <div class="code-box">
 [ User Chat Text: "bhai my pizza is cold and coke is missing" ]
@@ -128,6 +138,22 @@
             <li><strong>Policy Resolution:</strong> Before issuing an automated refund for a missing item, the dialog manager queries the Order Service to verify the item was indeed billed, and queries the Restaurant Partner portal to confirm inventory status.</li>
           </ul>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: dialog state and slots</div>
+          <ul>
+            <li><strong>Dialog state machine:</strong> the conversation is always in one named state, such as &quot;asking for the order ID&quot;. Each new message either moves it to another state or keeps it where it is.</li>
+            <li><strong>Slot:</strong> a named field the bot must fill before it can act. Here the slots are the order ID, the complaint category and the refund eligibility.</li>
+            <li><strong>Redis:</strong> an in-memory key-value store. It is fast, so it suits data read on every chat turn.</li>
+          </ul>
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: dialog state and slots</div>
+          <ul>
+            <li><strong>Dialog state machine:</strong> a model in which the conversation is always in one named state, such as &quot;asking for order ID&quot;. Each new message either moves the conversation to another state or keeps it where it is.</li>
+            <li><strong>Slot:</strong> a named field that the bot must fill before it can act. In this design the slots are the order ID, the complaint category and the refund eligibility.</li>
+            <li><strong>Redis:</strong> an in-memory key-value store. It is fast, so it suits data that is read on every chat turn.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="platform-arch">
@@ -135,6 +161,15 @@
         <p>
           The platform decouples real-time client WebSocket transport from downstream ML inference and business microservices:
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the topology terms</div>
+          <ul>
+            <li><strong>WebSocket:</strong> a connection that stays open in both directions, so the server can push messages to the app without waiting for a request. TLS (Transport Layer Security) encrypts it.</li>
+            <li><strong>Edge gateway:</strong> the server at the edge of the system that holds the customer connections and passes each message on.</li>
+            <li><strong>Kafka chat stream:</strong> an ordered message log. The gateway writes each chat event to it, and the dialog workers read the events at their own pace.</li>
+            <li><strong>Microservice:</strong> a small service that owns one business function, such as orders or refunds.</li>
+          </ul>
+        </div>
 
         <div class="code-box">
 [ Mobile App (Customer) ] ◄── WebSocket (TLS) ──► [ WebSocket Edge Gateway ]
@@ -156,13 +191,13 @@
           Resolving issues autonomously requires deterministic business rules:
         </p>
         <ul>
-          <li><strong>Real-Time Courier Tracking:</strong> When a customer queries delivery status, the bot fetches the live GPS coordinates of the delivery partner, calculates traffic-adjusted ETA, and responds with a dynamic visual tracking card.</li>
+          <li><strong>Real-Time Courier Tracking:</strong> When a customer queries delivery status, the bot fetches the live GPS coordinates of the delivery partner (the latitude and longitude reported by the rider's phone), calculates a traffic-adjusted estimated time of arrival (ETA), and responds with a visual tracking card that updates as the rider moves.</li>
           <li><strong>Automated Instant Refunds:</strong> For verified missing items under a financial risk threshold, the bot interacts with the payment gateway to issue an immediate wallet refund, resolving the dispute in under 30 seconds without human intervention.</li>
         </ul>
       </section>
 
       <section id="human-handoff">
-        <h2>6. Seamless Live Human Agent Handoff</h2>
+        <h2>6. Live Human Agent Handoff</h2>
         <p>
           When conversational bots fail, forcing users into infinite loops destroys brand loyalty. Swiggy implements an intelligent escalation threshold:
         </p>
@@ -173,10 +208,19 @@
             <li><strong>Severe Frustration Score:</strong> Sentiment analysis detects aggressive anger or high-value customer distress.</li>
             <li><strong>Explicit Request:</strong> User types <em>"talk to human"</em> or <em>"agent please"</em>.</li>
           </ul>
-          <h4>Zero-Context-Loss Handoff:</h4>
+          <h4>Full-Context Handoff:</h4>
           <p>
-            When escalating, the bot streams the complete conversation history, extracted entities, and order metadata to the human agent's CRM console. The human agent greets the user with full situational context, eliminating the dreaded <em>"Can you please explain your problem again?"</em> friction.
+            When escalating, the bot streams the complete conversation history, extracted entities, and order metadata to the human agent's CRM console. The human agent greets the user with full situational context, so the user does not have to repeat the problem. The user is never asked <em>"Can you please explain your problem again?"</em>
           </p>
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: handoff terms</div>
+          <ul>
+            <li><strong>Turn:</strong> one message from the customer plus the bot's reply. &quot;Two consecutive turns&quot; means the confidence was low on two messages in a row.</li>
+            <li><strong>Confidence threshold:</strong> the cut-off below which the bot stops trusting its own intent guess. A score of 0.70 is the trigger here.</li>
+            <li><strong>CRM (customer relationship management) console:</strong> the software that human agents use to see a customer's history and orders.</li>
+            <li><strong>CSAT (customer satisfaction score):</strong> a survey-based rating of how satisfied customers are with a support interaction.</li>
+          </ul>
         </div>
       </section>
 
@@ -242,7 +286,7 @@
             <li><a href="#dialog-state">3. Contextual Multi-Turn Dialog Management</a></li>
             <li><a href="#platform-arch">4. End-to-End System Topology</a></li>
             <li><a href="#backend-integrations">5. Automated Business Policy &amp; Refund Engines</a></li>
-            <li><a href="#human-handoff">6. Seamless Live Human Agent Handoff</a></li>
+            <li><a href="#human-handoff">6. Live Human Agent Handoff</a></li>
             <li><a href="#comparative-analysis">7. Architectural Trade-offs</a></li>
             <li><a href="#key-takeaways">8. Key Architectural Takeaways</a></li>
           </ul>

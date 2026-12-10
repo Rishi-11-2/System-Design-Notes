@@ -91,20 +91,31 @@
           </ul>
         </div>
         <p>
-          Achieving <strong>sub-second indexing freshness</strong> while concurrently servicing thousands of complex, geo-spatial, multi-facet search queries per second (QPS) with sub-30ms p99 latency breaks conventional clustered search engines.
+          Achieving <strong>sub-second indexing freshness</strong> while concurrently servicing thousands of complex, geo-spatial, multi-facet search queries per second (QPS) with sub-30ms p99 latency is hard for conventional clustered search engines.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: search terms</div>
+          <ul>
+            <li><strong>Near-real-time (NRT):</strong> a new document becomes searchable within a second or so of being written, rather than after a full rebuild or a long refresh cycle.</li>
+            <li><strong>Freshness:</strong> how long it takes for a change, such as a business closing, to show up in search results.</li>
+            <li><strong>Geo-spatial search:</strong> filtering or ranking by location, such as "within 2 km".</li>
+            <li><strong>Multi-facet search:</strong> filtering on several attributes at once, such as cuisine, price range and open-now status.</li>
+            <li><strong>p99 latency:</strong> the time that 99% of queries finish within. The sub-30ms figure means the slowest 1% are still under 30 ms.</li>
+            <li><strong>Lucene:</strong> the open-source Java library that most search engines, including Elasticsearch and nrtSearch, use to build and query the index.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="elasticsearch-bottlenecks">
         <h2>2. Where Elasticsearch Hit the Wall</h2>
         <p>
-          Yelp historically operated massive Elasticsearch clusters. However, at scale, Elasticsearch's core architectural model revealed three fundamental bottlenecks:
+          Yelp historically operated large Elasticsearch clusters. However, at scale, Elasticsearch's core architectural model revealed three fundamental bottlenecks:
         </p>
         <div class="note-box">
           <ol>
-            <li><strong>Duplicate Document Indexing ($N \times$ CPU Waste):</strong> In Elasticsearch, every replica node independently ingests raw JSON documents, executing duplicate tokenization, stemming, analyzer parsing, and segment creation. If a shard has 1 primary and 4 replicas, CPU work is multiplied by 5x!</li>
+            <li><strong>Duplicate Document Indexing ($N \times$ CPU Waste):</strong> In Elasticsearch, every replica node independently ingests raw JSON documents, executing duplicate tokenization, stemming, analyzer parsing, and segment creation. If a shard has 1 primary and 4 replicas, CPU work is multiplied by 5x.</li>
             <li><strong>Cluster State Overhead:</strong> Frequent index updates, mapping changes, and shard health gossiping saturated the cluster master nodes, causing cluster state lock freezes during traffic spikes.</li>
-            <li><strong>I/O &amp; Segment Merge Contention:</strong> Search read queries competed directly with heavy background Lucene segment compaction on the same physical instances, triggering tail-latency spikes ($p_{99} > 800\text{ms}$).</li>
+            <li><strong>I/O &amp; Segment Merge Contention:</strong> Search read queries competed directly with heavy background Lucene segment merging (combining small index files into larger ones) on the same physical instances, triggering tail-latency spikes ($p_{99} > 800\text{ms}$).</li>
           </ol>
         </div>
       </section>
@@ -131,6 +142,16 @@
 │ • Memory-Maps Segments ││ • Memory-Maps Segments ││ • Pure Read QPS   │
 │ • Serves gRPC Queries  ││ • Serves gRPC Queries  ││ • Backed by S3     │
 └────────────────────────┘└────────────────────────┘└────────────────────┘</div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: indexing terms</div>
+          <ul>
+            <li><strong>Tokenization:</strong> splitting text into words or terms. <strong>Stemming</strong> reduces a word to a root form, so "running" and "runs" match the same term. An <strong>analyzer</strong> is the chain of these steps applied to a field.</li>
+            <li><strong>Segment:</strong> an immutable, self-contained piece of a Lucene index. New documents go into new segments, and old segments are merged over time.</li>
+            <li><strong>Inverted index:</strong> a map from each term to the list of documents that contain it. Search looks up terms in this map instead of scanning every document.</li>
+            <li><strong>Memory-mapped file:</strong> a file the operating system maps into memory, so reads go through the page cache (the OS's cache of recently used file data) without an extra copy.</li>
+            <li><strong>IndexReader:</strong> the Lucene object that a search uses to see a consistent view of the index. <code>openIfChanged()</code> opens a new view only if the segments have changed.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="segment-replication">
@@ -152,7 +173,7 @@
         </p>
         <div class="note-box">
           <p>
-            The Primary node asynchronously backs up every flushed Lucene segment to <strong>Amazon S3</strong>:
+            The Primary node periodically backs up the whole index to <strong>Amazon S3</strong>, which makes three things possible:
           </p>
           <ul>
             <li><strong>Elastic Horizontal Autoscaling:</strong> During lunchtime and evening traffic surges, Yelp spins up hundreds of ephemeral replica nodes in Kubernetes.</li>
@@ -171,6 +192,16 @@
           <li><strong>Protobuf Serialization:</strong> Protobuf binary payloads reduce network bandwidth by 40% and eliminate JSON parsing CPU overhead on frontend gateways.</li>
           <li><strong>Pluggable Dynamic Rescoring:</strong> Supports custom C++ and Java scoring plugins directly in the Lucene collector loop, combining BM25 relevance with machine learning ranking models (user preferences, distance decay, and pricing tier).</li>
         </ul>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: protocol and ranking terms</div>
+          <ul>
+            <li><strong>gRPC:</strong> a remote procedure call framework from Google. The client calls a function on the server as if it were local, and the messages are sent as binary.</li>
+            <li><strong>HTTP/2:</strong> the newer version of HTTP. It can carry many requests over one connection at the same time.</li>
+            <li><strong>Protobuf (Protocol Buffers):</strong> a compact binary format for structured messages. The schema is defined ahead of time, so parsing is faster than parsing JSON text.</li>
+            <li><strong>BM25:</strong> a classic text-relevance formula that scores a document by how often the query terms appear in it, adjusted for document length and how common each term is.</li>
+            <li><strong>Rescoring:</strong> running a second, more expensive ranking step on the top candidates returned by the first step.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="comparison-table">
@@ -219,7 +250,7 @@
           <ul>
             <li><strong>Replicate Segments, Not Documents:</strong> Replicating pre-built Lucene binary segments eliminates redundant parsing and indexing across replicas, saving up to 60% of total cluster compute.</li>
             <li><strong>Isolate Ingestion from Search Workloads:</strong> Dedicating a single Primary to indexing and decoupling read replicas guarantees that heavy segment merging never causes query tail-latency spikes.</li>
-            <li><strong>Disaggregate Persistence to Cloud Storage:</strong> Backing Lucene segments to object storage (S3) transforms search nodes into stateless workers, enabling rapid elastic autoscaling and trivial disaster recovery.</li>
+            <li><strong>Disaggregate Persistence to Cloud Storage:</strong> Backing Lucene segments to object storage (S3) transforms search nodes into stateless workers, enabling rapid elastic autoscaling and simpler disaster recovery.</li>
             <li><strong>Binary Protocols Beat JSON REST at Scale:</strong> Replacing JSON REST interfaces with binary gRPC streaming eliminates serialization overhead and supports high-throughput connection multiplexing.</li>
           </ul>
         </div>
