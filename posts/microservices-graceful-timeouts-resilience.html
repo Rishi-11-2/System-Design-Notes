@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Safely & Gracefully Handling Timeouts in Microservices — System Design Notes</title>
-  <meta name="description" content="Master timeout hierarchies, thread pool starvation, cascading domino collapses, exponential backoff with full jitter, circuit breakers, and asynchronous decoupling.">
+  <meta name="description" content="Explains timeout hierarchies, thread pool starvation, cascading domino collapses, exponential backoff with full jitter, circuit breakers, and asynchronous decoupling.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -93,8 +93,21 @@
         <div class="callout warning">
           <div class="callout-title">The First Law of Distributed Resilience</div>
           <p>
-            An unconfigured or unbounded timeout is not a timeout at all; it is a ticking time bomb. Every network RPC without an explicit, context-propagated deadline is an invitation for catastrophic cascading failure.
+            An unconfigured or unbounded timeout is not a timeout at all; it is a ticking time bomb. Every network RPC without an explicit, context-propagated deadline is an invitation for severe cascading failure.
           </p>
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this post</div>
+          <ul>
+            <li><strong>Timeout:</strong> the maximum time a caller waits for a reply before giving up on the request.</li>
+            <li><strong>Thread pool:</strong> a fixed set of worker threads that take jobs from a queue. When every thread is busy or stuck, new requests wait.</li>
+            <li><strong>TCP RST and TCP handshake:</strong> a TCP RST is a reset packet that tells the caller the connection is closed or refused. A handshake is the exchange that opens a TCP connection before any data is sent.</li>
+            <li><strong>Deadline:</strong> an absolute point in time after which a request is no longer useful. Unlike a timeout, it stays fixed as the request moves from service to service.</li>
+            <li><strong>Idempotent:</strong> an operation that has the same effect however many times it is repeated, such as setting a value. A non-idempotent operation, such as charging a card, changes the outcome each time.</li>
+            <li><strong>Jitter:</strong> a random variation added to wait times so that many clients do not retry at the same instant.</li>
+            <li><strong>Thundering herd:</strong> a large number of clients that act at the same moment and overwhelm the service they are waiting for.</li>
+            <li><strong>DDoS:</strong> a distributed denial-of-service attack, in which floods of traffic overwhelm a service.</li>
+          </ul>
         </div>
       </section>
 
@@ -140,7 +153,7 @@
           Consider an edge API Gateway receiving a checkout request with a total client SLA of <strong>2000ms</strong>. If the Order Service spends 1500ms processing business rules and then calls the Payment Service with an unadjusted default <code>5000ms</code> timeout, the total time will exceed the user's patience.
         </p>
         <p>
-          Production resilience requires <strong>Distributed Deadline Propagation</strong> (e.g. gRPC <code>grpc-timeout</code> header or OpenTelemetry baggage). If Service A has 800ms remaining on its budget, downstream Service B must inherit <code>Deadline = Now + 800ms - Network_Overhead</code>. If Service B receives a request whose deadline has already elapsed in transit, it aborts execution immediately rather than wasting CPU cycles on a dead response.
+          Production resilience requires <strong>Distributed Deadline Propagation</strong>, which passes the deadline from hop to hop (e.g. the gRPC <code>grpc-timeout</code> header, where gRPC is Google's remote procedure call framework, or OpenTelemetry baggage, which is key-value data that travels with a request). If Service A has 800ms remaining on its budget, downstream Service B must inherit <code>Deadline = Now + 800ms - Network_Overhead</code>. If Service B receives a request whose deadline has already elapsed in transit, it aborts execution immediately rather than wasting CPU cycles on a dead response.
         </p>
       </section>
 
@@ -182,7 +195,7 @@
 
         <h3>Exponential Backoff with Full Jitter</h3>
         <p>
-          Standard exponential backoff without randomness results in synchronized thundering herds, where hundreds of clients retry at the exact same millisecond intervals. Production clients must apply <strong>Full Jitter</strong> (AWS Architecture recommendation):
+          Standard exponential backoff without randomness results in synchronized thundering herds, where hundreds of clients retry at the exact same millisecond intervals. Production clients must apply <strong>Full Jitter</strong>, which picks a random wait between zero and the capped exponential value (a recommendation from AWS Architecture):
         </p>
         <pre><code class="language-go">// Full Jitter Exponential Backoff Calculation
 func BackoffDuration(attempt int, base time.Duration, max time.Duration) time.Duration {
@@ -196,7 +209,7 @@ func BackoffDuration(attempt int, base time.Duration, max time.Duration) time.Du
 
         <h3>The Golden Rule of Idempotency</h3>
         <p>
-          <strong>Never retry a non-idempotent mutation over a timed-out connection.</strong> When a client receives a read timeout, the downstream service may have successfully processed the payment, written to the database, and only failed to transmit the final TCP ACK. Retrying a naive HTTP <code>POST /charge</code> without an <code>Idempotency-Key: uuid</code> results in double-charging customer credit cards.
+          <strong>Never retry a non-idempotent mutation over a timed-out connection.</strong> When a client receives a read timeout, the downstream service may have successfully processed the payment, written to the database, and only failed to transmit the final TCP ACK. Retrying a naive HTTP <code>POST /charge</code> without an <code>Idempotency-Key: uuid</code> (a unique ID that lets the server recognise a repeated request) results in double-charging customer credit cards.
         </p>
       </section>
 
@@ -234,9 +247,18 @@ func BackoffDuration(attempt int, base time.Duration, max time.Duration) time.Du
           </svg>
         </div>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the three breaker states</div>
+          <ul>
+            <li><strong>Closed:</strong> normal operation. Calls pass through, and failures are counted.</li>
+            <li><strong>Open:</strong> the failure rate crossed the threshold. Calls fail at once, or return a fallback, for a sleep window (a fixed cool-down period).</li>
+            <li><strong>Half-open:</strong> after the sleep window, a small share of calls is let through as a test. If they succeed, the breaker closes. If they fail, it opens again.</li>
+          </ul>
+        </div>
+
         <h3>Fallback Strategies: Fail-Open vs. Fail-Closed</h3>
         <ul>
-          <li><strong>Fail Open (Non-Critical Systems):</strong> If the Recommendation or Personalized Banner service times out, return cached defaults or an empty list. The user checkout succeeds seamlessly.</li>
+          <li><strong>Fail Open (Non-Critical Systems):</strong> If the Recommendation or Personalized Banner service times out, return cached defaults or an empty list. The user's checkout still succeeds.</li>
           <li><strong>Fail Closed (Critical Systems):</strong> If Fraud Detection or Card Settlement times out, the transaction must fail safely with an explicit user notification ("Payment processing paused, verifying status").</li>
         </ul>
       </section>
@@ -244,7 +266,7 @@ func BackoffDuration(attempt int, base time.Duration, max time.Duration) time.Du
       <section id="asynchronous-decoupling">
         <h2>6. Rearchitecting for High Latency: Asynchronous Decoupling</h2>
         <p>
-          If an operation inherently takes longer than 2 seconds (e.g., video transcoding, risk scoring, report generation), <strong>forcing it into a synchronous HTTP/gRPC request-response cycle is an architectural anti-pattern</strong>.
+          If an operation inherently takes longer than 2 seconds (e.g., video transcoding, risk scoring, report generation), <strong>forcing it into a synchronous HTTP/gRPC request-response cycle is an architectural anti-pattern</strong> (a design that looks simple but causes known problems later).
         </p>
 
         <div class="grid-2">
@@ -254,7 +276,7 @@ func BackoffDuration(attempt int, base time.Duration, max time.Duration) time.Du
           </div>
           <div class="card">
             <div class="card-title">2. Transactional Outbox &amp; Message Broker</div>
-            <p>Service writes domain state and outbound events into a local database table within a single ACID transaction. A CDC worker publishes events to Kafka, guaranteeing delivery without network timeouts.</p>
+            <p>Service writes domain state and outbound events into a local database table within a single ACID transaction (a group of writes that either all commit or all roll back). A change data capture (CDC) worker reads that table and publishes the events to Kafka, so delivery does not depend on a network call that could time out.</p>
           </div>
         </div>
       </section>

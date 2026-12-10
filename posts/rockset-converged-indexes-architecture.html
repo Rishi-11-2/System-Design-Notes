@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>How Converged Indexes Make Rockset Super-Efficient Across All Queries — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Rockset's Converged Index architecture: unifying Row Store, Column Store, and Inverted Search Index in RocksDB for real-time SQL analytics on semi-structured JSON.">
+  <meta name="description" content="Technical explanation of Rockset's Converged Index architecture: unifying Row Store, Column Store, and Inverted Search Index in RocksDB for real-time SQL analytics on semi-structured JSON.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -96,7 +96,7 @@
 
       <section id="the-indexing-trilemma">
         <h2>1. The Indexing Trilemma</h2>
-        <p>In data architecture, engineers have historically been forced into a rigid indexing trilemma. Every storage paradigm optimizes for one specific access pattern while degrading others:</p>
+        <p>In data architecture, engineers have historically faced a rigid indexing trilemma: three index types, each fast at one kind of query and slow at the others. Every storage paradigm optimizes for one specific access pattern while degrading others:</p>
 
         <div class="comparison-table">
           <table>
@@ -112,7 +112,7 @@
               <tr>
                 <td><strong>Row Store</strong></td>
                 <td>Fast point lookups ($O(1)$) and whole-record updates/retrievals.</td>
-                <td>Catastrophic IO waste on analytical aggregations; must read entire row blocks into RAM.</td>
+                <td>Severe IO waste on analytical aggregations, because it must read entire row blocks into RAM.</td>
                 <td>PostgreSQL, MySQL, RocksDB</td>
               </tr>
               <tr>
@@ -131,21 +131,32 @@
           </table>
         </div>
 
-        <p>To overcome this, traditional architectures stitch together three separate systems (e.g., PostgreSQL for transactions + Elasticsearch for search + Snowflake for analytics) connected by fragile ETL pipelines, causing data synchronization lag and schema drift.</p>
+        <p>To overcome this, traditional architectures stitch together three separate systems (e.g., PostgreSQL for transactions + Elasticsearch for search + Snowflake for analytics) connected by fragile ETL pipelines (extract, transform and load jobs that copy data from one system to another). This causes data synchronization lag, where copies fall behind the source, and schema drift, where the table structures in each system slowly diverge.</p>
       </section>
 
       <section id="converged-index-concept">
         <h2>2. The Converged Index™ Concept</h2>
         <p>Rockset eliminates the indexing trilemma through the <strong>Converged Index™</strong>. Rather than forcing developers to declare secondary indexes or choose between row and column storage, Rockset automatically shreds every incoming semi-structured document and constructs <strong>all three index structures simultaneously</strong> inside an embedded Log-Structured Merge-tree (RocksDB).</p>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the storage terms in this section</div>
+          <ul>
+            <li><strong>Key-value store:</strong> a database that maps a key to a value, with fast get, put and delete by key. RocksDB is an embeddable key-value engine that Rockset uses for storage.</li>
+            <li><strong>Log-Structured Merge-tree (LSM-tree):</strong> a storage design that buffers writes in memory and then writes them to disk as sorted files. Writes become sequential appends, which are cheap, and background jobs merge the files later.</li>
+            <li><strong>Row store:</strong> keeps all the fields of a record together, which suits lookups of whole records.</li>
+            <li><strong>Column store:</strong> keeps the values of one field together, which suits aggregations over many records.</li>
+            <li><strong>Inverted index:</strong> maps each value to the list of documents that contain it, like the index at the back of a book.</li>
+          </ul>
+        </div>
+
         <div class="mermaid">
 flowchart TD
   Doc["Incoming JSON Document<br/>{ id: 'ord_101', customer: 'Alice', total: 49.50, status: 'PAID' }"] --> Shredder["Smart Schema Shredder"]
   
   subgraph ConvergedIndex ["The Converged Index (RocksDB Key-Value Space)"]
-    Row["Row Store KV<br/>• Key: (DocID, Field)<br/>• Value: Raw Value<br/>&bull; Instant Point Lookups"]
-    Col["Column Store KV<br/>• Key: (Field, ChunkID)<br/>• Value: Array[Values]<br/>&bull; Vectorized SIMD Scans"]
-    Inv["Inverted Index KV<br/>• Key: (Field, Value, DocID)<br/>• Value: &empty;<br/>&bull; High-Selectivity Filtering"]
+    Row["Row Store KV<br/>- Key: (DocID, Field)<br/>- Value: Raw Value<br/>- Fast point lookups"]
+    Col["Column Store KV<br/>- Key: (Field, ChunkID)<br/>- Value: Array of values<br/>- Vectorized SIMD scans"]
+    Inv["Inverted Index KV<br/>- Key: (Field, Value, DocID)<br/>- Value: empty<br/>- Selective filtering"]
   end
 
   Shredder --> Row
@@ -163,7 +174,7 @@ flowchart TD
         <div class="callout">
           <code>Key = [CollectionID] : [FieldPath] : [ValueType] : [FieldValue] : [DocID] &rarr; Value = &empty;</code>
         </div>
-        <p>A query with a predicate like <code>WHERE status = 'PAID'</code> performs an instantaneous RocksDB prefix seek on <code>[CollectionID]:['status']:['string']:['PAID']</code>, scanning only the matching document IDs with zero document decoding.</p>
+        <p>A query with a predicate like <code>WHERE status = 'PAID'</code> performs a near-instant RocksDB prefix seek on <code>[CollectionID]:['status']:['string']:['PAID']</code>, scanning only the matching document IDs with no document decoding. A prefix seek jumps straight to the first key that starts with the given prefix.</p>
 
         <h3>2. The Columnar Index Format</h3>
         <p>Values of a field across a chunk of documents (e.g., 64 to 256 consecutive docs) are grouped contiguously:</p>
@@ -197,12 +208,12 @@ Shredded_Tuples = [
 ]
 </code></pre>
 
-        <p>Crucially, if one record contains <code>{"age": 30}</code> (integer) and another contains <code>{"age": "thirty"}</code> (string), both coexist seamlessly in RocksDB under distinct <code>ValueType</code> prefix bytes. The SQL query planner automatically handles type polymorphisms at execution time.</p>
+        <p>Crucially, if one record contains <code>{"age": 30}</code> (integer) and another contains <code>{"age": "thirty"}</code> (string), both can coexist in RocksDB under distinct <code>ValueType</code> prefix bytes. The SQL query planner handles these mixed types (type polymorphism) at execution time.</p>
       </section>
 
       <section id="query-optimizer-synergy">
         <h2>5. Query Optimizer Synergy Across Index Types</h2>
-        <p>The true power of the Converged Index emerges when Rockset's cost-based query optimizer plans a complex SQL query:</p>
+        <p>The true power of the Converged Index emerges when Rockset's cost-based query optimizer (a planner that estimates the cost of each possible plan and picks the cheapest) handles a complex SQL query:</p>
 
         <pre><code class="language-sql">-- Query combining selective filtering, aggregation, and point projection
 SELECT 
@@ -215,12 +226,12 @@ GROUP BY user.city;
 
         <div class="mermaid">
 flowchart LR
-  Step1["1. Inverted Index<br/>Evaluate: status = 'PAID'<br/>Extract: Bitset of DocIDs"] --> Step2["2. Column Store<br/>Vector Scan: total &amp; user.city<br/>Agg: SUM(total) GROUP BY city"]
-  Step2 --> Step3["3. Aggregator Node<br/>Sort &amp; Return Final JSON"]
+  Step1["1. Inverted Index<br/>Evaluate: status = PAID<br/>Extract: bitset of DocIDs"] --> Step2["2. Column Store<br/>Vector scan: total and user.city<br/>Agg: SUM of total by city"]
+  Step2 --> Step3["3. Aggregator Node<br/>Sort and return final JSON"]
         </div>
 
         <ol>
-          <li><strong>Phase 1 (Inverted Index Filter):</strong> The engine uses the Inverted Index to rapidly evaluate <code>status = 'PAID'</code>. It performs a fast posting intersection, yielding a compressed Roaring Bitmap of qualifying document IDs.</li>
+          <li><strong>Phase 1 (Inverted Index Filter):</strong> The engine uses the Inverted Index to rapidly evaluate <code>status = 'PAID'</code>. It performs a fast posting intersection (finding the document IDs that appear in every matching list), yielding a compressed Roaring Bitmap (a compact set of integers) of qualifying document IDs.</li>
           <li><strong>Phase 2 (Columnar Index Aggregation):</strong> Rather than scanning millions of irrelevant records, the columnar engine uses the qualifying document bitmap to perform vectorized SIMD scans exclusively on the <code>total</code> and <code>user.city</code> columnar chunks.</li>
           <li><strong>Zero Waste:</strong> Non-relevant fields (e.g., shipping address, billing metadata) are never loaded into RAM.</li>
         </ol>
@@ -231,9 +242,9 @@ flowchart LR
         <p>Building three indexes natively raises concerns regarding storage amplification. Rockset mitigates storage expansion using advanced columnar and block compression:</p>
 
         <ul>
-          <li><strong>Dictionary Encoding:</strong> Low-cardinality strings (e.g., status codes, country names) are converted to 1-byte integer tokens.</li>
-          <li><strong>Frame-of-Reference (FoR) Bit Packing:</strong> Monotonically increasing numbers (timestamps, auto-increment IDs) are stored as compressed deltas relative to a baseline.</li>
-          <li><strong>RocksDB Prefix Compression &amp; Zstandard:</strong> Adjacent keys in the inverted index share identical prefixes (<code>[CollectionID]:['status']:...</code>). RocksDB's prefix seek filter and block-level <strong>Zstandard (zstd)</strong> compression eliminate redundant byte sequences.</li>
+          <li><strong>Dictionary Encoding:</strong> Low-cardinality strings (strings with few distinct values, e.g., status codes, country names) are converted to 1-byte integer tokens, where each token points into a table of the distinct values.</li>
+          <li><strong>Frame-of-Reference (FoR) Bit Packing:</strong> Monotonically increasing numbers (timestamps, auto-increment IDs) are stored as compressed deltas, meaning the difference from a baseline value, which takes fewer bits.</li>
+          <li><strong>RocksDB Prefix Compression &amp; Zstandard:</strong> Adjacent keys in the inverted index share identical prefixes (<code>[CollectionID]:['status']:...</code>). RocksDB's prefix seek filter and block-level <strong>Zstandard (zstd)</strong> compression (a general-purpose compression algorithm) remove repeated byte sequences.</li>
         </ul>
 
         <div class="note-box">
@@ -243,6 +254,7 @@ flowchart LR
 
       <section id="production-tradeoffs">
         <h2>7. Trade-offs: Write Amplification vs. Query Latency</h2>
+        <p>Write amplification means one application write causes several physical writes inside the storage engine. For the Converged Index, that extra work is the price of keeping three indexes up to date.</p>
         <div class="comparison-table">
           <table>
             <thead>

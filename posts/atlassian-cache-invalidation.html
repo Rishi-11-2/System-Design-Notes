@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Cache Invalidation at Atlassian: From SNS+SQS Push to S3 Pull — System Design Notes</title>
-  <meta name="description" content="In-depth architectural analysis of Atlassian's Tenant Context Service (TCS): why centralized L2 caches were rejected, the O(N) message explosion of SNS+SQS push fanout, and how migrating to a batched, epoch-versioned S3 pull architecture reduced costs by 90% at 600,000 rps scale.">
+  <meta name="description" content="Architectural analysis of Atlassian's Tenant Context Service (TCS): why centralized L2 caches were rejected, the O(N) message explosion of SNS+SQS push fanout, and how migrating to a batched, epoch-versioned S3 pull architecture reduced costs by 90% at 600,000 rps scale.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -106,7 +106,23 @@
         
 <div class="callout callout-note">
   <div class="callout-title">📌 Primary Takeaway</div>
-  <p>Serving over <strong>600,000 requests per second</strong> across 10,000+ compute nodes with a strict <strong>11 μs p50 latency</strong> budget forced Atlassian's Tenant Context Service (TCS) to reject centralized L2 caches (Redis/Memcached) in favor of node-local L1 in-memory caches. However, keeping 10,000+ independent caches synchronized via an AWS-native <strong>SNS + SQS push fanout</strong> triggered an explosive $O(N)$ message storm: 100 metadata updates/sec created over <strong>1,080,000 SQS messages/sec</strong>, racking up astronomical cloud bills and queue lag. By replacing push fanout with a batched, epoch-versioned <strong>S3 pull/polling model</strong>, Atlassian eliminated message amplification, cut cloud messaging costs by <strong>&gt;90%</strong>, and established six-nines operational stability.</p>
+  <p>Serving over <strong>600,000 requests per second</strong> across 10,000+ compute nodes with a strict <strong>11 μs p50 latency</strong> budget forced Atlassian's Tenant Context Service (TCS) to reject centralized L2 caches (Redis/Memcached) in favor of node-local L1 in-memory caches. However, keeping 10,000+ independent caches synchronized via an AWS-native <strong>SNS + SQS push fanout</strong> triggered an explosive $O(N)$ message storm: 100 metadata updates/sec created over <strong>1,080,000 SQS messages/sec</strong>, adding large cloud bills and queue lag. By replacing push fanout with a batched, epoch-versioned <strong>S3 pull/polling model</strong>, Atlassian eliminated message amplification, cut cloud messaging costs by <strong>&gt;90%</strong>, and established six-nines operational stability.</p>
+</div>
+
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: terms used in this case study</div>
+  <ul>
+    <li><strong>Cache invalidation:</strong> removing or replacing a cached value when the original data changes, so no node keeps serving the old value.</li>
+    <li><strong>L1 and L2 caches:</strong> an L1 cache lives inside each application process and is the fastest option. An L2 cache is a shared cache server, such as Redis or Memcached, that many processes call over the network.</li>
+    <li><strong>Caffeine and the JVM heap:</strong> Caffeine is an in-memory cache library for Java. The JVM heap is the memory area where the Java process stores its objects.</li>
+    <li><strong>p50 and p99 latency:</strong> p50 is the median response time, which half of requests beat. p99 is the time that 99% of requests beat, so it describes the slow tail.</li>
+    <li><strong>O(N):</strong> cost or work that grows in direct proportion to N, here the number of compute nodes.</li>
+    <li><strong>SNS and SQS:</strong> Amazon Simple Notification Service (SNS) delivers a message to many subscribers. Amazon Simple Queue Service (SQS) stores messages in queues that one consumer reads at a time. Long polling means a consumer waits on the queue for a while before returning an empty result.</li>
+    <li><strong>Sidecar:</strong> a helper process that runs next to the main application in the same pod or host. Here, it keeps the local cache up to date.</li>
+    <li><strong>Epoch:</strong> a numbered version of the changelog, usually based on a timestamp, so each sidecar can tell which changes it has already applied.</li>
+    <li><strong>Mutation:</strong> any write that changes stored data.</li>
+    <li><strong>TTL (time to live):</strong> how long an entry may stay in a cache before it expires on its own.</li>
+  </ul>
 </div>
 
 <h2 id="operational-challenge">1. The Operational Challenge: Invalidation at Six-Nines Scale</h2>
@@ -131,8 +147,8 @@
   <div class="callout-title">🚫 Centralized L2 Cache Disqualifiers</div>
   <ol>
     <li><strong>Network Round-Trip Penalty:</strong> Even within the same AWS Availability Zone, network hops take between $1\text{ ms}$ and $3\text{ ms}$. This is roughly <strong>100x to 250x slower</strong> than the TCS $11\ \mu\text{s}$ target. In-memory local RAM lookups (via Caffeine in Java) complete in <strong>hundreds of nanoseconds</strong>.</li>
-    <li><strong>Catastrophic Blast Radius:</strong> If a centralized Redis cluster experiences network partitions, CPU saturation, or memory eviction storms, every upstream Jira and Confluence compute instance halts synchronously.</li>
-    <li><strong>Connection Pool & Socket Saturation:</strong> Over 10,000 compute nodes attempting to maintain persistent TCP connection pools to a Redis cluster leads to socket exhaustion, ephemeral port starvation, and connection churn.</li>
+    <li><strong>Large Blast Radius:</strong> (the blast radius is how much of the system one failure can take down) If a centralized Redis cluster experiences network partitions, CPU saturation, or memory eviction storms, every upstream Jira and Confluence compute instance halts synchronously.</li>
+    <li><strong>Connection Pool & Socket Saturation:</strong> Over 10,000 compute nodes attempting to maintain persistent TCP connection pools to a Redis cluster leads to socket exhaustion (running out of connection handles), ephemeral port starvation (running out of the temporary local port numbers each connection uses), and connection churn (connections constantly being opened and closed).</li>
   </ol>
 </div>
 
@@ -190,10 +206,10 @@ flowchart TD
     end
 
     subgraph Compute ["Application Compute Nodes"]
-        Q1 -->|Long Poll & Evict| S1[Sidecar 1: L1 Cache]
-        Q2 -->|Long Poll & Evict| S2[Sidecar 2: L1 Cache]
-        Q3 -->|Long Poll & Evict| S3[Sidecar 3: L1 Cache]
-        QN -->|Long Poll & Evict| SN[Sidecar N: L1 Cache]
+        Q1 -->|Long poll and evict| S1[Sidecar 1: L1 Cache]
+        Q2 -->|Long poll and evict| S2[Sidecar 2: L1 Cache]
+        Q3 -->|Long poll and evict| S3[Sidecar 3: L1 Cache]
+        QN -->|Long poll and evict| SN[Sidecar N: L1 Cache]
     end
 
   </div>
@@ -228,7 +244,7 @@ $$\text{Throughput} = 100 \times 10,800 = 1,080,000\ \text{SQS operations / seco
   <ol>
     <li><strong>Explosive AWS Infrastructure Costs:</strong> AWS SQS billing is metered per API request (SendMessage, ReceiveMessage, DeleteMessage). At over 1 million operations per second, monthly AWS billing surged by hundreds of thousands of dollars purely to discard cache keys that many nodes had not even loaded into RAM!</li>
     <li><strong>Ephemeral Queue Sprawl in Kubernetes:</strong> In modern containerized environments, pods constantly autoscale, roll out deployments, and terminate. When nodes crashed or pods rescheduled without clean graceful shutdowns, orphaned SQS queues remained active, accumulating messages and eventually hitting hard AWS account-level SQS limits.</li>
-    <li><strong>Consumer Queue Lag &amp; Split-Brain Stale Reads:</strong> If a subset of nodes experienced JVM Stop-The-World GC pauses or CPU throttling, their sidecars fell behind on SQS polling. Stale permission descriptors persisted on lagging nodes, leading to inconsistent security states where a revoked user was blocked on Node A but allowed on Node B.</li>
+    <li><strong>Consumer Queue Lag &amp; Split-Brain Stale Reads:</strong> If a subset of nodes experienced JVM Stop-The-World GC pauses (moments when the Java garbage collector halts the application's threads) or CPU throttling, their sidecars fell behind on SQS polling. Stale permission descriptors persisted on lagging nodes, leading to inconsistent security states where a revoked user was blocked on Node A but allowed on Node B.</li>
   </ol>
 </div>
 
@@ -237,23 +253,18 @@ $$\text{Throughput} = 100 \times 10,800 = 1,080,000\ \text{SQS operations / seco
 
 <div class="diagram-container">
   <div class="mermaid">
-flowchart TD
+flowchart TB
     subgraph Mutation ["TCS Write Path"]
         M1[Tenant Mutation 1] --> Agg[TCS Batch Aggregator]
         M2[Tenant Mutation 2] --> Agg
         M3[Tenant Mutation N] --> Agg
-        Agg -->|1 PUT per epoch| S3[(Amazon S3 Storage)]
-    end
-
-    subgraph Changelog ["Partitioned Invalidation<br/>Changelog"]
-        S3 --- F1["s3://tcs/inval/epoch_1710000001.json<br/>"]
-        S3 --- F2["s3://tcs/inval/epoch_1710000002.json<br/>"]
+        Agg -->|"1 PUT per epoch"| S3[("Amazon S3 changelog<br/>epoch_1710000001.json<br/>epoch_1710000002.json")]
     end
 
     subgraph Fleet ["Fleet Sidecar Workers<br/>(10,000+ Nodes)"]
-        S3 -->|Conditional GET: If-Modified-Since| Node1[Node 1: Evict Keys]
-        S3 -->|Conditional GET: If-Modified-Since| Node2[Node 2: Evict Keys]
-        S3 -->|Conditional GET: If-Modified-Since| NodeN[Node 10,000+: Evict Keys]
+        S3 -->|"Conditional GET<br/>If-Modified-Since"| Node1[Node 1: Evict Keys]
+        S3 -->|"Conditional GET<br/>If-Modified-Since"| Node2[Node 2: Evict Keys]
+        S3 -->|"Conditional GET<br/>If-Modified-Since"| NodeN[Node 10,000+: Evict Keys]
     end
 
   </div>
@@ -273,7 +284,7 @@ flowchart TD
 <h3 id="s3-caching-mechanics">S3 HTTP Caching &amp; Cost Collapse</h3>
 <p>Amazon S3 natively handles thousands of concurrent read requests per second per prefix. Sidecars execute a periodic HTTP request every second:</p>
 <ul>
-  <li>Sidecars send an HTTP <code>HEAD</code> or <code>GET</code> request using the <code>If-Modified-Since</code> or <code>If-None-Match</code> header with their local epoch tracker.</li>
+  <li>Sidecars send an HTTP <code>HEAD</code> or <code>GET</code> request using the <code>If-Modified-Since</code> or <code>If-None-Match</code> header (headers that ask the server to send the file only if it has changed) together with their local epoch tracker.</li>
   <li>If no new changelog has been published, S3 returns a lightweight <code>304 Not Modified</code> with zero payload transfer.</li>
   <li>When a new epoch appears, sidecars fetch the tiny compressed file, inspect the list of modified <code>tenant_id</code> keys, and invalidate only those entries from their local Caffeine cache.</li>
   <li>Total AWS messaging infrastructure cost dropped by <strong>over 90%</strong> immediately upon deployment.</li>
@@ -284,8 +295,8 @@ flowchart TD
 <div class="callout callout-tip">
   <div class="callout-title">The First-Principles Systems Takeaway</div>
   <ol>
-    <li><strong>Push vs. Pull Trade-off:</strong> Push architectures (SNS+SQS) minimize propagation latency to milliseconds but suffer fatal $O(N)$ cost and queue management overhead at high consumer counts.</li>
-    <li><strong>Pragmatic Latency Budgets:</strong> Tenant metadata mutations tolerate a 1–2 second propagation lag. Accepting this tiny lag allowed Atlassian to swap complex push message queues for dead-simple, highly resilient object storage polling.</li>
+    <li><strong>Push vs. Pull Trade-off:</strong> Push architectures (SNS+SQS) minimize propagation latency to milliseconds but suffer high $O(N)$ cost and queue management overhead at high consumer counts.</li>
+    <li><strong>Pragmatic Latency Budgets:</strong> Tenant metadata mutations tolerate a 1–2 second propagation lag. Accepting this tiny lag allowed Atlassian to swap complex push message queues for simple, highly resilient object storage polling.</li>
     <li><strong>Resilience Through Decoupling:</strong> Object storage has no queues to jam or drop messages during node crashes. If a sidecar restarts, it simply reads the latest S3 epoch and immediately synchronizes its cache state.</li>
   </ol>
 </div>

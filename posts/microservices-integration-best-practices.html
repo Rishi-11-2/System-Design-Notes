@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Best Practices for Microservices Integration & Contract Evolution — System Design Notes</title>
-  <meta name="description" content="Proven architectural best practices for integrating microservices: API contract ergonomics, hiding internal data representations, Postel's Robustness Law, backwards compatibility, and consumer-driven contracts.">
+  <meta name="description" content="Architectural best practices for integrating microservices: API contract ergonomics, hiding internal data representations, Postel's Robustness Law, backwards compatibility, and consumer-driven contracts.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -88,7 +88,7 @@
           In a microservices ecosystem, a service's engineering quality is judged by how simple it is for <em>other teams</em> to integrate with it.
         </p>
         <p>
-          When integrating with Service B requires reading through 4,000 lines of un-commented code, asking questions in private Slack channels, and deciphering undocumented <code>500 Internal Server Error</code> exceptions, the organization's feature delivery stalls. Seamless integration is achieved by treating APIs as formal, self-describing digital contracts.
+          When integrating with Service B requires reading through 4,000 lines of un-commented code, asking questions in private Slack channels, and deciphering undocumented <code>500 Internal Server Error</code> exceptions, the organization's feature delivery stalls. Integration becomes much easier when APIs are treated as formal, self-describing digital contracts: written specifications that state exactly what each side sends and receives.
         </p>
       </section>
 
@@ -101,7 +101,7 @@
         <div class="grid-3">
           <div class="card">
             <div class="card-title">1. Automated Client SDKs</div>
-            <p>Generate idiomatic, type-safe client libraries (Go, Java, TypeScript) directly from OpenAPI or Protobuf IDL definitions in CI pipelines.</p>
+            <p>Generate idiomatic, type-safe client libraries (Go, Java, TypeScript) directly from OpenAPI (a standard format for describing HTTP APIs) or Protobuf IDL definitions (interface definition language files that describe the messages and methods) in CI pipelines. CI pipelines are the automated build and test jobs that run on each change.</p>
           </div>
           <div class="card">
             <div class="card-title">2. Interactive Documentation</div>
@@ -149,14 +149,23 @@
           </svg>
         </div>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this section</div>
+          <ul>
+            <li><strong>DTO (data transfer object):</strong> a plain object that carries data across an API boundary. It can differ from the internal database row.</li>
+            <li><strong>Auto-increment key:</strong> a number that the database assigns to each new row, counting up 1, 2, 3 and so on.</li>
+            <li><strong>UUID:</strong> a universally unique identifier, a long random string that is practically never reused.</li>
+            <li><strong>Sharding:</strong> splitting one dataset across several database servers, each holding a slice of the rows.</li>
+          </ul>
+        </div>
         <h3>The Peril of Leaking Auto-Increment IDs</h3>
         <p>
           Exposing auto-increment database primary keys (e.g. <code>id: 1042</code>) in public APIs creates severe vulnerabilities:
-          <ul>
-            <li><strong>Insecure Direct Object References (IDOR):</strong> Malicious users can iterate <code>/orders/1043</code> to scrape competitor order volumes.</li>
-            <li><strong>Sharding Lock-in:</strong> If the database is migrated from MySQL to distributed Spanner or MongoDB, integer sequences cannot scale horizontally without breaking all consumers. Always use UUIDs or opaque tokens (e.g. <code>ord_9x8f2</code>).</li>
-          </ul>
         </p>
+        <ul>
+          <li><strong>Insecure Direct Object References (IDOR):</strong> Malicious users can iterate <code>/orders/1043</code> to scrape competitor order volumes.</li>
+          <li><strong>Sharding Lock-in:</strong> If the database is migrated from MySQL to distributed Spanner (Google's globally distributed database) or MongoDB, integer sequences cannot scale horizontally without breaking all consumers. Always use UUIDs or opaque tokens (e.g. <code>ord_9x8f2</code>).</li>
+        </ul>
       </section>
 
       <section id="postels-law-and-evolution">
@@ -170,7 +179,7 @@
           </p>
         </div>
         <ul>
-          <li><strong>Consumers must ignore unknown fields:</strong> JSON deserializers must configure <code>FAIL_ON_UNKNOWN_PROPERTIES = false</code>. When the server adds a new field <code>discount_code</code>, older clients must parse the message without throwing exceptions.</li>
+          <li><strong>Consumers must ignore unknown fields:</strong> JSON deserializers must configure <code>FAIL_ON_UNKNOWN_PROPERTIES = false</code> (a setting in the Jackson JSON library for Java that stops the parser from failing on fields it does not know). When the server adds a new field <code>discount_code</code>, older clients must parse the message without throwing exceptions.</li>
           <li><strong>Additive Schema Evolution:</strong> Never rename or remove an existing field. If field <code>zip</code> is replaced by <code>postal_code</code>, support both fields concurrently for a multi-month migration window.</li>
         </ul>
       </section>
@@ -189,7 +198,7 @@
             <tr>
               <td><strong>URI Path Versioning</strong></td>
               <td><code>GET /api/v1/orders/99</code><br><code>GET /api/v2/orders/99</code></td>
-              <td><span class="badge badge-info">Explicit &amp; Clear</span> CDN cache-friendly; universally understood by all developers and tools.</td>
+              <td><span class="badge badge-info">Explicit &amp; Clear</span> Easy for CDNs (content delivery networks) to cache; universally understood by all developers and tools.</td>
             </tr>
             <tr>
               <td><strong>Content Negotiation Header</strong></td>
@@ -203,10 +212,10 @@
       <section id="event-schema-registries">
         <h2>6. Asynchronous Event Integration &amp; Schema Registries</h2>
         <p>
-          For event-driven integrations over Apache Kafka, breaking changes in message payloads can corrupt downstream stream-processing pipelines.
+          For event-driven integrations over Apache Kafka (a system that stores messages in ordered logs for other services to read), breaking changes in message payloads can corrupt downstream stream-processing pipelines.
         </p>
         <p>
-          Production architectures mandate a <strong>Schema Registry</strong> (Confluent / Apicurio) enforcing <code>BACKWARD_TRANSITIVE</code> compatibility rules on all Avro or Protobuf schemas:
+          Production architectures mandate a <strong>Schema Registry</strong> (Confluent / Apicurio), a service that stores message schemas and rejects new ones that break compatibility. Here it enforces <code>BACKWARD_TRANSITIVE</code> compatibility, meaning each new schema must still read messages written with every earlier schema version. The rule applies to all Avro or Protobuf schemas (two binary message formats):
         </p>
         <pre><code class="language-json">{
   "type": "record",

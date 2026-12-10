@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Database per Service Pattern: Polyglot Persistence & Event Sourcing — System Design Notes</title>
-  <meta name="description" content="Deep dive into the Database per Service pattern: domain encapsulation, polyglot persistence, overcoming distributed join barriers, CQRS materialized read-models, and eventual consistency.">
+  <meta name="description" content="Explains the Database per Service pattern: domain encapsulation, polyglot persistence, overcoming distributed join barriers, CQRS materialized read-models, and eventual consistency.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -104,7 +104,7 @@
           In a monolith, developers are forced to shoehorn every data access pattern into a single relational database (e.g. MySQL or PostgreSQL), whether storing graph relationships, time-series telemetry, or full-text documents.
         </p>
         <p>
-          Database per service unlocks <strong>Polyglot Persistence</strong>: selecting the ideal storage paradigm tailored to the specific query characteristics of each bounded context:
+          Database per service unlocks <strong>Polyglot Persistence</strong>: selecting the ideal storage paradigm tailored to the specific query characteristics of each bounded context. A bounded context is one business area, such as billing or search, with its own data model and its own team:
         </p>
 
         <div class="grid-2">
@@ -118,7 +118,7 @@
           </div>
           <div class="card">
             <div class="card-title">Graph Database (Neo4j / Amazon Neptune)</div>
-            <p><strong>Use Cases:</strong> Social Graph, Fraud Ring Detection, Recommendation Networks.<br><strong>Strength:</strong> Index-free adjacency, recursive $N$-hop path traversals.</p>
+            <p><strong>Use Cases:</strong> Social Graph, Fraud Ring Detection, Recommendation Networks.<br><strong>Strength:</strong> Index-free adjacency (each node stores direct links to its neighbours, so following a relationship needs no index lookup), and traversals that follow $N$ hops (relationship steps) across the graph.</p>
           </div>
           <div class="card">
             <div class="card-title">Search Engine &amp; Cache (Elasticsearch / Redis)</div>
@@ -163,6 +163,15 @@
             <text x="620" y="152" font-family="var(--mono)" font-size="8.5" font-weight="bold" text-anchor="middle" fill="var(--accent-amber)">Redis Cluster</text>
           </svg>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the storage terms in the figure</div>
+          <ul>
+            <li><strong>Postgres (ACID):</strong> a relational database whose transactions are atomic, consistent, isolated and durable.</li>
+            <li><strong>Neo4j (Graph):</strong> stores nodes and the relationships between them, so friend-of-friend lookups stay fast.</li>
+            <li><strong>Cassandra (LSM):</strong> uses a log-structured merge tree, which buffers writes in memory and flushes them to sorted files on disk. This makes writes very cheap.</li>
+            <li><strong>Fanout on write:</strong> when a user posts, the post ID is copied into the timeline of each follower in advance, so reading a timeline is a single lookup.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="the-distributed-join-problem">
@@ -173,11 +182,11 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-title">1. API Composition Pattern</div>
-            <p>An API Gateway or Aggregator service invokes each microservice in parallel via RPC, parses the JSON responses, and executes an in-memory hash join. Simple to build, but bounded by tail latency.</p>
+            <p>An API Gateway or Aggregator service invokes each microservice in parallel via RPC, parses the JSON responses, and executes an in-memory hash join. Simple to build, but the response is only as fast as the slowest call it makes (its tail latency).</p>
           </div>
           <div class="card">
             <div class="card-title">2. CQRS Materialized Read Models</div>
-            <p>Command Query Responsibility Segregation (CQRS) subscribes to Kafka domain events and pre-joins data into an optimized, denormalized read-optimized view in Elasticsearch or MongoDB.</p>
+            <p>Command Query Responsibility Segregation (CQRS) keeps separate models for writes and reads. A read service subscribes to domain events (messages recording something that happened in a service) published on Kafka, a log-based event stream. It pre-joins the data into a denormalized view, meaning one table with duplicated fields so no join is needed at read time, stored in Elasticsearch or MongoDB.</p>
           </div>
         </div>
       </section>
@@ -185,7 +194,7 @@
       <section id="event-sourcing-and-cdc">
         <h2>5. Event Sourcing &amp; Change Data Capture (CDC)</h2>
         <p>
-          To keep distributed databases synchronized without fragile dual-writes, production architectures use <strong>Change Data Capture (CDC)</strong>. Engines like Debezium monitor the Postgres write-ahead log (WAL) or MySQL binlog and stream row-level change events to Apache Kafka.
+          To keep distributed databases synchronized without fragile dual-writes (writing the same change to two systems in two separate steps, where one step can succeed and the other fail), production architectures use <strong>Change Data Capture (CDC)</strong>. Engines like Debezium monitor the Postgres write-ahead log (WAL, the journal of changes the database records before applying them) or the MySQL binlog (its equivalent change log), and stream row-level change events to Apache Kafka.
         </p>
         <p>
           In <strong>Event Sourcing</strong>, state changes are stored as an append-only sequence of immutable domain events (<code>AccountCreated</code>, <code>MoneyDeposited</code>, <code>MoneyWithdrawn</code>). Current state is reconstructed by replaying the log, providing full historical auditing and point-in-time recovery.
@@ -206,7 +215,7 @@
             <tr>
               <td><strong>Transactional Consistency</strong></td>
               <td><span class="badge badge-info">Immediate ACID</span> Instant cross-table rollbacks.</td>
-              <td><span class="badge badge-warn">Eventual Consistency</span> Managed via Sagas.</td>
+              <td><span class="badge badge-warn">Eventual Consistency</span> Managed via Sagas (a sequence of local transactions, each with a compensating step that undoes it if a later step fails).</td>
             </tr>
             <tr>
               <td><strong>Schema Autonomy</strong></td>
@@ -226,7 +235,7 @@
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
           <li><strong>Network Boundary Fencing:</strong> Put each database in a private subnet accessible only to its owning service pod.</li>
-          <li><strong>Outbox + CDC for Sync:</strong> Prohibit dual-writing from application code; mandate Transactional Outbox + Debezium.</li>
+          <li><strong>Outbox + CDC for Sync:</strong> Prohibit dual-writing from application code. Instead, write the change and an event record (the outbox row) in the same local database transaction, then let Debezium publish the outbox rows to Kafka.</li>
           <li><strong>Zero Cross-DB Joins:</strong> Run automated CI queries to detect and block cross-database connection attempts.</li>
           <li><strong>Backup Alignment:</strong> Coordinate snapshot strategies across polyglot stores to support disaster recovery simulations.</li>
         </ul>

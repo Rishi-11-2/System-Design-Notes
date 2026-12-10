@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Designing a Scalable Real-Time Multiplayer Chess Platform: The Chess.com Architecture — System Design Notes</title>
-  <meta name="description" content="Exhaustive technical deep dive into designing an online multiplayer chess platform like Chess.com: WebSockets connection tier, Redis ZSET matchmaking algorithms, authoritative game loops, bitboard board representation, lag compensation, spectator fanout, and anti-cheat analysis pipelines.">
+  <meta name="description" content="Technical explanation of designing an online multiplayer chess platform like Chess.com: WebSockets connection tier, Redis ZSET matchmaking algorithms, authoritative game loops, bitboard board representation, lag compensation, spectator fanout, and anti-cheat analysis pipelines.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -111,6 +111,28 @@
           <div class="callout-title">📌 Primary Architectural Takeaway: Statefulness vs. Scalability</div>
           <p>Unlike conventional web applications that rely on stateless HTTP REST APIs and read/write database transactions, real-time multiplayer gaming platforms like <strong>Chess.com</strong> are fundamentally <strong>stateful, low-latency, and event-driven</strong>. Every move requires sub-100ms round-trip propagation, authoritative server-side rule verification (including en-passant, castling, promotion, checkmate, stalemate, and threefold repetition), millisecond-accurate chess clock decrement with lag compensation, and instant fanout to thousands of spectators. Scaling such a system to 1.5 million concurrent players and over 100,000 moves per second demands a decoupled architecture: an ephemeral <strong>WebSocket Connection Tier</strong>, an in-memory <strong>Matchmaking Engine powered by Redis Sorted Sets</strong>, an authoritative <strong>Game Server Engine</strong> backed by bitboards, and an asynchronous <strong>Event-Driven Archival &amp; Anti-Cheat Pipeline</strong>.</p>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this post</div>
+          <ul>
+            <li><strong>WebSocket:</strong> a connection that stays open in both directions, so the server can push data to the client at any time.</li>
+            <li><strong>Pub/Sub (publish/subscribe):</strong> a sender publishes a message to a named channel, and every subscriber to that channel receives it.</li>
+            <li><strong>Authoritative server:</strong> the server, not the player's device, decides what is legal and what the current state is.</li>
+            <li><strong>Elo and Glicko-2:</strong> rating systems that estimate player skill from game results. Glicko-2 also tracks how uncertain each rating is.</li>
+            <li><strong>Time control notation:</strong> "3|2" means 3 minutes on the clock per player, plus 2 seconds added after each move (a Fischer increment).</li>
+            <li><strong>Bullet, Blitz, Rapid, Classical:</strong> time-control categories from the shortest games (Bullet) to the longest (Classical).</li>
+            <li><strong>FIDE:</strong> the World Chess Federation, which publishes the official Laws of Chess.</li>
+            <li><strong>Ply:</strong> one move by one player. A full move is two plies, one for White and one for Black.</li>
+            <li><strong>Bitboard:</strong> a 64-bit integer in which each bit stands for one square of the 8 by 8 board.</li>
+            <li><strong>Stockfish:</strong> an open-source chess engine that scores positions and suggests strong moves.</li>
+            <li><strong>ACPL:</strong> average centipawn loss, the average amount of evaluation a player gives up per move compared with the engine's best move. A centipawn is one hundredth of a pawn's value.</li>
+            <li><strong>DAU and PCU:</strong> daily active users, and peak concurrent users (the most people online at the same moment).</li>
+            <li><strong>RTT:</strong> round-trip time, the time for a message to go to the server and back.</li>
+            <li><strong>JWT:</strong> JSON Web Token, a signed token that proves who a user is.</li>
+            <li><strong>Lua:</strong> a small scripting language that Redis can run on the server. A Lua script runs as one uninterrupted step.</li>
+            <li><strong>Redis sorted set (ZSET):</strong> a Redis collection in which each member has a numeric score, and members are kept in score order.</li>
+            <li><strong>Kafka topic:</strong> a named, ordered log of events. A topic is split into partitions, which are ordered sub-logs that can be read in parallel.</li>
+          </ul>
+        </div>
 
         <h2 id="requirements-scope">1. System Requirements &amp; Scope</h2>
         <p>Designing an online chess platform requires dissecting the problem into strict functional contracts and stringent non-functional guarantees. In competitive gaming, even minor latency spikes, state desynchronization, or clock drift can compromise the integrity of the match.</p>
@@ -121,7 +143,7 @@
           <li><strong>Direct Game Challenges:</strong> Players can create private game rooms or share challenge links with specific friends.</li>
           <li><strong>Authoritative Move Validation:</strong> The server acts as the absolute source of truth. It validates move legality according to FIDE rules (including castling rights, en-passant captures, pawn promotions, and draw conditions like threefold repetition and the 50-move rule).</li>
           <li><strong>Real-Time Move Synchronization:</strong> Valid moves submitted by one player must immediately reflect on the opponent's client with minimal latency ($< 100\text{ ms}$).</li>
-          <li><strong>Server-Side Clocks &amp; Time Controls:</strong> Clocks are maintained authoritative server-side. Clock decrement occurs per turn, accounting for increments (Fischer timing) and network transmission lag compensation.</li>
+          <li><strong>Server-Side Clocks &amp; Time Controls:</strong> Clocks are maintained authoritative server-side. Clock decrement occurs per turn, accounting for increments (Fischer timing, where a fixed number of seconds is added after each move) and network transmission lag compensation.</li>
           <li><strong>Game Lifecycle Management:</strong> Handling game terminations (checkmate, resignation, timeout/flag fall, mutual draw, stalemate, abandonment/disconnection).</li>
           <li><strong>Spectator Mode:</strong> Unauthenticated or authenticated users can spectate active games in real time, with high-profile grandmaster matches supporting 100,000+ simultaneous viewers.</li>
           <li><strong>Historical Archives &amp; PGN Export:</strong> Games are permanently stored in Portable Game Notation (PGN) format for review, sharing, and computer analysis.</li>
@@ -130,10 +152,10 @@
 
         <h3 id="non-functional-requirements">1.2 Non-Functional Requirements</h3>
         <ul>
-          <li><strong>Ultra-Low Latency:</strong> Move broadcast latency must remain strictly below $50\text{--}100\text{ ms}$ to support high-speed bullet games where fractions of a second decide the outcome.</li>
-          <li><strong>Strict Consistency:</strong> The board state must never desynchronize between White, Black, and the server. Zero race conditions are permitted.</li>
+          <li><strong>Ultra-Low Latency:</strong> Move broadcast latency must remain below $50\text{--}100\text{ ms}$ to support high-speed bullet games where fractions of a second decide the outcome.</li>
+          <li><strong>Strict Consistency:</strong> The board state must never desynchronize between White, Black, and the server. No race conditions are acceptable.</li>
           <li><strong>High Availability:</strong> 99.99% uptime for the gaming backend during peak global tournament events.</li>
-          <li><strong>Fault Tolerance &amp; Graceful Recovery:</strong> If a connection server or gateway node crashes, active games must not be aborted. Players must reconnect seamlessly to the exact FEN board state and clock timestamps.</li>
+          <li><strong>Fault Tolerance &amp; Graceful Recovery:</strong> If a connection server or gateway node crashes, active games must not be aborted. Players must reconnect to the exact FEN board state and clock timestamps, so no progress is lost.</li>
           <li><strong>Scalability:</strong> Supporting 20M+ Daily Active Users (DAU), 1.5M Peak Concurrent Users (PCU), and up to 750,000 active concurrent games.</li>
         </ul>
 
@@ -245,7 +267,7 @@ flowchart TD
           <li><strong>64-bit Bitboards:</strong> Used internally by high-performance game engines. The board is represented as an array of 12 unsigned 64-bit integers (<code>uint64_t</code>), where each bit corresponds to a square (1 = piece present, 0 = empty) for each piece type and color. Move generation and ray-casting attacks are computed via ultra-fast CPU bitwise operations (<code>AND</code>, <code>OR</code>, <code>XOR</code>, shifts) in nanoseconds.</li>
           <li><strong>Event Sourcing (Move Log / PGN):</strong> Storing only the initial position and the ordered, immutable list of half-moves (<code>e2e4</code>, <code>c7c5</code>, <code>g1f3</code>, etc.). Any game state at ply $N$ is deterministically derived:
             $$S_N = \text{ApplyMoveHistory}(S_0, [m_1, m_2, \dots, m_N])$$
-            Event sourcing guarantees 100% auditability, perfect replays, seamless anti-cheat analysis, and trivial detection of threefold repetition and 50-move draws.</li>
+            Event sourcing makes every game easy to audit and replay, helps anti-cheat analysis, and makes threefold repetition and 50-move draws easy to detect.</li>
         </ul>
 
         <div class="callout callout-tip">
@@ -310,7 +332,7 @@ CREATE INDEX idx_moves_game ON game_moves(game_id, ply_number);</code></pre>
         <p>The matchmaking service must pair players in real time without unbounded queue delays, unfair skill mismatches, or race conditions.</p>
 
         <h3 id="redis-zset-queues">5.1 Redis Sorted Sets (ZSET) Queue Architecture</h3>
-        <p>Matchmaking queues are partitioned by <strong>time control</strong> and <strong>variant</strong>. In Redis, each queue is represented by a <code>ZSET</code> where:</p>
+        <p>Matchmaking queues are partitioned by <strong>time control</strong> and <strong>variant</strong>, so a Blitz player only waits for other Blitz players. In Redis, each queue is represented by a sorted set (<code>ZSET</code>), which keeps players ordered by rating, so the matcher can look up a rating range quickly. Each queue has:</p>
         <ul>
           <li><strong>Key:</strong> <code>mm:queue:{variant}:{time_control}</code> (e.g., <code>mm:queue:standard:blitz_180_2</code>)</li>
           <li><strong>Score:</strong> The player's current skill rating ($R$)</li>
@@ -379,32 +401,33 @@ return nil</code></pre>
         </div>
 
         <h3 id="stateless-gateway-decoupling">6.1 Decoupled WebSocket Gateway &amp; Game Routing</h3>
-        <p>In a large-scale system, Player A and Player B almost never terminate their WebSockets on the same physical gateway server. Forcing both players onto the same server creates rigid stateful affinity, making load balancing brittle and failover catastrophic.</p>
+        <p>In a large-scale system, Player A and Player B almost never terminate their WebSockets on the same physical gateway server. Forcing both players onto the same server creates rigid stateful affinity (sometimes called sticky sessions), which makes load balancing brittle and failover much harder.</p>
         <p>Instead, Chess.com decouples the <strong>Connection Tier</strong> from the <strong>Game Logic Tier</strong> using <strong>Redis Pub/Sub</strong>:</p>
 
         <div class="mermaid">
+%%{init: {"sequence": {"width": 90, "actorMargin": 15, "messageMargin": 30}}}%%
 sequenceDiagram
     autonumber
-    participant PA as Player A (White)
-    participant GW1 as Gateway Node 1
-    participant RedisPS as Redis Pub/Sub (game:xyz:events)
-    participant Engine as Authoritative Game Engine
-    participant GW2 as Gateway Node 2
-    participant PB as Player B (Black)
+    participant PA as Player A
+    participant GW1 as Gateway 1
+    participant RedisPS as Redis
+    participant Engine as Game Engine
+    participant GW2 as Gateway 2
+    participant PB as Player B
 
-    PA->>GW1: WSS Send: {type: "MOVE", gameId: "xyz", from: "e2", to: "e4", clientTime: 1718000000}
-    GW1->>RedisPS: PUBLISH game:xyz:inbound {move payload, gatewayId: 1}
-    RedisPS->>Engine: Inbound Move Event
-    Note over Engine: 1. Verify Turn<br/>2. Validate Legality (Bitboard)<br/>3. Decrement Clock + Lag Credit<br/>4. Check Check/Checkmate/Draw
-    Engine->>RedisPS: PUBLISH game:xyz:events {type: "MOVE_ACCEPTED", san: "e4", fen: "...", clocks: {w: 178s, b: 180s}}
-    RedisPS->>GW1: Broadcast Accepted Move
-    RedisPS->>GW2: Broadcast Accepted Move
-    GW1->>PA: Push WSS Frame (Move Confirmed + Clocks)
-    GW2->>PB: Push WSS Frame (Opponent Move + Clocks)
+    PA->>GW1: Move e2 to e4<br/>at 1718000000
+    GW1->>RedisPS: Publish move
+    RedisPS->>Engine: Inbound move
+    Note over Engine: 1. Verify turn<br/>2. Validate move<br/>3. Update clocks<br/>4. Check for game end
+    Engine->>RedisPS: Publish result
+    RedisPS->>GW1: Broadcast
+    RedisPS->>GW2: Broadcast
+    GW1->>PA: Push move<br/>White 178s
+    GW2->>PB: Push opponent<br/>move and clocks
         </div>
 
         <h2 id="game-engine-loop">7. Authoritative Game Loop &amp; Move Validation</h2>
-        <p>The client must <em>never</em> be trusted to report game state, captured pieces, or clock times. The client is strictly an untrusted UI rendering terminal that emits <strong>player intent</strong>.</p>
+        <p>The client must <em>never</em> be trusted to report game state, captured pieces, or clock times. The client is only an untrusted UI rendering terminal that emits <strong>player intent</strong>.</p>
 
         <h3 id="authoritative-move-pipeline">7.1 Step-by-Step Server Move Execution Pipeline</h3>
         <ol>
@@ -427,7 +450,7 @@ sequenceDiagram
               <li><strong>Checkmate:</strong> Opponent King is in check and has zero legal moves $\implies$ Game over (1-0 or 0-1).</li>
               <li><strong>Stalemate:</strong> Opponent King is NOT in check but has zero legal moves $\implies$ Draw (1/2-1/2).</li>
               <li><strong>Insufficient Material:</strong> K vs K, K+B vs K, K+N vs K, K+B vs K+B (same colored bishops) $\implies$ Automatic draw.</li>
-              <li><strong>50-Move Rule:</strong> 50 consecutive plies without pawn advance or piece capture $\implies$ Draw claimable.</li>
+              <li><strong>50-Move Rule:</strong> 50 consecutive moves by each player (100 plies) without a pawn move or capture $\implies$ Draw claimable.</li>
               <li><strong>Threefold Repetition:</strong> Current position has occurred 3 times with identical active turn and castling/en-passant rights $\implies$ Draw claimable.</li>
             </ul>
           </li>
@@ -444,7 +467,7 @@ sequenceDiagram
         $$T_{\text{think\_time}} = (t_{\text{server\_recv}} - t_{\text{server\_turn\_start}}) - T_{\text{one\_way\_lag}}$$
 
         <h3 id="lag-switching-prevention">8.2 Preventing Lag-Switch Exploits</h3>
-        <p>If the server unconditionally credited all reported network latency, malicious players could artificially choke their network traffic (using software lag switches) to pause their clocks while thinking for 10 seconds.</p>
+        <p>If the server unconditionally credited all reported network latency, malicious players could artificially choke their network traffic (using software lag switches, which deliberately delay a player's network traffic) to pause their clocks while thinking for 10 seconds.</p>
         <p>To prevent exploits, the server enforces a strict <strong>Lag Credit Cap</strong>:</p>
         $T_{\text{lag\_credit}} = \min\left(T_{\text{one\_way\_lag}}, T_{\text{max\_credit}}\right)$
         <p>Where $T_{\text{max\_credit}}$ is hard-capped at <strong>$100\text{ ms}$ for Bullet</strong> and <strong>$200\text{ ms}$ for Blitz/Rapid</strong>. Any network delay exceeding the cap is penalized against the player's clock.</p>
@@ -545,7 +568,7 @@ flowchart TB
               <td style="padding: 0.75rem;"><strong>Volatile Cache</strong></td>
               <td style="padding: 0.75rem;">Redis Cluster (In-Memory)</td>
               <td style="padding: 0.75rem;">Active FENs, remaining clocks, spectator event fanout</td>
-              <td style="padding: 0.75rem;">Sub-millisecond access; backed by AOF persistence for crash recovery</td>
+              <td style="padding: 0.75rem;">Sub-millisecond access; backed by AOF (append-only file) persistence, a log of writes that lets Redis rebuild its data after a crash</td>
             </tr>
             <tr style="border-bottom: 1px solid var(--border-color);">
               <td style="padding: 0.75rem;"><strong>Event Log</strong></td>
