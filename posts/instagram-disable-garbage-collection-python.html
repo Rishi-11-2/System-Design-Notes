@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Disabling Garbage Collection at Instagram: How Disabling Cyclic GC Saved Millions — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Instagram's Python memory architecture: how disabling CPython cyclic garbage collection preserved Linux Copy-on-Write (CoW) memory, reduced host RAM by 30%, and saved millions in server infrastructure.">
+  <meta name="description" content="Technical overview of Instagram's Python memory architecture: how disabling CPython cyclic garbage collection preserved Linux Copy-on-Write (CoW) memory, reduced host RAM by 30%, and saved millions in server infrastructure.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -96,21 +96,21 @@
 
       <section id="instagram-web-architecture">
         <h2>1. Instagram's Multi-Process Web Architecture</h2>
-        <p>Instagram operates one of the world's largest deployments of the <strong>Python Django framework</strong>. At hyperscale, millions of user requests per second hit Instagram's web application tier. Because CPython incorporates the Global Interpreter Lock (GIL)—preventing pure multi-threaded CPU parallel execution—Instagram deploys a <strong>pre-forking multi-process model</strong> using WSGI servers (Gunicorn / uWSGI) behind Nginx.</p>
+        <p>Instagram operates one of the world's largest deployments of the <strong>Python Django framework</strong>, a web framework for Python. At hyperscale, millions of user requests per second hit Instagram's web application tier. CPython, the standard Python implementation, includes a Global Interpreter Lock (GIL). The GIL lets only one thread run Python code at a time, so one process cannot use several CPU cores with threads. Instagram therefore deploys a <strong>pre-forking multi-process model</strong>. WSGI servers (Gunicorn or uWSGI; WSGI is the standard interface between Python web apps and web servers) run behind Nginx, a reverse proxy that receives requests from users.</p>
 
         <p>In this architecture:</p>
         <ol>
-          <li>A <strong>Master Process</strong> initializes the Python runtime, pre-loads all Django application modules, pre-warms database connection pools, and compiles regular expressions into memory.</li>
-          <li>The master then calls the Linux <code>fork()</code> system call to spawn dozens of <strong>Worker Processes</strong> to handle incoming HTTP requests.</li>
+          <li>A <strong>Master Process</strong> initializes the Python runtime, pre-loads all Django application modules, pre-warms database connection pools (opens connections in advance so requests can reuse them), and compiles regular expressions into memory.</li>
+          <li>The master then calls the Linux <code>fork()</code> system call, which creates a child process that starts as a copy of its parent. It uses this to spawn dozens of <strong>Worker Processes</strong> to handle incoming HTTP requests.</li>
         </ol>
       </section>
 
       <section id="linux-cow-mechanics">
         <h2>2. Linux Copy-on-Write (CoW) Foundations</h2>
-        <p>When a master process calls <code>fork()</code>, the Linux kernel does not duplicate physical memory frames. Instead, it copies only the page table pointers, marking all underlying physical 4KB memory pages as <strong>Read-Only</strong> and shared between parent and child processes.</p>
+        <p>Linux manages memory in fixed-size pages. A page table maps each process's addresses to physical RAM frames. When a master process calls <code>fork()</code>, the kernel does not duplicate the physical memory. It copies only the page table entries, marks the underlying 4KB pages as <strong>Read-Only</strong>, and lets the parent and child processes share them.</p>
 
         <div class="callout">
-          <strong>The Copy-on-Write (CoW) Contract:</strong> As long as worker processes only <em>read</em> from pre-loaded application memory, all workers share the exact same physical RAM pages. Only when a worker attempts to <em>write</em> to a page does the CPU MMU trigger a page fault, prompting the OS kernel to allocate a private 4KB physical frame and copy the data.
+          <strong>The Copy-on-Write (CoW) Contract:</strong> As long as worker processes only <em>read</em> from pre-loaded application memory, all workers share the exact same physical RAM pages. Only when a worker attempts to <em>write</em> to a page does the CPU's memory management unit (MMU) trigger a page fault (a trap into the kernel), prompting the OS kernel to allocate a private 4KB physical frame and copy the data.
         </div>
 
         <p>In theory, pre-loading 250MB of application code in the master process should allow 30 worker processes on a host to share that identical 250MB footprint, consuming negligible additional RAM beyond per-request buffers.</p>
@@ -118,7 +118,7 @@
 
       <section id="how-gc-destroys-cow">
         <h2>3. How Python's Cyclic GC Destroys CoW</h2>
-        <p>In production monitoring, Instagram engineers discovered a baffling degradation: immediately after starting workers, shared memory was high (~250MB per worker). But within a few minutes of handling normal traffic, <strong>shared memory plummeted down to ~140MB</strong>, while private dirty memory skyrocketed!</p>
+        <p>In production monitoring, Instagram engineers discovered a baffling degradation: immediately after starting workers, shared memory was high (~250MB per worker). But within a few minutes of handling normal traffic, <strong>shared memory fell to ~140MB</strong>, while private dirty memory (pages that a process has changed and no longer shares) rose sharply.</p>
 
         <div class="mermaid">
 flowchart TD
@@ -138,20 +138,21 @@ flowchart TD
   end
 
   subgraph WorkerAfter ["Resulting Memory Splintering"]
-    PF["CPU Page Faults Triggered!"]
-    Private["Physical Pages Duplicated into Private Dirty RAM<br/>• Shared drops to 140MB<br/>• Private jumps to 110MB per worker!"]
+    PF["CPU page faults triggered"]
+    Private["Physical pages duplicated into private dirty RAM<br/>• Shared drops to 140MB<br/>• Private rises to 110MB per worker"]
   end
 
   W1 --> GCCycle
   GCCycle --> PF
   PF --> Private
         </div>
+        <p>In plain terms: the garbage collector runs over live objects and writes to their headers. The kernel then copies each affected page for the worker that wrote to it, so that worker's copy becomes private and the shared pool shrinks.</p>
 
         <h3>The Root Cause: CPython's <code>PyGC_Head</code> Structure</h3>
         <p>CPython manages memory through two distinct systems:</p>
         <ol>
-          <li><strong>Reference Counting:</strong> Immediate deallocation when <code>ob_refcnt == 0</code>. Handles 95%+ of all allocations.</li>
-          <li><strong>Cyclic Garbage Collector (<code>gc</code> module):</strong> Detects circular references ($A \to B \to A$) using a 3-generation doubly-linked list.</li>
+          <li><strong>Reference Counting:</strong> Each object keeps a count of how many references point to it. The object is freed immediately when <code>ob_refcnt == 0</code>. This handles 95%+ of all allocations.</li>
+          <li><strong>Cyclic Garbage Collector (<code>gc</code> module):</strong> Detects circular references ($A \to B \to A$), where objects keep each other alive so their counts never reach zero. It uses a 3-generation doubly-linked list (a linked list split into three age groups).</li>
         </ol>
 
         <p>Every object tracked by the cyclic garbage collector is prepended with an internal C struct:</p>
@@ -169,13 +170,13 @@ typedef struct PyGC_Head {
 } PyGC_Head;
 </code></pre>
 
-        <p>When Python's cyclic garbage collector executes its periodic mark-and-sweep cycle (<code>gc.collect()</code>), it traverses object lists and <strong>directly mutates the <code>gc_next</code>, <code>gc_prev</code>, and <code>gc_refs</code> fields</strong> inside the object headers!</p>
-        <p>Even though the underlying Python objects (classes, functions, static configurations) are strictly read-only and never modified by application code, the GC's internal pointer updates write to those memory frames. The Linux kernel detects these writes, throws page faults, and duplicates the memory into private worker RAM, completely obliterating Copy-on-Write efficiency.</p>
+        <p>When Python's cyclic garbage collector executes its periodic mark-and-sweep cycle (<code>gc.collect()</code>, which marks the objects still reachable and frees the rest), it traverses object lists and <strong>directly mutates the <code>gc_next</code>, <code>gc_prev</code>, and <code>gc_refs</code> fields</strong> inside the object headers.</p>
+        <p>Even though the underlying Python objects (classes, functions, static configurations) are read-only and never modified by application code, the GC's internal pointer updates write to those memory frames. Each header sits directly before its object, usually in the same memory page, so changing the header makes that page dirty (modified) even though the object's own data did not change. The Linux kernel detects these writes, throws page faults, and duplicates the memory into private worker RAM, largely undoing Copy-on-Write efficiency.</p>
       </section>
 
       <section id="the-radical-experiment">
         <h2>4. The Radical Experiment: Disabling Cyclic GC</h2>
-        <p>Faced with massive server RAM exhaustion, Instagram engineers proposed a counter-intuitive experiment: <strong>disable Python's cyclic garbage collector completely</strong> in worker processes:</p>
+        <p>Faced with severe server RAM exhaustion, Instagram engineers proposed a counter-intuitive experiment: <strong>disable Python's cyclic garbage collector completely</strong> in worker processes:</p>
 
         <pre><code class="language-python"># In Instagram's worker initialization lifecycle
 import gc
@@ -186,12 +187,16 @@ def post_fork_worker_init():
     print("Cyclic Garbage Collection disabled on worker!")
 </code></pre>
 
-        <p>Traditional computer science intuition suggests that disabling garbage collection in a long-running service will cause catastrophic memory leaks, leading to an eventual Out-of-Memory (OOM) crash.</p>
+        <p>Traditional computer science intuition suggests that disabling garbage collection in a long-running service will cause severe memory leaks. A memory leak is memory that is never freed even though the program no longer needs it. Over time the leak can exhaust RAM and end in an Out-of-Memory (OOM) crash.</p>
+        <div class="note-box">
+          <h4>Added context: why the GC is needed at all</h4>
+          <p>Reference counting cannot free a cycle. If object A points to B and B points to A, neither count drops to zero, even when nothing else uses them. Only a cycle collector, such as the <code>gc</code> module, can find and free such groups. That is why disabling it is a bet about the workload, not a general rule.</p>
+        </div>
       </section>
 
       <section id="why-memory-did-not-leak">
         <h2>5. Why Memory Did Not Leak (Reference Counting &amp; Lifecycles)</h2>
-        <p>The experiment succeeded spectacularly because of the nature of web request execution in Python:</p>
+        <p>The experiment succeeded because of the nature of web request execution in Python:</p>
 
         <ul>
           <li><strong>Reference Counting Continues Running:</strong> Disabling the cyclic garbage collector (<code>gc.disable()</code>) does <em>not</em> disable reference counting. Over 95% of all Python objects (strings, lists, dictionaries, database result sets) have zero circular references. When an HTTP request completes, reference counts drop to zero and memory is released to the OS or allocator immediately.</li>
@@ -202,7 +207,7 @@ def post_fork_worker_init():
 
       <section id="empirical-savings">
         <h2>6. Empirical RAM Savings &amp; Throughput Lift</h2>
-        <p>The operational results across Instagram's multi-thousand server production fleet were historic:</p>
+        <p>The operational results across Instagram's multi-thousand server production fleet were significant:</p>
 
         <div class="comparison-table">
           <table>
@@ -235,7 +240,7 @@ def post_fork_worker_init():
               </tr>
               <tr>
                 <td><strong>Fleet CPU / Throughput</strong></td>
-                <td>Baseline (Stop-the-world GC pauses)</td>
+                <td>Baseline (stop-the-world GC pauses, where request handling halts while the collector runs)</td>
                 <td><strong>+10% Faster Request Processing</strong></td>
                 <td><span class="badge badge-success">Eliminated GC Overhead</span></td>
               </tr>

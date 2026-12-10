@@ -96,19 +96,29 @@
           This mental model is dangerously flawed. <strong>Load balancers are not magic. Load balancers are computers.</strong>
         </p>
         <p>
-          Behind every managed load balancer DNS name (e.g. <code>my-service-12345.elb.amazonaws.com</code>) sits a dynamic fleet of standard EC2 proxy instances running customized proxies (such as Envoy or Nginx). They possess finite CPU cores, physical network interface cards (NICs), finite Linux socket buffers, connection state tracking tables, and finite RAM. If subjected to instantaneous surges or deployed improperly, they can run out of memory, crash with Out-Of-Memory (OOM) kernel panics, and trigger catastrophic platform-wide outages.
+          Behind every managed load balancer DNS name (e.g. <code>my-service-12345.elb.amazonaws.com</code>) sits a dynamic fleet of standard EC2 proxy instances running customized proxies (such as Envoy or Nginx). They possess finite CPU cores, physical network interface cards (NICs), finite Linux socket buffers, connection state tracking tables, and finite RAM. If subjected to instantaneous surges or deployed improperly, they can run out of memory, crash with Out-Of-Memory (OOM) kernel panics, and trigger severe platform-wide outages.
         </p>
+        <div class="note-box">
+          <h4>Added context: terms used in this article</h4>
+          <ul>
+            <li><strong>ELB and ALB:</strong> Elastic Load Balancing and Application Load Balancer, the managed load balancers offered by AWS. A <strong>Classic ELB</strong> is the older generation.</li>
+            <li><strong>EC2:</strong> Elastic Compute Cloud, AWS's virtual machine service. A load balancer runs on EC2 instances that the customer does not see directly.</li>
+            <li><strong>DNS and Route 53:</strong> DNS translates a name such as <code>api.example.com</code> into IP addresses. Route 53 is AWS's DNS service. A <strong>TTL</strong> (time to live) tells resolvers how long they may cache an answer before asking again.</li>
+            <li><strong>Round-robin DNS:</strong> one name maps to several IP addresses, and resolvers rotate through them, which spreads traffic across the proxy instances.</li>
+            <li><strong>Blue/green deployment:</strong> a new version is built in a separate ("green") environment while the old ("blue") one keeps serving traffic. Traffic is then switched to the new environment.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="atlassian-incident-anatomy">
         <h2>2. Anatomy of the Atlassian Incident</h2>
         <p>
-          In 2019, Atlassian suffered a severe, confounding cloud outage affecting multiple cloud products. The operational metrics presented an eerie paradox:
+          In 2019, Atlassian suffered a severe cloud outage affecting multiple cloud products. The symptoms were hard to explain. The operational metrics presented an eerie paradox:
         </p>
         <ul>
           <li><strong>Healthy Backend Fleets:</strong> The backend microservices (Jira and Confluence API pods) exhibited $0\%$ error rates, low CPU utilization, abundant RAM, and healthy healthcheck responses.</li>
-          <li><strong>Total User Blackout:</strong> Millions of end-users were receiving connection resets, timeouts, and HTTP 502/504 errors.</li>
-          <li><strong>Zero Request Ingress:</strong> Telemetry showed that incoming requests reaching the backend pods had flatlined to zero! Traffic wasn't failing in the application layer—it wasn't even reaching the front door.</li>
+          <li><strong>Total User Blackout:</strong> Millions of end-users were receiving connection resets, timeouts, and HTTP 502 (bad gateway) and 504 (gateway timeout) errors. These codes mean that a proxy could not get a valid or timely reply from the server behind it.</li>
+          <li><strong>Zero Request Ingress:</strong> Telemetry showed that incoming requests reaching the backend pods had dropped to zero. Traffic was not failing in the application layer. It was not reaching the front door at all.</li>
         </ul>
 
         <div class="mermaid-box">
@@ -122,10 +132,10 @@ sequenceDiagram
 
     Note over Users,ELB: Step 1: Blue/Green Deployment switches Route 53 to Brand-New Cold ELB
     Users->>DNS: Resolve api.atlassian.com
-    DNS-->>Users: IP Addresses of Cold ELB (Just 2 small proxy nodes!)
-    Users->>ELB: 100,000+ Concurrent TCP & TLS Handshakes per second!
-    Note over ELB: Cold ELB connection state tables exhaust RAM!
-    Note over ELB: Linux OOM Killer terminates Proxy Daemon!
+    DNS-->>Users: IP addresses of cold ELB (just 2 small proxy nodes)
+    Users->>ELB: 100,000+ concurrent TCP and TLS handshakes per second
+    Note over ELB: Cold ELB connection state tables exhaust RAM
+    Note over ELB: Linux OOM killer terminates proxy daemon
     ELB-->>Users: Connection Reset / Gateway Timeout 504
     Note over App: Zero requests reach backend, pods remain 100% idle and healthy
           </pre>
@@ -135,7 +145,7 @@ sequenceDiagram
       <section id="elb-internals">
         <h2>3. What Actually Happens Inside an Elastic Load Balancer?</h2>
         <p>
-          To understand why the load balancer died, we must inspect the internal operating model of AWS Elastic Load Balancing:
+          To understand why the load balancer failed, the internal operating model of AWS Elastic Load Balancing has to be examined:
         </p>
         <ol>
           <li><strong>Dynamic DNS Allocation:</strong> An ELB DNS record resolves to multiple public IP addresses. Each IP address corresponds to an individual EC2 proxy instance provisioned by the cloud provider inside each Availability Zone (AZ).</li>
@@ -152,23 +162,31 @@ sequenceDiagram
       <section id="cold-deployment-trap">
         <h2>4. The Cold Deployment Trap</h2>
         <p>
-          The root cause of Atlassian's outage was an architectural anti-pattern in their automated deployment pipeline: <strong>recreating load balancers on blue/green deployments</strong>.
+          The root cause of Atlassian's outage was an architectural anti-pattern in their automated deployment pipeline: <strong>recreating load balancers on blue/green deployments</strong>. A load balancer that has just been created is called <em>cold</em>, because it has not yet scaled up to handle real traffic. A <em>warm</em> load balancer has already scaled up.
         </p>
         <p>
-          Rather than keeping existing, warmed-up load balancers and shifting backend target groups, the automated pipeline:
+          Rather than keeping existing, warm load balancers and shifting backend target groups (the lists of servers each load balancer sends traffic to), the automated pipeline:
         </p>
         <ul>
           <li>Spun up a completely fresh "Green" environment, complete with a <strong>brand-new, cold ELB</strong>.</li>
           <li>A brand-new ELB initializes with the minimum default footprint: typically just <strong>one or two tiny proxy instances per AZ</strong>.</li>
-          <li>The pipeline updated Route 53 DNS to instantly swing 100% of global production traffic (tens of thousands of requests per second with hundreds of thousands of concurrent TCP sockets) from the old, warmed cluster to the brand-new, ice-cold ELB!</li>
+          <li>The pipeline updated Route 53 DNS to switch 100% of global production traffic (tens of thousands of requests per second with hundreds of thousands of concurrent TCP sockets) from the old, warm cluster to the brand-new, cold ELB at once.</li>
         </ul>
       </section>
 
       <section id="memory-exhaustion-oom">
         <h2>5. Proxy Memory Exhaustion &amp; TCP State Flooding</h2>
         <p>
-          When the massive tsunami of global traffic collided with the tiny two-node proxy cluster:
+          When the large surge of global traffic reached the tiny two-node proxy cluster, the following chain of failures occurred:
         </p>
+        <div class="note-box">
+          <h4>Added context: the terms in this chain</h4>
+          <ul>
+            <li><strong>TLS handshake:</strong> the setup step for an encrypted connection. The client and server agree on keys, and the asymmetric key exchange (RSA or ECDHE) is CPU-heavy.</li>
+            <li><strong>TCP socket:</strong> one open network connection. The operating system keeps buffers for each socket, which use RAM. (rmem and wmem are the receive and send buffers.)</li>
+            <li><strong>OOM killer:</strong> the Linux component that terminates processes when the machine runs out of memory, so that the kernel can keep running.</li>
+          </ul>
+        </div>
         <div class="note-box alert alert-warning">
           <strong>The Anatomy of Proxy OOM:</strong>
           <ol>
@@ -183,7 +201,7 @@ sequenceDiagram
       <section id="mitigation-strategies">
         <h2>6. Mitigation: Pre-Warming, Target Shifting &amp; Rate Gates</h2>
         <p>
-          Following the postmortem, Atlassian and the broader systems engineering community established rigorous architectural guardrails:
+          Following the postmortem, Atlassian and the broader systems engineering community adopted these architectural guardrails:
         </p>
 
         <h3>1. Shift Targets, Never Recreate Load Balancers</h3>

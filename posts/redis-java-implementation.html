@@ -106,20 +106,29 @@
         
 <div class="callout callout-note">
   <div class="callout-title">📌 Hands-On Engineering Walkthrough</div>
-  <p>To truly understand Redis internals, We built a lightweight, fully functional in-memory Redis server from scratch in Java. This guide walks through the actual implementation code located in the <code>Redis_Implementation/</code> directory of this repository: designing the <strong>RESP protocol decoder</strong>, handling arbitrary bulk strings and arrays, building the <strong>Java NIO Selector non-blocking event loop</strong>, and responding to <code>PING</code> / <code>PONG</code> commands via standard <code>redis-cli</code>.</p>
+  <p>To understand Redis internals, this post builds a lightweight, fully working in-memory Redis server from scratch in Java. Redis is a key-value store that keeps its data in memory and is reached over TCP. The post walks through the code in the <code>Redis_Implementation/</code> directory of this repository: the <strong>RESP protocol decoder</strong> (how commands are read from raw bytes), handling of arbitrary bulk strings and arrays, the <strong>Java NIO Selector non-blocking event loop</strong>, and responses to <code>PING</code> / <code>PONG</code> commands sent with the standard <code>redis-cli</code>.</p>
 </div>
 
 <h2 id="arch">1. High-Level Architecture</h2>
-<p>Our custom Java Redis server adheres to the core principles of Redis:</p>
+<p>This Java server follows four core design choices of Redis:</p>
 <ol>
-  <li><strong>Single-Threaded Reactor Pattern:</strong> A single Java thread runs an event loop polling a <code>java.nio.channels.Selector</code>.</li>
-  <li><strong>Non-Blocking Sockets:</strong> <code>ServerSocketChannel</code> and incoming client <code>SocketChannel</code>s are configured with <code>configureBlocking(false)</code>.</li>
-  <li><strong>Binary-Safe Wire Protocol:</strong> Incoming byte buffers are parsed using a custom stateful RESP decoder.</li>
-  <li><strong>Direct CLI Compatibility:</strong> You can connect using the official C <code>redis-cli</code> binary or any standard Redis client (Jedis, Lettuce, redis-py)!</li>
+  <li><strong>Single-Threaded Reactor Pattern:</strong> A single Java thread runs an event loop that asks a <code>java.nio.channels.Selector</code> which connections are ready, then handles each one in turn. A reactor reacts to readiness events instead of blocking on one client at a time.</li>
+  <li><strong>Non-Blocking Sockets:</strong> <code>ServerSocketChannel</code> and incoming client <code>SocketChannel</code>s are configured with <code>configureBlocking(false)</code>. A blocking read would freeze the whole server while it waited for one client. A non-blocking call returns at once with whatever bytes are available.</li>
+  <li><strong>Binary-Safe Wire Protocol:</strong> Incoming bytes are parsed by a custom decoder for the Redis Serialization Protocol (RESP). Values are length-prefixed, so any bytes, including the CRLF line ending, can appear inside a value.</li>
+  <li><strong>Direct CLI Compatibility:</strong> You can connect with the official C <code>redis-cli</code> program or any standard Redis client library, such as Jedis or Lettuce (Java) or redis-py (Python).</li>
 </ol>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: key terms</div>
+  <ul>
+    <li><strong>Socket:</strong> an endpoint for a network connection between two programs, identified by an IP address and a port. Redis uses port 6379 by default.</li>
+    <li><strong>NIO (New I/O):</strong> Java's non-blocking I/O package. Its channels, such as <code>ServerSocketChannel</code> and <code>SocketChannel</code>, can be switched to non-blocking mode.</li>
+    <li><strong>Selector:</strong> one object that watches many channels at once and reports which of them are ready to accept a connection, read, or write.</li>
+    <li><strong>CRLF:</strong> the two bytes carriage return and line feed (<code>\r\n</code>). RESP uses them to end each line.</li>
+  </ul>
+</div>
 
 <h2 id="resp-decoder">2. Implementing the RESP Protocol (RESP.java)</h2>
-<p>Let's inspect how the RESP wire protocol is decoded. In <code>Redis_Implementation/RESP.java</code>, we parse input streams according to RESP prefixes:</p>
+<p>This section shows how the RESP wire protocol is decoded. In <code>Redis_Implementation/RESP.java</code>, the decoder reads the first byte of each value, a type prefix, and picks a parser based on it:</p>
 
 <div class="code-wrapper">
   <div class="code-header"><span>Java: RESP.java (Decoder Core)</span><button class="btn-copy">Copy</button></div>
@@ -145,12 +154,13 @@
     }
 }</code></pre>
 </div>
+<p>The prefixes are: <code>+</code> simple string (a short status reply such as <code>OK</code>), <code>-</code> error, <code>:</code> integer, <code>$</code> bulk string (binary-safe text with a stated length), and <code>*</code> array (a list of values, used for every client command). The <code>default</code> branch rejects any other prefix.</p>
 
 <h3 id="bulk-strings">Parsing Bulk Strings (<code>$</code>) and Arrays (<code>*</code>)</h3>
-<p>When clients send commands like <code>*1
+<p>A client sends every command as an array of bulk strings. The example <code>*1
 $4
 PING
-</code>, the decoder reads the array count, followed by each bulk string's length indicator:</p>
+</code> is the command <code>PING</code>. <code>*1</code> says one element follows, <code>$4</code> says the next element is 4 bytes long, and <code>PING</code> is that element. Every line ends with CRLF. The decoder reads the array count, then each bulk string's length, and then copies exactly that many bytes.</p>
 
 <div class="code-wrapper">
   <div class="code-header"><span>Java: Bulk String & Array Parsing</span><button class="btn-copy">Copy</button></div>
@@ -173,9 +183,13 @@ private static Object[] parseArray(byte[] buffer) {
     return elements;
 }</code></pre>
 </div>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: what the excerpt leaves out</div>
+  <p><code>parseArray</code> is a skeleton. The <code>// ...</code> comment marks where each child element would be read, so for now it returns an array of the right length with empty (null) slots. The bulk-string parser also assumes the value starts at index 0 of the buffer, which holds only for a top-level value.</p>
+</div>
 
 <h2 id="event-loop">3. Building the Java NIO Selector Event Loop (RedisEventLoopServer.java)</h2>
-<p>The core of our server is the single-threaded event loop implemented in <code>Redis_Implementation/RedisEventLoopServer.java</code>:</p>
+<p>The core of the server is a single-threaded event loop in <code>Redis_Implementation/RedisEventLoopServer.java</code>:</p>
 
 <div class="code-wrapper">
   <div class="code-header"><span>Java: Non-Blocking Event Loop with Selector</span><button class="btn-copy">Copy</button></div>
@@ -214,9 +228,18 @@ private static Object[] parseArray(byte[] buffer) {
     }
 }</code></pre>
 </div>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: how the loop works</div>
+  <ol>
+    <li>The server socket is registered with <code>OP_ACCEPT</code>, which means "tell me when a new client connects".</li>
+    <li><code>selector.select()</code> blocks the thread until at least one registered channel is ready. This is the only point where the loop waits.</li>
+    <li>For each ready key, the loop removes it from the selected set, so the same event is not processed twice. It then calls <code>handleAccept</code> for a new connection, or <code>handleRead</code> for incoming bytes.</li>
+    <li>The excerpt does not show <code>handleAccept</code>. It must also register each new client channel with the selector for reads, or <code>handleRead</code> would never run.</li>
+  </ol>
+</div>
 
 <h2 id="handling-io">4. Connection Handling and Command Execution</h2>
-<p>When a client initiates a connection, <code>handleAccept</code> creates a non-blocking <code>SocketChannel</code>. When bytes arrive, <code>handleRead</code> buffers them, invokes our RESP decoder, and dispatches the command:</p>
+<p>When a client connects, <code>handleAccept</code> creates a non-blocking <code>SocketChannel</code> for that client. When bytes arrive, <code>handleRead</code> copies them into a buffer, passes them to the RESP decoder, and dispatches the command. The code handles only <code>PING</code>:</p>
 
 <div class="code-wrapper">
   <div class="code-header"><span>Java: Command Dispatcher & Response</span><button class="btn-copy">Copy</button></div>
@@ -254,9 +277,14 @@ private static Object[] parseArray(byte[] buffer) {
     }
 }</code></pre>
 </div>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: buffers and partial reads</div>
+  <p>A <code>ByteBuffer</code> has a filling state and a draining state. After <code>client.read</code> fills it, <code>flip()</code> switches it to draining, so <code>remaining()</code> returns the number of bytes received.</p>
+  <p>A single read can return part of a command, or several commands at once. This excerpt assumes that one read is one complete command. A production server must keep unfinished bytes between reads, and <code>compact()</code> is the usual way to do that. There is also a small limitation in the <code>PING</code> reply: it uses <code>msg.length()</code>, which counts characters, while the RESP length counts bytes. The two differ for non-ASCII text.</p>
+</div>
 
 <h2 id="testing">5. Testing with redis-cli</h2>
-<p>You can compile and run the Java server directly and verify with the official Redis CLI tool:</p>
+<p>Compile the server, run it, and check it with the official Redis command-line client, <code>redis-cli</code>. The server listens on port 6379, the same default port as a real Redis server, so stop any real Redis instance first. The first <code>PING</code> returns the simple string <code>PONG</code>. The second echoes its argument back as a bulk string.</p>
 
 <div class="code-wrapper">
   <div class="code-header"><span>Terminal: Verification with redis-cli</span><button class="btn-copy">Copy</button></div>
@@ -275,7 +303,7 @@ PONG
 <h2 id="learnings">6. Key Takeaways from the Implementation</h2>
 <ul>
   <li><strong>Single-Thread Simplicity:</strong> Because all commands execute synchronously on the single reactor thread, there is no need for synchronized blocks or concurrent maps.</li>
-  <li><strong>Zero-Copy Buffers:</strong> Proper management of <code>ByteBuffer.flip()</code>, <code>compact()</code>, and capacity allocation is essential for handling partial TCP frame deliveries without buffer leaks.</li>
+  <li><strong>Buffer management:</strong> <code>ByteBuffer.flip()</code> switches a buffer from filling to draining, and <code>compact()</code> keeps unread bytes for the next read. Both matter for handling partial TCP deliveries without losing data. The excerpt copies bytes out of the buffer on every read, so it is not zero-copy in the strict sense that the earlier label suggested.</li>
   <li><strong>RESP Versatility:</strong> The simplicity of the RESP wire protocol makes writing custom high-performance parsers straightforward.</li>
 </ul>
 

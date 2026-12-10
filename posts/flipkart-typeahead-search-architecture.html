@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Flipkart Hyper-Personalized Typeahead Search Architecture: In-Memory FSTs &amp; Real-Time Intent Ranking — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Flipkart's hyper-personalized typeahead search engine: in-memory Finite State Transducers (FST), sub-15ms L1 candidate retrieval, real-time ML session personalization, and Big Billion Days scale.">
+  <meta name="description" content="Technical overview of Flipkart's personalized typeahead search engine: in-memory Finite State Transducers (FST), sub-15ms L1 candidate retrieval, real-time ML session personalization, and Big Billion Days scale.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -74,7 +74,7 @@
         </div>
         <h1>Flipkart Hyper-Personalized Typeahead Search Architecture: In-Memory FSTs &amp; Real-Time Intent Ranking</h1>
         <p class="lead-text">
-          Predicting shopper intent on every single keystroke while serving hundreds of thousands of queries per second requires marrying sub-3ms prefix retrieval with real-time machine learning. Discover how Flipkart engineered its hyper-personalized typeahead search platform—combining in-memory Finite State Transducers (FST), two-tier candidate retrieval, and live session feature vectors to deliver sub-15ms personalized autosuggestions at festival scale.
+          Predicting shopper intent on every single keystroke while serving hundreds of thousands of queries per second requires marrying sub-3ms prefix retrieval with real-time machine learning. This article explains how Flipkart built its personalized typeahead search platform. It combines in-memory Finite State Transducers (FST), two-tier candidate retrieval, and live session feature vectors to return personalized autosuggestions in under 15 ms at festival scale.
         </p>
       </header>
 
@@ -87,7 +87,16 @@
           <ul>
             <li><strong>The Keystroke SLA:</strong> A typical human typist enters 4 to 6 characters per second. To prevent UI lag and flickering, the backend must return ranked suggestions in <strong>under 15 milliseconds</strong> end-to-end.</li>
             <li><strong>Extreme Throughput:</strong> During annual festive events like <em>The Big Billion Days (BBD)</em>, typeahead traffic spikes past <strong>250,000 queries per second (QPS)</strong>.</li>
-            <li><strong>Intent Diversity:</strong> A user typing <code>"ap"</code> could be searching for <em>Apple iPhone</em>, <em>Apsara Pencils</em>, or <em>Apparel for Men</em>. Static alphabetical sorting produces poor conversion.</li>
+            <li><strong>Intent Diversity:</strong> A user typing <code>"ap"</code> could be searching for <em>Apple iPhone</em>, <em>Apsara Pencils</em>, or <em>Apparel for Men</em>. Static alphabetical sorting produces poor conversion, meaning a low share of searches that end in a purchase.</li>
+          </ul>
+        </div>
+        <div class="note-box">
+          <h4>Added context: terms used in this article</h4>
+          <ul>
+            <li><strong>QPS:</strong> queries per second. <strong>p99:</strong> the 99th-percentile response time, meaning 99 out of 100 requests finish at or below this time.</li>
+            <li><strong>Prefix:</strong> the first few characters typed so far. Typeahead returns candidates that start with the prefix.</li>
+            <li><strong>L1 and L2:</strong> the two ranking stages described in section 3. L1 is a fast first pass over many candidates, and L2 is a slower, smarter pass over a short list.</li>
+            <li><strong>CTR (click-through rate):</strong> the share of shown suggestions that users click.</li>
           </ul>
         </div>
       </section>
@@ -95,10 +104,10 @@
       <section id="fst-internals">
         <h2>2. Finite State Transducers (FST) Foundations</h2>
         <p>
-          Traditional Prefix Tries store characters as node trees in JVM heap memory. At scale (tens of millions of search terms), Tries suffer from massive memory bloat (hundreds of gigabytes) and severe pointer-chasing CPU cache thrashing.
+          A traditional prefix trie (a tree in which each node holds one character) stores its nodes as objects in the Java Virtual Machine (JVM) heap. At scale (tens of millions of search terms), a trie uses a very large amount of memory (hundreds of gigabytes). Lookups also follow a chain of pointers from node to node. Each step is a separate memory read that is often missing from the CPU cache, so the CPU spends much of its time waiting.
         </p>
         <p>
-          Flipkart utilizes <strong>Finite State Transducers (FST)</strong>:
+          Flipkart uses <strong>Finite State Transducers (FST)</strong>. An FST is a compact graph that maps each string to a number, such as a query ID or a popularity score. Its paths can share both the beginnings and the endings of words, which a trie cannot do:
         </p>
         <div class="code-box">
              Traditional Trie                   Finite State Transducer (FST)
@@ -110,11 +119,11 @@
               [a]      [a]                                   (1) [a]
               / \      / \                                    │
             [t] [r]  [t] [r]                                 (2) [t / r]
-                                                 Prefix AND Suffix Sharing!
-                                                 90% Memory Compression!</div>
+                                                 Prefix and suffix sharing
+                                                 About 90% memory compression</div>
         <ul>
-          <li><strong>Prefix &amp; Suffix Compression:</strong> Unlike Tries which only share prefixes, FSTs share common word endings (suffixes) as well as beginnings, compressing tens of millions of query terms into under 500MB of contiguous off-heap memory.</li>
-          <li><strong>Deterministic Output Values:</strong> Each path through the FST yields a deterministic integer payload representing the candidate query ID and baseline popularity score.</li>
+          <li><strong>Prefix &amp; Suffix Compression:</strong> Unlike tries, which only share prefixes, FSTs also share common word endings (suffixes). This compresses tens of millions of query terms into under 500MB of contiguous off-heap memory. Off-heap memory is memory outside the JVM's managed heap, so the garbage collector does not have to scan it.</li>
+          <li><strong>Deterministic Output Values:</strong> Each path through the FST yields the same integer payload every time. The payload represents the candidate query ID and its baseline popularity score.</li>
         </ul>
       </section>
 
@@ -147,6 +156,17 @@
                                     │ Top 10 Ranked Suggestions
                                     ▼
 [ Instant UI Dropdown Rendering: "Samsung Galaxy S24", "Samsung 4K TV" ]</div>
+        <p>
+          In plain terms, the flow for one keystroke has three steps:
+        </p>
+        <ol>
+          <li><strong>L1 (candidate generation):</strong> the FST returns about 100 query strings that start with the typed prefix, plus a global click-through baseline for each. Fuzzy matching adds likely corrections of typos.</li>
+          <li><strong>L2 (re-ranking):</strong> a machine learning model scores those 100 candidates using the user's session data and the product margin (the profit on each item). The model is a LambdaMART ranker, a learning-to-rank model that uses gradient-boosted decision trees (GBDT).</li>
+          <li><strong>Display:</strong> the top 10 suggestions are sent to the app and shown in the dropdown.</li>
+        </ol>
+        <p>
+          The two tiers are separate services. L1 is fast and general, and L2 adds personal context. Keeping them apart means the fast tier can still answer when the slower ranker is overloaded (see section 6).
+        </p>
       </section>
 
       <section id="personalization-engine">
@@ -162,9 +182,12 @@
           </ul>
         </div>
         <p>
-          Real-time session features are maintained in low-latency in-memory cache sidecars (Redis / Aerospike) and injected into the L2 ranker via cosine similarity scoring:
+          Real-time session features are kept in low-latency in-memory caches (Redis or Aerospike, running as sidecars next to the ranking service). The L2 ranker reads them and scores each candidate query with this formula:
         </p>
         <p>$$\text{Score}(Q, U) = \alpha \cdot \text{Popularity}(Q) + \beta \cdot \text{CosSim}(\vec{V}_Q, \vec{V}_U) + \gamma \cdot \text{Margin}(Q)$$</p>
+        <p>
+          Here <em>Q</em> is the candidate query and <em>U</em> is the user. <em>Popularity(Q)</em> is the global popularity of the query, and <em>Margin(Q)</em> is its commercial margin. <em>CosSim</em> is cosine similarity, which compares two feature vectors (lists of numbers) by the angle between them: vectors that point the same way score close to 1, and unrelated vectors score close to 0. Here <em>V_Q</em> describes the query and <em>V_U</em> describes the user's recent activity. The weights α, β and γ (alpha, beta, gamma) set how much each part counts.
+        </p>
       </section>
 
       <section id="spelling-typos">
@@ -173,19 +196,19 @@
           Over 20% of mobile search queries contain typos or phonetic transliterations (e.g., Hindi/Hinglish phrasing like <code>"chappal"</code> vs. <code>"slippers"</code>):
         </p>
         <ul>
-          <li><strong>Levenshtein Automata:</strong> FST traversal is augmented with Levenshtein Distance-1 and Distance-2 state transitions, detecting typos like <code>"iphne"</code> ──► <code>"iphone"</code> in under 2ms.</li>
-          <li><strong>Phonetic Metaphone Hashing:</strong> Phonetic algorithms map similar sounding characters to common keys, catching transliterated brand names.</li>
+          <li><strong>Levenshtein Automata:</strong> The Levenshtein distance between two words is the number of single-character insertions, deletions and substitutions needed to turn one into the other. A Levenshtein automaton is a small state machine that accepts every word within a given distance of the query. FST traversal is augmented with distance-1 and distance-2 transitions, so typos like <code>"iphne"</code> ──► <code>"iphone"</code> (one missing letter) are found in under 2ms.</li>
+          <li><strong>Phonetic Metaphone Hashing:</strong> A phonetic algorithm such as Metaphone turns a word into a short code that reflects how it sounds. Words that sound alike get the same code, which catches transliterated brand names (names written in a different alphabet or spelling).</li>
         </ul>
       </section>
 
       <section id="festive-scaling">
         <h2>6. Big Billion Days Scaling &amp; Edge Caching</h2>
         <p>
-          During festive flash sales, traffic explodes 10x. Flipkart survives surges via a tiered caching hierarchy:
+          During festive flash sales, traffic rises about tenfold (10x). Flipkart handles these surges with a tiered caching hierarchy, which means several layers of cache, each serving requests before they reach the core search servers:
         </p>
         <ul>
-          <li><strong>Edge Head Caching:</strong> The top 10,000 most common query prefixes (e.g., <code>"m"</code>, <code>"mo"</code>, <code>"mob"</code>, <code>"s"</code>, <code>"sa"</code>) account for over 40% of all keystrokes. These are pre-computed and cached at edge CDN locations and in mobile app memory.</li>
-          <li><strong>Graceful Degradation:</strong> If L2 ML ranker CPU exceeds 85%, the system sheds the L2 scoring pass and returns pure L1 FST popularity results, preserving sub-15ms availability without dropping queries.</li>
+          <li><strong>Edge Head Caching:</strong> The most frequently typed short prefixes (the "head" of the distribution) are pre-computed and cached. The top 10,000 prefixes, such as <code>"m"</code>, <code>"mo"</code>, <code>"mob"</code>, <code>"s"</code> and <code>"sa"</code>, account for over 40% of all keystrokes. The cache sits at edge CDN locations (a content delivery network's servers close to users) and in the mobile app's memory.</li>
+          <li><strong>Graceful Degradation:</strong> If the L2 ML ranker's CPU use exceeds 85%, the system skips the L2 scoring pass and returns the L1 FST popularity results instead. This keeps the response under 15 ms and drops no queries, at the cost of less personalized ordering.</li>
         </ul>
       </section>
 
@@ -217,7 +240,7 @@
             </tr>
             <tr>
               <td><strong>p99 Response Time</strong></td>
-              <td>25ms – 80ms (JVM GC pauses)</td>
+              <td>25ms – 80ms (JVM garbage collection pauses, when the runtime stops work to free memory)</td>
               <td><strong>Sub-15ms p99 at 250k QPS</strong></td>
             </tr>
           </tbody>
@@ -230,7 +253,7 @@
           <ul>
             <li><strong>Use FSTs Over Tries for Scale:</strong> Sharing both prefixes and suffixes in a Directed Acyclic Word Graph compresses memory by 90% and enables cache-friendly contiguous scans.</li>
             <li><strong>Decouple Retrieval from Personalization:</strong> Fast L1 candidate generation (sub-3ms) combined with machine learning L2 re-ranking (sub-8ms) delivers intelligent suggestions without breaching interactive keystroke SLAs.</li>
-            <li><strong>Session Context Beats Static Popularity:</strong> Blending live in-session browsing signals into suggestion ranking drives massive conversion lifts compared to global static counts.</li>
+            <li><strong>Session Context Beats Static Popularity:</strong> Blending live in-session browsing signals into suggestion ranking produces large conversion gains compared with global static counts.</li>
             <li><strong>Pre-Compute Head Prefixes at the Edge:</strong> Caching the top 10,000 single- and double-character prefixes absorbs 40% of all keystroke traffic before it ever hits core infrastructure.</li>
           </ul>
         </div>

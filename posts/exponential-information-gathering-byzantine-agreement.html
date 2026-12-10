@@ -104,7 +104,18 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Core Theoretical Breakthrough: Defeating Malice Through Attributed Majority Voting</div>
-          <p>Under the <strong>Byzantine failure model</strong>, faulty nodes are not merely dead (crash-stop); they can actively lie, transmit contradictory values to different peers, forge messages, and collude. Lamport, Shostak, and Pease proved that Byzantine Agreement without digital signatures is mathematically impossible unless $n \ge 3f + 1$. The <strong>Exponential Information Gathering (EIG) Algorithm for Byzantine Agreement</strong> constructs an attribution tree of depth $f + 1$ and applies <strong>Recursive Strict Majority Voting</strong> from the leaves to the root. Because loyal processes strictly outnumber Byzantine traitors at every step of uncorrupted prefixes, the loyal majority systematically filters out malicious fabrications.</p>
+          <p>Under the <strong>Byzantine failure model</strong>, faulty nodes are not merely dead (crash-stop); they can actively lie, transmit contradictory values to different peers, forge messages, and collude. Lamport, Shostak, and Pease proved that Byzantine Agreement without digital signatures is mathematically impossible unless $n \ge 3f + 1$. The <strong>Exponential Information Gathering (EIG) Algorithm for Byzantine Agreement</strong> constructs an attribution tree of depth $f + 1$. It then applies <strong>Recursive Strict Majority Voting</strong> from the leaves to the root. Among the children of each uncorrupted node, loyal processes outnumber Byzantine traitors. The loyal majority therefore filters out malicious fabrications.</p>
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this section</div>
+          <ul>
+            <li><strong>Synchronous network:</strong> messages are sent in rounds, and a message that is not delivered within a round is known to be missing.</li>
+            <li><strong>Crash-stop failure:</strong> a process stops and never sends again. A <strong>Byzantine</strong> process can behave in any way, including lying.</li>
+            <li><strong>Digital signatures:</strong> cryptographic proofs that a message came from a given sender and was not changed. The result above assumes they are not used.</li>
+            <li><strong>Consensus or agreement:</strong> all loyal processes choose the same value. In the Byzantine Generals story, the commander sends an order and the lieutenants must agree on it.</li>
+            <li><strong>Pigeonhole principle:</strong> if more items are placed into boxes than there are boxes, at least one box holds more than one item. The proofs below use it to show that every long path must include a loyal process.</li>
+            <li><strong>$\lambda$ and $\bot$:</strong> $\lambda$ is the empty path, which is the root of the tree. $\bot$ (bottom) means "no valid value was received".</li>
+          </ul>
         </div>
 
         <h2 id="the-byzantine-problem-formulation">1. The Byzantine Agreement Problem Formulation</h2>
@@ -117,16 +128,16 @@
         </ul>
 
         <h2 id="the-three-f-plus-one-bound">2. The $n \ge 3f + 1$ Impossibility Bound</h2>
-        <p>Before introducing the algorithm, we examine why consensus cannot be achieved when $n \le 3f$ in unauthenticated synchronous networks:</p>
+        <p>Before introducing the algorithm, this section examines why consensus cannot be achieved when $n \le 3f$ in unauthenticated synchronous networks:</p>
 
         <div class="callout callout-warning">
           <div class="callout-title">⚠️ Why 3 Nodes Cannot Tolerate 1 Traitor ($n = 3, f = 1$)</div>
           <p>Consider 3 nodes: Commander $C$, Lieutenant $L_1$, and Lieutenant $L_2$. Suppose $f = 1$:</p>
           <ul>
             <li><strong>Scenario A (Commander is Traitor):</strong> Traitor $C$ sends order <code>Attack (1)</code> to $L_1$ and order <code>Retreat (0)</code> to $L_2$. When $L_1$ asks $L_2$ what $C$ said, $L_2$ truthfully answers "0". $L_1$ sees conflicting orders: $C$ said 1, but $L_2$ says $C$ said 0.</li>
-            <li><strong>Scenario B ($L_2$ is Traitor):</strong> Commander $C$ is loyal and sends <code>Attack (1)</code> to both $L_1$ and $L_2$. Traitor $L_2$ lies to $L_1$, claiming "Commander told me 0". From $L_1$'s perspective, the incoming messages are identical to Scenario A!</li>
+            <li><strong>Scenario B ($L_2$ is Traitor):</strong> Commander $C$ is loyal and sends <code>Attack (1)</code> to both $L_1$ and $L_2$. Traitor $L_2$ lies to $L_1$, claiming "Commander told me 0". From $L_1$'s perspective, the incoming messages are identical to Scenario A.</li>
           </ul>
-          <p>Because $L_1$ cannot distinguish whether the Commander is lying or $L_2$ is lying, it cannot safely choose 1 without risking agreement in Scenario A, nor choose 0 without violating validity in Scenario B. Thus, $n \ge 3f + 1$ is an absolute mathematical lower bound.</p>
+          <p>Because $L_1$ cannot distinguish whether the Commander is lying or $L_2$ is lying, it cannot safely choose 1 without risking agreement in Scenario A, nor choose 0 without violating validity in Scenario B. Thus, $n \ge 3f + 1$ is a lower bound for protocols that do not use digital signatures.</p>
         </div>
 
         <h2 id="eig-byzantine-tree-structure">3. The EIG Byzantine Tree Architecture</h2>
@@ -137,6 +148,7 @@
           <li><strong>Semantics:</strong> $\alpha$ represents: "$j_k$ tells me that $j_{k-1}$ tells me ... that $j_1$ started with $v_{j_1}$."</li>
           <li><strong>Stored Value:</strong> $val_p(\alpha) \in V \cup \{\bot\}$. If a process dropped a message or sent a malformed packet, it is recorded as $\bot$.</li>
         </ul>
+        <p>In plain terms, each process builds a tree of who told whom what. A level 1 node records "$p_j$ told me $v$". A level 2 node records "$p_k$ told me that $p_j$ told it $v$", and so on. After $f + 1$ rounds, a process can compare the conflicting claims in the tree and use majority votes to discard the lies.</p>
 
         <div class="mermaid-diagram-wrapper">
           <svg viewBox="0 0 860 400" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; font-family: var(--sans);">
@@ -161,7 +173,7 @@
             <text x="430" y="184" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text-heading)">p3 (Loyal: sees 1)</text>
 
             <rect x="630" y="160" width="140" height="38" rx="6" fill="var(--svg-tint-red)" stroke="var(--accent-rose)" stroke-width="2"/>
-            <text x="700" y="184" text-anchor="middle" font-size="12" font-weight="700" fill="var(--accent-rose)">p4 (Byzantine Traitor!)</text>
+            <text x="700" y="184" text-anchor="middle" font-size="12" font-weight="700" fill="var(--accent-rose)">p4 (Byzantine traitor)</text>
 
             <!-- Round 2 Cross Echoes into p2's tree -->
             <rect x="80" y="240" width="700" height="135" rx="8" fill="var(--raised)" stroke="var(--border-color)" stroke-width="1.5"/>
@@ -202,7 +214,7 @@
         </ol>
 
         <h3>Phase 2: Recursive Strict Majority Reduction</h3>
-        <p>After round $f + 1$, each loyal process $p$ computes resolved values $newval_p(\alpha)$ bottom-up from leaves to root:</p>
+        <p>After round $f + 1$, each loyal process $p$ computes resolved values $newval_p(\alpha)$ bottom-up from leaves to root. In plain terms, every node takes the majority value of its children, and that result moves up one level at a time until the root gives the decision. Where no majority exists, the node uses a fixed default value.</p>
 
         <div class="callout callout-note">
           <div class="callout-title">📐 Formal Reduction Operator: resolve_byzantine(node)</div>
@@ -317,11 +329,9 @@ class EIGByzantineNode:
             $$val_p(\alpha) = val_q(\alpha) \quad \text{and} \quad newval_p(\alpha) = newval_q(\alpha)$$
             <em>Proof:</em> Since $j_k$ is loyal, it faithfully broadcasts the identical message to all peers in round $k$. Therefore, every loyal process receives and stores the exact same value.</li>
           <li><strong>Lemma 2 (Pigeonhole Guarantees Loyal Ancestor):</strong> Every path from root to leaf has length $f + 1$. Because there are at most $f$ Byzantine processes, by the <em>Pigeonhole Principle</em>, <strong>every path of length $f + 1$ contains at least one loyal node</strong>.</li>
-          <li><strong>Lemma 3 (Strict Majority Overrides Traitors):</strong> At any internal node $\alpha$ whose prefix consists solely of traitors, the number of children is $|C(\alpha)| = n - |\alpha|$. Since $|\alpha| \le f$ and $n \ge 3f + 1$:
-            $$|C(\alpha)| \ge (3f + 1) - f = 2f + 1$$
-            Of these remaining candidates, at most $f$ can be Byzantine. Therefore, the loyal children number at least:
-            $$\text{Loyal Children} \ge (2f + 1) - f = f + 1 > \frac{|C(\alpha)|}{2}$$
-            The loyal children form a <strong>strict majority</strong> over the Byzantine children. Thus, recursive majority voting guarantees that the true value prevails.</li>
+          <li><strong>Lemma 3 (Strict Majority Overrides Traitors):</strong> At any internal node $\alpha$ whose labels are all traitors, the number of children is $|C(\alpha)| = n - |\alpha|$, where $|\alpha|$ is the length of the path. At most $f - |\alpha|$ traitors remain among the children, because there are at most $f$ traitors in total. So the number of loyal children is at least:
+            $$\text{Loyal Children} \ge (n - |\alpha|) - (f - |\alpha|) = n - f$$
+            Since $n \ge 3f + 1$, it follows that $n - f \ge 2f + 1$. The loyal children are more than half of all children, because $n - f > \frac{n - |\alpha|}{2}$ holds whenever $n > 2f$. The loyal children form a <strong>strict majority</strong> over the Byzantine children. Thus, recursive majority voting ensures that the true value prevails.</li>
           <li><strong>Inductive Conclusion:</strong> Applying Lemma 3 inductively upward from the deepest loyal nodes guarantees that all loyal processes compute identical values for all ancestors, culminating in $newval_p(\lambda) = newval_q(\lambda) = v^*$.</li>
         </ol>
 
@@ -373,8 +383,8 @@ class EIGByzantineNode:
         <h2 id="engineering-takeaways">8. Systems Engineering Takeaways</h2>
         <ol>
           <li><strong>The 3f + 1 Rule is Non-Negotiable:</strong> Without cryptographic digital signatures, a distributed system cannot withstand $f$ Byzantine actors unless at least $2f + 1$ loyal actors exist to form a strict majority over the traitors.</li>
-          <li><strong>The Cost of Byzantine Resilience:</strong> While crash fault tolerance only requires $n \ge f + 1$, Byzantine resilience requires $n \ge 3f + 1$—more than triple the redundancy. This explains why modern blockchain networks and aerospace avionics maintain strict node quotas.</li>
-          <li><strong>EIG to PBFT Evolutionary Line:</strong> While EIG's tree structure is too heavy for high-throughput transactional databases due to $O(n^{f+1})$ exponential explosion, its core insight—using recursive quorum quorums to mask lies—directly inspired practical algorithms like PBFT, Raft-BFT, and Tendermint.</li>
+          <li><strong>The Cost of Byzantine Resilience:</strong> While crash fault tolerance only requires $n \ge f + 1$, Byzantine resilience requires $n \ge 3f + 1$. For large $f$ that is close to three times as many nodes, and for $f = 1$ it is twice as many (4 nodes instead of 2). This explains why modern blockchain networks and aerospace avionics maintain strict node quotas.</li>
+          <li><strong>EIG to PBFT Evolutionary Line:</strong> While EIG's tree structure is too heavy for high-throughput transactional databases due to $O(n^{f+1})$ exponential explosion, its core insight, using recursive majority voting to mask lies, directly inspired practical algorithms like PBFT, Raft-BFT, and Tendermint.</li>
         </ol>
       </article>
 
