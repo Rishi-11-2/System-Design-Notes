@@ -85,7 +85,7 @@
       <section id="what-are-microservices">
         <h2>1. What are Microservices? A First-Principles Definition</h2>
         <p>
-          A <strong>microservice architecture</strong> is an approach to software development in which a single large application is structured as a suite of small, independently deployable services, each running in its own process and communicating via lightweight mechanisms (typically an HTTP resource API or gRPC protocol).
+          A <strong>microservice architecture</strong> is an approach to software development in which a single large application is structured as a suite of small, independently deployable services, each running in its own process and communicating via lightweight mechanisms (typically an HTTP resource API or gRPC, a remote-call protocol originally developed at Google).
         </p>
         <p>
           Each service is centered around a specific business capability, independently maintained by a cross-functional autonomous team, and owns its persistence layer. Microservices are not about writing "tiny functions"; they are about establishing <strong>autonomous units of deployment and scaling</strong>.
@@ -101,7 +101,7 @@
       <section id="monolith-architecture-breakdown">
         <h2>2. Monolithic Architecture &amp; The Scaling Ceiling</h2>
         <p>
-          Monoliths package the user interface, business logic, data access layer, and domain rules into a single deployable artifact (e.g. a single <code>.jar</code>, <code>.war</code>, Go binary, or Rails app) talking to a single relational database.
+          Monoliths package the user interface, business logic, data access layer, and domain rules into a single deployable artifact (the built package that is shipped to servers, e.g. a single <code>.jar</code>, <code>.war</code>, Go binary, or Rails app) talking to a single relational database.
         </p>
 
         <div class="diagram-wrapper">
@@ -139,9 +139,9 @@
 
         <h3>The Three Monolithic Pain Points</h3>
         <ul>
-          <li><strong>Deployment Queue Gridlock:</strong> 200 developers committing to a single repository create massive deployment train delays. A failure in one unrelated test blocks all teams from shipping.</li>
-          <li><strong>Homogeneous Hardware Scaling:</strong> If only the recommendation module requires expensive GPU instances or 128 GB of RAM, the entire monolith must be scaled up, multiplying cloud infrastructure bills.</li>
-          <li><strong>Unbounded Blast Radius:</strong> A memory leak or infinite loop in a low-priority reporting cron job crashes the entire operating system process, taking down checkout.</li>
+          <li><strong>Deployment Queue Gridlock:</strong> 200 developers committing to a single repository create massive delays in the release train (the single shared release schedule that every team's changes must join). A failure in one unrelated test blocks all teams from shipping.</li>
+          <li><strong>Homogeneous Hardware Scaling:</strong> If only the recommendation module requires expensive GPU instances (graphics processors often used for machine learning) or 128 GB of RAM, the entire monolith must be scaled up, multiplying cloud infrastructure bills.</li>
+          <li><strong>Unbounded Blast Radius:</strong> A memory leak or infinite loop in a low-priority reporting cron job (a scheduled background task) crashes the entire application process, taking down checkout with it.</li>
         </ul>
       </section>
 
@@ -150,7 +150,7 @@
         <div class="grid-3">
           <div class="card">
             <div class="card-title">1. Componentization via Services</div>
-            <p>Components are out-of-process services that deploy and run independently without redeploying the parent app.</p>
+            <p>Components are out-of-process services (each runs in its own process) that deploy and run independently without redeploying the parent app.</p>
           </div>
           <div class="card">
             <div class="card-title">2. Organized by Capability</div>
@@ -165,7 +165,7 @@
         <div class="grid-3" style="margin-top: 6px;">
           <div class="card">
             <div class="card-title">4. Smart Endpoints, Dumb Pipes</div>
-            <p>Logic resides in service code; network fabrics (Kafka, gRPC) simply route bytes without complex ESB transformations.</p>
+            <p>Logic resides in service code. Network fabrics (Kafka, gRPC) simply move messages and do not contain the complex transformation logic of an enterprise service bus (ESB), a central integration layer used in older systems.</p>
           </div>
           <div class="card">
             <div class="card-title">5. Decentralized Governance</div>
@@ -184,11 +184,15 @@
           Decomposing a live monolith into microservices requires a disciplined incremental roadmap:
         </p>
         <ol>
-          <li><strong>Identify Domain Boundaries (DDD):</strong> Map out bounded contexts using Event Storming and Ubiquitous Language.</li>
-          <li><strong>Extract In-Memory Modules First:</strong> Refactor monolithic spaghetti into clean modular packages with explicit interfaces before touching the network.</li>
-          <li><strong>Deploy Edge Gateway &amp; Strangler Fig:</strong> Route target endpoints (e.g. <code>/api/v1/payments</code>) through an Envoy proxy.</li>
-          <li><strong>Carve Out Service &amp; Decouple Data:</strong> Move domain logic to a new repo, provision an isolated DB, and replicate historical data via CDC.</li>
+          <li><strong>Identify Domain Boundaries (Domain-Driven Design, DDD):</strong> Map out bounded contexts (areas of the business that each have their own consistent model) using Event Storming (a workshop where the team maps business events on a wall) and a Ubiquitous Language (shared terms that business staff and engineers both use).</li>
+          <li><strong>Extract In-Memory Modules First:</strong> Refactor the tangled code into separate modules with explicit interfaces before adding any network calls.</li>
+          <li><strong>Deploy Edge Gateway &amp; Strangler Fig:</strong> Put a gateway in front of the monolith. Route selected endpoints (e.g. <code>/api/v1/payments</code>) through an Envoy proxy (a network proxy that forwards requests) to the new service, one endpoint at a time.</li>
+          <li><strong>Carve Out Service &amp; Decouple Data:</strong> Move domain logic to a new repo, provision an isolated database, and replicate historical data using change data capture (CDC), which streams the old database's changes to the new one.</li>
         </ol>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the strangler fig pattern</div>
+          <p>The name comes from the strangler fig, a vine that grows around a tree until the tree is gone. Applied to software, new services gradually take over the functions of the old system. Each function is moved, traffic is switched to the new service, and the old code is removed once nothing calls it. The monolith shrinks over time instead of being replaced in one big-bang release.</p>
+        </div>
       </section>
 
       <section id="conways-law-and-governance">
@@ -197,14 +201,14 @@
           Melvin Conway's Law (1967) states: <em>"Organizations which design systems are constrained to produce designs which are copies of the communication structures of these organizations."</em>
         </p>
         <p>
-          Monolithic organizations with functional silos (DBAs, Backend, Frontend, QA) inevitably create three-tier layered systems with massive coordination friction. Microservices require an <strong>Inverse Conway Maneuver</strong>: organize cross-functional two-pizza teams (6–8 engineers including frontend, backend, product, and DevOps) around business capabilities, producing naturally decoupled software architectures.
+          Monolithic organizations with functional silos (DBAs, Backend, Frontend, QA) inevitably create three-tier layered systems with massive coordination friction. Microservices require an <strong>Inverse Conway Maneuver</strong>. This means deliberately shaping teams to match the architecture you want, rather than letting the architecture follow the current org chart. Organize cross-functional two-pizza teams (teams small enough to be fed by two pizzas, here 6–8 engineers including frontend, backend, product, and DevOps) around business capabilities. The result is software that is naturally decoupled.
         </p>
       </section>
 
       <section id="when-to-avoid-microservices">
         <h2>6. When to Avoid Microservices: The Economic Equation</h2>
         <p>
-          Adopting microservices prematurely is catastrophic for early-stage startups and small engineering teams:
+          Adopting microservices too early can be very costly for early-stage startups and small engineering teams:
         </p>
         <table>
           <thead>
@@ -228,7 +232,7 @@
             <tr>
               <td><strong>Platform DevOps Maturity</strong></td>
               <td>Minimal dedicated infrastructure engineers.</td>
-              <td>Dedicated platform team managing K8s, tracing, CI/CD.</td>
+              <td>Dedicated platform team managing Kubernetes (K8s), distributed tracing, and CI/CD pipelines.</td>
             </tr>
           </tbody>
         </table>
@@ -240,7 +244,7 @@
           <li><strong>Modularize Before Decomposing:</strong> Never carve out a microservice from code that is not already modularized inside the monolith.</li>
           <li><strong>Align with Two-Pizza Teams:</strong> A service should be small enough to be fully understood and maintained by a single small team.</li>
           <li><strong>Paved Road Infrastructure:</strong> Ensure CI/CD pipelines, container registries, and monitoring templates are automated before splitting.</li>
-          <li><strong>Explicit Business SLAs:</strong> Every service must define and publish its latency, throughput, and error budget SLAs.</li>
+          <li><strong>Explicit Business SLAs:</strong> Every service must define and publish its latency, throughput, and error budget SLAs. An error budget is the amount of failure a service may have over a period, calculated from its SLA (service-level agreement).</li>
         </ul>
       </section>
 

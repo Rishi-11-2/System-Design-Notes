@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>How an Edge Case Took Down GitHub: MySQL Primary Degradation &amp; Query Amplification — System Design Notes</title>
-  <meta name="description" content="Deep dive into GitHub's August 2021 outage where an unhandled input edge case generated catastrophic unbounded full-table scan queries on the MySQL primary database.">
+  <meta name="description" content="Deep dive into GitHub's August 2021 outage where an unhandled input edge case generated unbounded full-table scan queries on the MySQL primary database.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -68,7 +68,7 @@
           <span class="source-link">Dissection based on <a href="https://www.youtube.com/watch?v=iqapVyfoFqc" target="_blank" rel="noopener">Video Analysis</a></span>
         </div>
         <h1 class="article-title">How an Edge Case Took Down GitHub: MySQL Primary Degradation &amp; Query Amplification</h1>
-        <p class="article-subtitle">How a tiny input parsing omission in a high-throughput backend service converted sub-millisecond range queries into catastrophic unindexed full-table scans, driving GitHub's MySQL write cluster into total CPU saturation.</p>
+        <p class="article-subtitle">How a tiny input parsing omission in a high-throughput backend service converted sub-millisecond range queries into unindexed full-table scans, driving GitHub's MySQL write cluster into total CPU saturation.</p>
         <div class="pdf-download-card">
           <div class="pdf-info">
             <span class="pdf-badge">Companion Resource</span>
@@ -92,10 +92,22 @@
         <div class="callout warning">
           <div class="callout-title">The High-Traffic Paradox</div>
           <p>
-            An unoptimized query executed once per hour in a background batch job causes negligible harm. But when that identical query pattern is triggered within a tier processing <strong>tens of thousands of requests per second</strong>, a single edge case acts as an internal denial of service weapon, pinning all CPU cores and starving the database thread pool within seconds.
+            An unoptimized query executed once per hour in a background batch job causes negligible harm. But when that identical query pattern is triggered within a tier processing <strong>tens of thousands of requests per second</strong>, a single edge case acts like an internal denial-of-service (DoS) attack, pinning all CPU cores and starving the database thread pool within seconds.
           </p>
         </div>
       </section>
+
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: database and proxy terms</div>
+        <ul>
+          <li><strong>Primary and replica:</strong> the primary (called master in older documentation) accepts all writes. Replicas are copies that serve reads.</li>
+          <li><strong>ProxySQL:</strong> a proxy placed in front of MySQL servers. It routes each query to the primary or to a replica.</li>
+          <li><strong>Index:</strong> a sorted structure that lets the database find matching rows without reading the whole table.</li>
+          <li><strong>Full-table scan:</strong> reading every row of a table because no index can narrow the search.</li>
+          <li><strong>Envoy and HAProxy:</strong> network proxies at the edge of a system that forward each request to a backend server.</li>
+          <li><strong>Retry storm:</strong> many clients retrying failed requests at once, which adds load to a system that is already struggling.</li>
+        </ul>
+      </div>
 
       <section id="incident-architecture">
         <h2>2. Architecture Context &amp; Query Pipeline</h2>
@@ -187,8 +199,18 @@ func GetUserActivityCount(w http.ResponseWriter, r *http.Request) {
 
       <section id="mathematical-model">
         <h2>4. Mathematical Formalism: Query Cost Amplification</h2>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the terms in this section</div>
+          <ul>
+            <li><strong>B+ tree:</strong> the balanced tree that MySQL's InnoDB engine uses for indexes. A lookup walks down a few levels to reach the matching rows, even in a table with millions of rows.</li>
+            <li><strong>Fanout (B):</strong> the number of children each tree node holds. A larger fanout gives a shallower tree.</li>
+            <li><strong>Leaf pages:</strong> the bottom level of the tree, where index entries are stored in order.</li>
+            <li><strong>Big-O notation:</strong> a way of describing how cost grows as data grows. O(log M) means the cost grows with the logarithm of M, so it rises very slowly.</li>
+            <li><strong>Little's Law:</strong> on average, the number of requests in progress equals the arrival rate times the average time each request takes (L = λW).</li>
+          </ul>
+        </div>
         <p>
-          We can quantify the database degradation mathematically by modeling disk I/O, buffer pool eviction, and CPU time.
+          We can estimate how much the database slows down by modeling disk I/O, buffer pool eviction, and CPU time.
         </p>
         <p>
           Let $N$ be the total number of events recorded for an entity ($N \approx 5 \times 10^6$), and let $k$ be the expected number of events in the standard 30-day window ($k \approx 50$).
@@ -209,7 +231,7 @@ func GetUserActivityCount(w http.ResponseWriter, r *http.Request) {
         </p>
         $$\alpha = \frac{C_{\text{pathological}}}{C_{\text{normal}}} \approx \frac{N}{k} = \frac{5,000,000}{50} = 100,000\times$$
         <p>
-          When individual query execution time spikes from $0.5\text{ ms}$ to $50,000\text{ ms}$ (50 seconds), database thread pools hit saturation instantaneously according to Little's Law ($L = \lambda W$). Even if pathological edge case queries represent only <strong>0.1%</strong> of total traffic, they consume <strong>99.9%</strong> of the database execution capacity.
+          When individual query execution time spikes from $0.5\text{ ms}$ to $50,000\text{ ms}$ (50 seconds), database thread pools hit saturation instantaneously according to Little's Law ($L = \lambda W$). Even if pathological edge case queries represent only <strong>0.1%</strong> of total traffic, they consume <strong>about 99%</strong> of the database execution capacity.
         </p>
       </section>
 
@@ -260,7 +282,7 @@ func GetUserActivityCount(w http.ResponseWriter, r *http.Request) {
       <section id="architectural-defenses">
         <h2>6. Architectural Mitigations &amp; Production Hardening</h2>
         <p>
-          To eliminate single-edge-case catastrophic failures, modern production database architectures employ multi-layered defensive controls:
+          To prevent failures caused by a single edge case, modern production database architectures use layered defensive controls:
         </p>
 
         <div class="cards-grid">

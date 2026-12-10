@@ -103,14 +103,26 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Algorithmic Takeaway: Optimal Time Consensus on General Graphs</div>
-          <p>While ring algorithms (LCR, HS, TimeSlice) presuppose a rigid 2-regular circular topology, real-world data centers and distributed peer-to-peer clusters form arbitrary, irregular mesh graphs $G = (V, E)$. The <strong>FloodMax algorithm</strong> solves leader election on arbitrary connected topologies under synchronous network assumptions. By leveraging knowledge of the graph's <strong>Diameter ($D = \text{diam}(G)$)</strong>, every node floods the highest UID seen so far to its immediate neighbors. After exactly $D$ rounds, the true global maximum $\text{UID}_{\max}$ is mathematically guaranteed to have permeated every vertex in the graph, achieving election termination in strictly optimal time $\mathcal{O}(D)$ with message complexity bounded by $\mathcal{O}(D \cdot |E|)$.</p>
+          <p>While ring algorithms (LCR, HS, TimeSlice) presuppose a rigid 2-regular circular topology, real-world data centers and distributed peer-to-peer clusters form arbitrary, irregular mesh graphs $G = (V, E)$. The <strong>FloodMax algorithm</strong> solves leader election on arbitrary connected topologies under synchronous network assumptions. By leveraging knowledge of the graph's <strong>Diameter ($D = \text{diam}(G)$)</strong>, every node floods the highest UID seen so far to its immediate neighbors. After exactly $D$ rounds, the true global maximum $\text{UID}_{\max}$ has reached every vertex in the graph. The algorithm therefore finishes in optimal time $\mathcal{O}(D)$, with message complexity bounded by $\mathcal{O}(D \cdot |E|)$.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Leader election:</strong> a method by which the nodes of a distributed system agree on one node to act as coordinator.</li>
+            <li><strong>Node (vertex) and link (edge):</strong> a node is a machine or process. A link is a communication channel between two nodes. The <em>neighbors</em> of a node are the nodes it is directly linked to.</li>
+            <li><strong>Hop:</strong> one link crossed by a message. A path with 3 hops crosses 3 links.</li>
+            <li><strong>UID:</strong> a unique identifier, such as a number, given to each node. Because no two nodes share a UID, the largest one is unique.</li>
+            <li><strong>Synchronous model:</strong> the system works in lock-step rounds. In each round every node sends its messages, and all messages sent in that round arrive before the next round begins.</li>
+            <li><strong>Flooding:</strong> each node forwards what it knows to all of its neighbors, so the information spreads outward like a wave.</li>
+          </ul>
         </div>
 
         <h2 id="general-graph-challenge">1. Moving Beyond Ring Topologies: The General Graph Challenge</h2>
         <p>In distributed algorithms, ring topologies are theoretical stepping stones. Real-world systems—such as database clusters, CDN edge routing meshes, and overlay networks—exhibit arbitrary graph topologies where vertices have varying degrees, bottlenecks, and multiple alternative paths. In a general graph:</p>
         <ul>
           <li>There is no natural "clockwise" direction or orientation.</li>
-          <li>A node only has visibility into its immediate adjacent neighbors $\mathcal{N}(u) = \{v \in V \mid (u, v) \in E\}$.</li>
+          <li>A node only sees its immediate neighbors, the set $\mathcal{N}(u) = \{v \in V \mid (u, v) \in E\}$ of nodes linked directly to $u$.</li>
           <li>Messages sent along different paths experience different hop counts and delays.</li>
         </ul>
 
@@ -193,7 +205,7 @@
             <text x="525" y="42" font-family="var(--mono)" font-size="10" fill="var(--accent-emerald)">Round 3 = D (dist=3)</text>
 
             <rect x="180" y="275" width="380" height="30" rx="4" fill="var(--tint)"/>
-            <text x="370" y="295" text-anchor="middle" font-family="var(--sans)" font-size="11" font-weight="700" fill="var(--accent)">After D = 3 rounds, UID=92 reaches Node F and dominates all nodes!</text>
+            <text x="370" y="295" text-anchor="middle" font-family="var(--sans)" font-size="11" font-weight="700" fill="var(--accent)">After D = 3 rounds, UID=92 reaches Node F and has spread to every node.</text>
           </svg>
         </div>
 
@@ -319,7 +331,7 @@
         <ol>
           <li><strong>Diameter as a Synchronization Anchor:</strong> The diameter of a network represents the physical horizon of information propagation. If an algorithm must reach global consensus without acknowledgments, it must execute for at least $D$ rounds.</li>
           <li><strong>Time-Message Inversion:</strong> Highly connected graphs (like Cliques) have tiny diameters ($D = 1$), electing leaders instantaneously in 1 round, but incur high edge traffic ($O(n^2)$ messages). Sparse graphs (like Lines) have large diameters ($D = n-1$), saving edge bandwidth but suffering high latency.</li>
-          <li><strong>Bounding $D$ Under Failure:</strong> When deploying diameter-based algorithms in production, systems must budget for node failures that can increase graph diameter (e.g. failure of an articulation point or bridge). Always supply an upper bound $\Delta \ge D$.</li>
+          <li><strong>Bounding $D$ Under Failure:</strong> When deploying diameter-based algorithms in production, systems must budget for node failures that can increase graph diameter (e.g. failure of an articulation point, which is a node whose removal splits the network, or of a bridge, which is a link whose removal does the same). Always supply an upper bound $\Delta \ge D$.</li>
         </ol>
       </article>
 

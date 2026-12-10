@@ -105,7 +105,21 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Core Operational Reliability Takeaway</div>
-          <p>Architects frequently equate <strong>High Availability (HA)</strong> with the existence of automated failover scripts. This incident highlights a catastrophic fallacy: <strong>a database failover can succeed 100% technically while simultaneously taking down the entire website</strong>. In this outage, Orchestrator promoted a replica within 3 seconds of a master crash. However, the promoted replica possessed a <strong>Cold InnoDB Buffer Pool</strong>. As peak write traffic shifted to the cold node, query latencies jumped from 2ms to over 100ms. In-flight database transactions held application worker threads 50x longer than normal, exhausting Unicorn/Puma pools and causing global HTTP 502/504 gateway collapse.</p>
+          <p>Architects frequently equate <strong>High Availability (HA)</strong> with the existence of automated failover scripts. This incident highlights a serious misconception: <strong>a database failover can succeed 100% technically while simultaneously taking down the entire website</strong>. In this outage, Orchestrator promoted a replica within 3 seconds of a master crash. However, the promoted replica possessed a <strong>Cold InnoDB Buffer Pool</strong>. As peak write traffic shifted to the cold node, query latencies jumped from 2ms to over 100ms. In-flight database transactions held application worker threads 50x longer than normal, exhausting Unicorn/Puma pools and causing global HTTP 502/504 gateway collapse.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Replica promotion:</strong> a standby copy of the database becomes the new primary (called master here) after the old primary fails.</li>
+            <li><strong>Orchestrator and ProxySQL:</strong> Orchestrator is a tool that watches MySQL clusters and promotes a replica when the primary fails. ProxySQL is a proxy placed in front of MySQL that routes queries to the right server.</li>
+            <li><strong>InnoDB buffer pool:</strong> the in-memory cache of data and index pages in MySQL's InnoDB storage engine. Reads served from this cache avoid disk.</li>
+            <li><strong>Working set:</strong> the data that queries use most often.</li>
+            <li><strong>Worker threads and worker pools:</strong> a fixed number of threads that handle requests. When every thread is busy, new requests have to wait. Unicorn and Puma are Ruby application servers that work this way.</li>
+            <li><strong>HTTP 502 and 504:</strong> errors returned by a proxy or load balancer. 502 means an upstream server gave an invalid response. 504 means an upstream server did not answer in time.</li>
+            <li><strong>Load shedding:</strong> rejecting or delaying some requests on purpose so the rest can still be served.</li>
+            <li><strong>GameDay:</strong> a planned exercise in which a team deliberately breaks part of a production-like system to practise its response.</li>
+          </ul>
         </div>
 
         <h2 id="the-myth-of-instant-failover">1. The Myth of Instant Master Promotion</h2>
@@ -182,7 +196,7 @@
             <text x="70" y="255" font-size="12" font-weight="700" fill="var(--accent)">The Capacity Mismatch Invariant:</text>
             <text x="70" y="278" font-size="11" fill="var(--text-heading)">• By Little's Law: Concurrency = Throughput × Latency (L = λ × W).</text>
             <text x="70" y="296" font-size="11" fill="var(--text-muted)">• If Latency (W) spikes 50x from 2ms to 100ms, the required worker concurrency (L) surges 50x.</text>
-            <text x="70" y="314" font-size="11" fill="var(--text-muted)">• Because application worker pools have fixed size, thread exhaustion is mathematically inevitable without load shedding.</text>
+            <text x="70" y="314" font-size="11" fill="var(--text-muted)">• Because application worker pools have fixed size, thread exhaustion is inevitable without load shedding.</text>
           </svg>
         </div>
 
@@ -229,7 +243,7 @@ SET GLOBAL innodb_buffer_pool_load_now = ON;</code></pre>
         <ol>
           <li><strong>Failover Speed Does Not Equal Availability:</strong> A failover that executes in 2 seconds is useless if the promoted node cannot sustain the workload. Measure availability from the end-user's perspective (successful HTTP 200 responses), not database heartbeat monitors.</li>
           <li><strong>Always Model Concurrency Spikes via Little's Law:</strong> Any latency degradation at the database layer immediately balloons upstream worker thread consumption. Ensure your thread pool limits and reverse proxy timeouts are configured to fail fast rather than hang.</li>
-          <li><strong>Conduct GameDays Under Full Load:</strong> Performing database failover drills during low-traffic maintenance windows is a false comfort. True operational validation requires chaos drills conducted under realistic, simulated peak traffic.</li>
+          <li><strong>Conduct GameDays Under Full Load:</strong> Performing database failover drills during low-traffic maintenance windows gives false comfort. True operational validation requires chaos drills conducted under realistic, simulated peak traffic.</li>
         </ol>
       </article>
 

@@ -87,7 +87,7 @@
           <ul>
             <li><strong>Message Scale:</strong> Over <strong>trillions of messages</strong> stored across thousands of database nodes.</li>
             <li><strong>Traffic Profile:</strong> High write-throughput with read bursts: when an active user opens a channel, the application requests the last 50 messages, followed by paginated scrolling into history.</li>
-            <li><strong>Latency SLA:</strong> Sub-15ms p99 read latencies on recent messages to guarantee smooth real-time conversational user experiences.</li>
+            <li><strong>Latency SLA:</strong> Sub-15ms p99 read latencies on recent messages, to keep real-time conversations feeling smooth. A service-level agreement (SLA) is a stated performance target.</li>
           </ul>
         </div>
       </section>
@@ -95,19 +95,26 @@
       <section id="cassandra-limits">
         <h2>2. The Cassandra GC &amp; Compaction Wall</h2>
         <p>
-          In its early days, Discord migrated from MongoDB to Apache Cassandra. Cassandra's LSM-tree architecture handled high write volumes effectively. However, as dataset size surged into hundreds of terabytes, Cassandra hit severe operational bottlenecks:
+          In its early days, Discord migrated from MongoDB to Apache Cassandra. Cassandra uses a log-structured merge-tree (LSM-tree) design: it buffers writes in memory and flushes them to sorted files on disk, which handles high write volumes well. However, as dataset size grew into hundreds of terabytes, Cassandra ran into serious operating problems:
         </p>
         <ul>
-          <li><strong>JVM Garbage Collection Pauses:</strong> Java heap allocations from reading large partitions caused stop-the-world GC pauses of up to 2–5 seconds, triggering timeout storms across gateway connections.</li>
-          <li><strong>Compaction Stalls:</strong> Cassandra's background LSM compactions competed fiercely with live client reads for NVMe I/O and CPU cores, degrading p99 read latency past 1,000ms.</li>
+          <li><strong>JVM Garbage Collection Pauses:</strong> Reading large partitions allocated many objects on the Java heap (the memory area the Java runtime manages). The runtime then paused all application threads to reclaim that memory. These stop-the-world garbage collection (GC) pauses lasted up to 2–5 seconds and caused timeout storms across gateway connections.</li>
+          <li><strong>Compaction Stalls:</strong> Compaction merges sorted files on disk and drops overwritten or deleted data. Background compactions competed with live client reads for disk input/output (I/O) and CPU cores. This pushed the 99th-percentile (p99) read latency past 1,000ms. A p99 latency is the value that 99 percent of requests come in under.</li>
           <li><strong>Hot Partitions:</strong> High-volume channels (e.g., general chat in mega-servers) created massive partitions spanning gigabytes, overwhelming individual Cassandra nodes.</li>
         </ul>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the terms in this section</div>
+          <ul>
+            <li><strong>Partition:</strong> all rows that share one partition key. Cassandra stores each partition together on one node, so a very large partition is slow to read and to compact.</li>
+            <li><strong>Shard or node:</strong> one database server in the cluster. A cluster holds many nodes, and each node holds a share of the partitions.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="scylladb-migration">
         <h2>3. Migrating to ScyllaDB: The C++ Seastar Engine</h2>
         <p>
-          To permanently eliminate JVM GC pauses, Discord migrated its core message storage cluster to <strong>ScyllaDB</strong>—a ground-up C++ reimplementation of the Cassandra protocol built on the <strong>Seastar asynchronous framework</strong>:
+          To remove the JVM garbage collection pauses, Discord migrated its core message storage cluster to <strong>ScyllaDB</strong>. ScyllaDB is a ground-up C++ reimplementation of the Cassandra protocol. It is built on the <strong>Seastar asynchronous framework</strong>, an open-source C++ library for writing high-performance server code:
         </p>
 
         <div class="code-box">
@@ -122,8 +129,19 @@
 │ ZERO LOCKING CONTENTION • ZERO JVM GARBAGE COLLECTION • KERNEL-BYPASS  │
 └────────────────────────────────────────────────────────────────────────┘</div>
         <p>
-          By adopting a shared-nothing, thread-per-core model, ScyllaDB locks each operating system thread to a dedicated physical CPU core with its own local memory arena. Cross-thread mutex contention is eliminated, reducing p99 message read latency from <strong>over 1,000ms down to under 15ms</strong> across trillions of rows.
+          By adopting a shared-nothing, thread-per-core model, ScyllaDB pins each operating system thread to a dedicated physical CPU core with its own local memory. Because no thread shares data with another, threads rarely need to wait for each other. This reduces p99 message read latency from <strong>over 1,000ms down to under 15ms</strong> across trillions of rows.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the terms in the diagram</div>
+          <ul>
+            <li><strong>Thread-per-core:</strong> one worker thread for each CPU core, so the core is never shared between threads.</li>
+            <li><strong>Shared-nothing:</strong> each thread owns its slice of memory, network queue and disk I/O. Threads communicate by passing messages rather than by sharing data.</li>
+            <li><strong>Mutex contention:</strong> threads waiting on a mutex (a lock that lets only one thread use a resource at a time).</li>
+            <li><strong>Kernel bypass:</strong> network and disk requests go directly from the application to the hardware instead of through the operating system kernel, which saves time per request.</li>
+            <li><strong>Zero JVM garbage collection:</strong> ScyllaDB is written in C++, which has no garbage collector that pauses the program.</li>
+          </ul>
+        </div>
+      </section>
       </section>
 
       <section id="partitioning-strategy">
@@ -141,8 +159,8 @@
 ) WITH CLUSTERING ORDER BY (message_id DESC);</code></pre>
         <div class="note-box">
           <ul>
-            <li><strong>Compound Partition Key:</strong> <code>(channel_id, bucket)</code>. Each bucket holds approximately 10 days of messages.</li>
-            <li><strong>Clustering Key:</strong> <code>message_id DESC</code>. Because Discord uses Twitter Snowflake IDs (where the highest bits encode the creation timestamp), sorting by <code>message_id DESC</code> returns the latest messages with sequential disk I/O.</li>
+            <li><strong>Compound Partition Key:</strong> <code>(channel_id, bucket)</code>. The partition key decides which node stores a row. Each bucket holds approximately 10 days of messages, and the bucket number increases as time passes.</li>
+            <li><strong>Clustering Key:</strong> <code>message_id DESC</code>. The clustering key sets the sort order of rows inside a partition. Discord uses Twitter Snowflake IDs, 64-bit numbers whose highest bits hold the creation timestamp, so newer messages have larger IDs. Sorting by <code>message_id DESC</code> returns the latest messages with sequential disk I/O.</li>
             <li><strong>Bounded Partition Sizes:</strong> Even for ultra-active channels with millions of messages, each partition is capped at roughly 100MB, eliminating Cassandra/ScyllaDB wide-partition compaction stalls.</li>
           </ul>
         </div>
@@ -151,7 +169,7 @@
       <section id="kafka-pipeline">
         <h2>5. Real-Time Event Streaming with Kafka</h2>
         <p>
-          Beyond chat messages, user actions generate hundreds of gigabytes per second of raw telemetry. Discord leverages Apache Kafka as its unified event backbone:
+          Beyond chat messages, user actions generate hundreds of gigabytes per second of raw telemetry. Discord uses Apache Kafka as its shared event backbone. Kafka is a distributed log: producers append events to topics split into partitions, and consumers read those events independently:
         </p>
         <div class="code-box">
 [ Gateway Nodes / WebSockets ] ──► [ Kafka Cluster (Thousands of Partitions) ]
@@ -160,6 +178,9 @@
          ▼                                      ▼                              ▼
 [ ScyllaDB Message Store ]          [ Real-Time Trust &amp; Safety ]       [ Cloud Storage Data Lake ]
 (Live Chat Persistence)             (Flink / Rust Stream ML)            (Secor / GCS Parquet)</div>
+        <p>
+          In this diagram, gateway nodes keep the WebSocket connections open to user clients and publish each event to Kafka. Several systems then read the same events, which means the publisher does not have to call each one.
+        </p>
       </section>
 
       <section id="analytics-lake">
@@ -168,20 +189,31 @@
           For historical analytical queries, business intelligence, and product analytics, Discord decouples storage from compute:
         </p>
         <ul>
-          <li><strong>Secor Kafka Sink:</strong> Streams raw Kafka events directly to Google Cloud Storage (GCS) in partitioned Snappy-compressed Parquet files.</li>
+          <li><strong>Secor Kafka Sink:</strong> Streams raw Kafka events directly to Google Cloud Storage (GCS) in partitioned Snappy-compressed Parquet files. A sink is the component that writes a stream to a storage system.</li>
           <li><strong>BigQuery External Tables:</strong> Data scientists query petabytes of event history in BigQuery without putting analytical query loads on the transactional ScyllaDB cluster.</li>
           <li><strong>Apache Airflow Orchestration:</strong> Nightly batch pipelines compute daily active users (DAU), voice channel duration metrics, and retention cohorts.</li>
         </ul>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the storage and analytics terms</div>
+          <ul>
+            <li><strong>Columnar format (Parquet):</strong> files store each column's values together. Analytical queries that read a few columns from billions of rows scan far less data than with row-based files.</li>
+            <li><strong>Snappy:</strong> a fast compression method that trades some compression ratio for speed.</li>
+            <li><strong>Object storage (GCS):</strong> a bucket of files with no database on top. It is cheap for very large volumes, but slower per read than a local disk.</li>
+            <li><strong>External table:</strong> a table definition that points at files in storage, so the data is queried in place rather than loaded into BigQuery.</li>
+            <li><strong>Batch pipeline and orchestration:</strong> a batch pipeline processes a fixed set of data on a schedule. An orchestrator such as Apache Airflow runs its steps in order and retries failed steps.</li>
+            <li><strong>Retention cohort:</strong> a group of users who first became active in the same period, tracked over time to see how many return.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="trust-safety">
         <h2>7. Real-Time Trust &amp; Safety ML Pipelines</h2>
         <p>
-          With millions of public communities, detecting spam raids, malicious phishing links, and CSAM content in real time is vital:
+          With millions of public communities, detecting spam raids, malicious phishing links, and child sexual abuse material (CSAM) in real time is important:
         </p>
         <ul>
-          <li><strong>Stateful Stream Processing:</strong> Apache Flink and custom Rust microservices tail Kafka topics, maintaining rolling window counters of messages sent per second per user.</li>
-          <li><strong>Nearline Classification:</strong> High-risk messages are routed through machine learning classifiers for text sentiment, image perceptual hashes, and link reputation before reaching guild members.</li>
+          <li><strong>Stateful Stream Processing:</strong> Apache Flink and custom Rust microservices tail Kafka topics, maintaining rolling window counters of messages sent per second per user. "Stateful" means the job remembers earlier events, such as the count for the last minute, while it processes new ones. "Tailing" a topic means reading its newest events as they arrive.</li>
+          <li><strong>Nearline Classification:</strong> High-risk messages are routed through machine learning classifiers for text sentiment, image perceptual hashes, and link reputation before reaching guild members. A perceptual hash is a fingerprint that stays similar for visually similar images, so known images can be matched even after resizing.</li>
         </ul>
       </section>
 
@@ -189,10 +221,10 @@
         <h2>8. Key Architectural Takeaways</h2>
         <div class="note-box">
           <ul>
-            <li><strong>Thread-Per-Core Replaces JVM GC at Scale:</strong> In ultra-high-throughput systems, Java Garbage Collection becomes an unpredictable operational liability. Shared-nothing architectures like ScyllaDB deliver deterministic sub-15ms p99 latencies.</li>
-            <li><strong>Bucket Partitions to Prevent Unbounded Growth:</strong> Never allow partition keys to accumulate data forever. Slicing partitions by composite keys <code>(entity_id, time_bucket)</code> caps shard size and guarantees efficient compactions.</li>
+            <li><strong>Thread-Per-Core Replaces JVM GC at Scale:</strong> In ultra-high-throughput systems, Java Garbage Collection becomes an unpredictable operational liability. Shared-nothing architectures like ScyllaDB aim for predictable sub-15ms p99 latencies.</li>
+            <li><strong>Bucket Partitions to Prevent Unbounded Growth:</strong> Avoid partition keys that collect data forever. Slicing partitions by composite keys <code>(entity_id, time_bucket)</code> caps the size of each partition and keeps compactions efficient.</li>
             <li><strong>Decouple Real-Time Serving from Analytics:</strong> Write live transactions to high-speed KV/NoSQL databases, stream events to Kafka, and sink them to columnar object storage (Parquet + BigQuery) for analytical workloads.</li>
-            <li><strong>Snowflake IDs Provide Free Temporal Ordering:</strong> Embedding timestamps into 64-bit ID generation primitives eliminates the need for secondary indexing on creation dates.</li>
+            <li><strong>Snowflake IDs Carry the Creation Time:</strong> Embedding a timestamp in each 64-bit ID means that sorting by ID also sorts by creation time, so there is no need for a separate index on creation dates.</li>
           </ul>
         </div>
       </section>

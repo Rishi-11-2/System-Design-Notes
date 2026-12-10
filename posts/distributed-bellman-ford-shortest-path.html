@@ -103,7 +103,23 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Algorithmic Takeaway: Optimal Routing on Arbitrarily Weighted Graphs</div>
-          <p>While Breadth-First Search (BFS) computes shortest paths in unweighted graphs (minimizing pure hop count), real-world distributed networks feature diverse link costs: latency, financial transit tariffs, bandwidth congestion, and queue depths. The <strong>Distributed Bellman-Ford algorithm</strong> generalizes shortest-path computation to arbitrary weighted graphs, including negative edge costs. By iteratively executing <strong>Distance Vector Relaxations</strong> across synchronous rounds, nodes independently converge to optimal shortest paths in at most $|V| - 1$ rounds. Furthermore, by running an evaluation round at $|V|$, the protocol provides a mathematical guarantee for detecting <strong>Negative Weight Cycles</strong>, forming the foundation of autonomous distance-vector routing protocols like RIP and BGP.</p>
+          <p>While Breadth-First Search (BFS) computes shortest paths in unweighted graphs (minimizing pure hop count), real-world distributed networks feature diverse link costs: latency, financial transit tariffs, bandwidth congestion, and queue depths. The <strong>Distributed Bellman-Ford algorithm</strong> generalizes shortest-path computation to arbitrary weighted graphs, including negative edge costs. By iteratively executing <strong>Distance Vector Relaxations</strong> across synchronous rounds, nodes independently converge to optimal shortest paths in at most $|V| - 1$ rounds. Furthermore, by running an extra evaluation round at $|V|$, the protocol can detect <strong>Negative Weight Cycles</strong>. The algorithm forms the foundation of distance-vector routing protocols such as RIP. BGP, a path-vector protocol, builds on the same idea.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Single-Source Shortest Path (SSSP):</strong> finding the cheapest path from one chosen source node to every other node.</li>
+            <li><strong>Edge relaxation:</strong> checking whether going through one edge gives a cheaper route to its target. If it does, the cheaper distance is recorded.</li>
+            <li><strong>Distance vector:</strong> a routing scheme in which each router tells its neighbors only its distance estimate to each destination.</li>
+            <li><strong>Link state:</strong> a routing scheme in which each router learns the full map of the network and computes paths itself. OSPF (Open Shortest Path First) works this way.</li>
+            <li><strong>Path vector:</strong> like distance vector, but each advertised route also lists the networks it passes through, so loops can be detected. BGP (Border Gateway Protocol) is the main example.</li>
+            <li><strong>Autonomous System (AS):</strong> a network run under one administrative control, such as an internet service provider.</li>
+            <li><strong>Priority queue:</strong> a data structure that always returns the item with the smallest key. Dijkstra's algorithm uses one to pick the closest unvisited node.</li>
+            <li><strong>Negative weight cycle:</strong> a loop of edges whose weights add up to less than zero, so each trip around the loop lowers the cost.</li>
+            <li><strong>δ(s, v):</strong> the true shortest distance from source s to node v.</li>
+            <li><strong>High-frequency trading (HFT):</strong> automated trading that acts within microseconds or milliseconds.</li>
+          </ul>
+        </div>
         </div>
 
         <h2 id="motivation-weighted-routing">1. Motivation: The Weighted Shortest-Path Problem</h2>
@@ -155,7 +171,7 @@
             <!-- Destination Node v -->
             <circle cx="580" cy="160" r="28" fill="var(--code-bg)" stroke="var(--accent-emerald)" stroke-width="2.2"/>
             <text x="580" y="157" text-anchor="middle" font-family="var(--sans)" font-size="11.5" font-weight="700" fill="var(--text-heading)">Node v</text>
-            <text x="580" y="172" text-anchor="middle" font-family="var(--mono)" font-size="10.5" fill="var(--accent-emerald)">d(v): 10 &rarr; 6!</text>
+            <text x="580" y="172" text-anchor="middle" font-family="var(--mono)" font-size="10.5" fill="var(--accent-emerald)">d(v): 10 &rarr; 6</text>
 
             <!-- Directed Edges -->
             <line x1="124" y1="150" x2="316" y2="100" stroke="var(--primary)" stroke-width="2" marker-end="url(#arrow)"/>
@@ -172,7 +188,7 @@
 
             <!-- Bottom Callout -->
             <rect x="50" y="265" width="640" height="35" rx="5" fill="var(--tint)"/>
-            <text x="370" y="287" text-anchor="middle" font-family="var(--sans)" font-size="11" font-weight="700" fill="var(--accent)">Relaxation: d(u) + w(u,v) = 4 + 2 = 6 &lt; 10 &rArr; d(v) strictly drops to 6!</text>
+            <text x="370" y="287" text-anchor="middle" font-family="var(--sans)" font-size="11" font-weight="700" fill="var(--accent)">Relaxation: d(u) + w(u,v) = 4 + 2 = 6 &lt; 10 &rArr; d(v) drops to 6.</text>
 
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -199,7 +215,7 @@
             </ul>
           </li>
           <li><strong>Termination / Convergence:</strong>
-            After $|V| - 1$ rounds, if no negative cycles exist, all distance estimates are mathematically guaranteed to have converged to the true shortest path distance $\delta(s, v)$.
+            After $|V| - 1$ rounds, if no negative cycles exist, all distance estimates have converged to the true shortest path distance $\delta(s, v)$.
           </li>
         </ol>
 
@@ -212,11 +228,11 @@
         <h3 id="path-length-induction">Lemma 2: Induction on Path Length</h3>
         <p>Let $P = \langle v_0, v_1, v_2, \dots, v_k \rangle$ be a shortest path from $v_0 = s$ to $v_k = v$, where $k \le |V| - 1$.</p>
         <ul>
-          <li><strong>Base Case ($k = 0$):</strong> At round 0, $d(s) = 0 = \delta(s, s)$. Trivially true.</li>
+          <li><strong>Base Case ($k = 0$):</strong> At round 0, $d(s) = 0 = \delta(s, s)$. The claim holds directly.</li>
           <li><strong>Inductive Step:</strong> Suppose that after round $k-1$, node $v_{k-1}$ has converged to its true shortest distance: $d(v_{k-1}) = \delta(s, v_{k-1})$.
           In round $k$, node $v_{k-1}$ transmits $d(v_{k-1})$ to $v_k$. During the round $k$ relaxation:
           $$d(v_k) \le d(v_{k-1}) + w(v_{k-1}, v_k) = \delta(s, v_{k-1}) + w(v_{k-1}, v_k) = \delta(s, v_k)$$
-          Because $d(v_k)$ is an upper bound on the true shortest distance, we must have $d(v_k) = \delta(s, v_k)$.
+          Each estimate is the length of some real walk from $s$, so it is an upper bound on the true shortest distance. Combined with the inequality above, this gives $d(v_k) = \delta(s, v_k)$.
           </li>
         </ul>
         <p>Since the maximum length of any simple path is $|V| - 1$ edges, <strong>all shortest paths must fully converge within at most $|V| - 1$ synchronous rounds</strong>. $\blacksquare$</p>
@@ -229,7 +245,7 @@
         <blockquote>
           <strong>Negative Cycle Invariant:</strong> Execute the relaxation step for one additional round: <strong>Round $|V|$</strong>. If any node $v \in V$ observes that its distance estimate strictly decreases during Round $|V|$:
           $$d(v)_{\text{round } |V|} < d(v)_{\text{round } |V|-1}$$
-          Then the network contains at least one negative-weight cycle reachable from $s$!
+          Then the network contains at least one negative-weight cycle reachable from $s$.
         </blockquote>
         <p>When a node detects a decrease in round $|V|$, it raises a distributed error alert, signaling that network weights are corrupted or misconfigured.</p>
 
@@ -269,7 +285,7 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-title">Time Complexity: $\mathcal{O}(|V|)$ Rounds</div>
-            <p>The algorithm executes at most $|V| - 1$ rounds for convergence, plus 1 round for negative cycle verification. Total time: strictly $\mathcal{O}(|V|)$ synchronous rounds.</p>
+            <p>The algorithm executes at most $|V| - 1$ rounds for convergence, plus 1 round for negative cycle verification. Total time: $\mathcal{O}(|V|)$ synchronous rounds.</p>
           </div>
           <div class="card">
             <div class="card-title">Message Complexity: $\mathcal{O}(|V| \cdot |E|)$</div>
@@ -280,8 +296,8 @@
         <h2 id="engineering-takeaways">8. Systems Engineering Takeaways</h2>
         <ol>
           <li><strong>Local Decisions Yield Global Optimality:</strong> Bellman-Ford demonstrates how purely local edge comparisons ($d(u) + w < d(v)$) without global topology maps automatically converge to cluster-wide shortest path trees.</li>
-          <li><strong>Negative Weights &amp; Arbitrage:</strong> Beyond network packets, Bellman-Ford is widely used in high-frequency trading (HFT) currency engines: by converting foreign exchange rates into negative logarithms ($-\ln(\text{rate})$), negative cycles identify risk-free triangular arbitrage opportunities!</li>
-          <li><strong>Distance Vector vs. Link State:</strong> Bellman-Ford (Distance Vector) consumes minimal memory ($\mathcal{O}(\text{degree})$ per node) but converges slowly under link drops. Link State algorithms (Dijkstra / OSPF) flood entire topologies, trading higher memory for instantaneous SPF convergence.</li>
+          <li><strong>Negative Weights &amp; Arbitrage:</strong> Beyond network packets, Bellman-Ford can be used in currency-trading systems. By converting foreign exchange rates into negative logarithms ($-\ln(\text{rate})$), a negative cycle marks a triangular arbitrage opportunity, a loop of currency trades that yields a profit with no risk.</li>
+          <li><strong>Distance Vector vs. Link State:</strong> Bellman-Ford (Distance Vector) consumes minimal memory ($\mathcal{O}(\text{degree})$ per node) but converges slowly under link drops. Link State algorithms (Dijkstra / OSPF) flood entire topologies, trading higher memory for faster SPF (shortest path first) convergence.</li>
         </ol>
       </article>
 

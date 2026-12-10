@@ -113,54 +113,45 @@
         <p>Traditional monolithic databases (PostgreSQL, MySQL, ClickHouse, Elasticsearch) execute writes and queries on shared physical hardware, creating inevitable resource collisions:</p>
 
         <ul>
-          <li><strong>Buffer Pool Eviction Contention:</strong> High-volume streaming writes flush modified pages into memory buffer pools. This evicts the hot working set of active queries, forcing subsequent read queries to perform expensive random disk IO.</li>
-          <li><strong>CPU Thread Starvation:</strong> Heavy analytical queries (e.g., multi-table hash joins or <code>GROUP BY</code> aggregations) saturate all available CPU cores. Incoming write threads are delayed, causing upstream Kafka/CDC pipelines to experience backpressure.</li>
-          <li><strong>Replication Lag on Read Replicas:</strong> Offloading queries to traditional read replicas breaks the freshness guarantee. Under write bursts, replicas fall behind the primary by seconds or minutes, returning stale data.</li>
+          <li><strong>Buffer Pool Eviction Contention:</strong> A buffer pool is the memory area a database uses to cache disk pages. High-volume streaming writes bring modified pages into the buffer pool. They push out the hot working set (the data that active queries use most often), so later reads must fetch pages from disk. These random disk input/output (IO) reads are expensive.</li>
+          <li><strong>CPU Thread Starvation:</strong> Heavy analytical queries (e.g., multi-table hash joins or <code>GROUP BY</code> aggregations) saturate all available CPU cores. Incoming write threads are delayed, so the upstream pipelines (Kafka, or change data capture (CDC) feeds from source databases) must slow down. This slowdown is called backpressure.</li>
+          <li><strong>Replication Lag on Read Replicas:</strong> Offloading queries to traditional read replicas (copies of the primary database that serve reads) breaks the freshness guarantee. Under write bursts, replicas fall behind the primary by seconds or minutes, returning stale data.</li>
         </ul>
       </section>
 
       <section id="virtual-instances">
         <h2>3. Virtual Instances (VIs) Architecture</h2>
-        <p>Rockset resolves this conflict through <strong>Virtual Instances (VIs)</strong>. Enabled by the decoupling of compute and storage in RocksDB-Cloud, a Virtual Instance is a dedicated, independently scalable cluster of compute resources (CPU, RAM, and ephemeral NVMe cache) that operates on shared durable data stored in cloud object storage (AWS S3).</p>
+        <p>Rockset resolves this conflict through <strong>Virtual Instances (VIs)</strong>. A Virtual Instance is a dedicated, independently scalable cluster of compute resources: CPU, RAM and an ephemeral NVMe cache (a fast local solid-state disk whose contents are discarded when the cluster stops). It works on shared, durable data kept in cloud object storage (AWS S3). This separation of compute and storage is made possible by RocksDB-Cloud, a version of the RocksDB storage engine adapted to keep its data files in cloud storage.</p>
 
         <div class="mermaid">
-flowchart TD
-  subgraph Ingestion ["Continuous Streaming<br/>Sources"]
-    Kafka["Apache Kafka /<br/>Kinesis Stream"]
+flowchart TB
+  Kafka["Kafka or Kinesis<br/>stream"] --> T
+
+  subgraph IngestVI ["Ingest VI"]
+    T["Ingest workers"] -->|Write MemTable| Mem["Ingest RAM"]
   end
 
-  subgraph IngestVI ["Ingest Virtual Instance<br/>(Dedicated Compute)"]
-    T["Tailers &amp; Leaf<br/>Ingestion Workers"]
-    T -->|Write MemTable| Mem["Ingest Leaf RAM"]
+  subgraph CloudStorage ["Shared storage (S3)"]
+    SST["SSTables and<br/>manifest checkpoints"]
+    Meta["Metadata sync<br/>pub-sub"]
   end
-  Kafka --> IngestVI
+  T -->|Flush SSTables| SST
+  T -->|Publish manifest| Meta
 
-  subgraph CloudStorage ["Durable Shared Storage Tier<br/>(AWS S3)"]
-    SST["Immutable SSTables &amp;<br/>Manifest Checkpoints"]
-    Meta["Fast Metadata Sync Stream<br/>(Pub/Sub)"]
-  end
-  IngestVI -->|Flush Immutable SSTs| SST
-  IngestVI -->|Publish Commit Manifest| Meta
-
-  subgraph AppVI ["Production App Virtual Instance<br/>(Dedicated Compute)"]
-    Agg1["Aggregators (App)"]
-    LeafApp["Leaves (NVMe Hot Cache)"]
-    Agg1 --> LeafApp
+  subgraph AppVI ["Production app VI<br/>customer app, SLA under 25ms"]
+    LeafApp["Leaves<br/>NVMe hot cache"]
   end
 
-  subgraph BIVI ["Analytics &amp; BI Virtual Instance<br/>(Dedicated Compute)"]
-    Agg2["Aggregators (BI)"]
-    LeafBI["Leaves (NVMe Cold Cache)"]
-    Agg2 --> LeafBI
+  subgraph BIVI ["Analytics and BI VI<br/>dashboards and BI tools"]
+    LeafBI["Leaves<br/>NVMe cold cache"]
   end
 
-  Meta -.->|&lt; 50ms Manifest Notification| LeafApp
-  Meta -.->|&lt; 50ms Manifest Notification| LeafBI
-  SST -.->|Zero-Copy Block Stream| LeafApp
-  SST -.->|Zero-Copy Block Stream| LeafBI
-
-  Client1["Live Customer App<br/>(&lt; 25ms SLA)"] --> AppVI
-  Client2["Internal BI / Metabase<br/>/ Dashboards"] --> BIVI
+  SST ~~~ Meta
+  LeafApp ~~~ LeafBI
+  Meta -.->|Notify within 50ms| LeafApp
+  Meta -.->|Notify within 50ms| LeafBI
+  SST -.->|Block stream| LeafApp
+  SST -.->|Block stream| LeafBI
         </div>
       </section>
 
@@ -173,18 +164,31 @@ flowchart TD
           <li><strong>Continuous Streaming Append:</strong> The Ingest VI pulls records continuously from Kafka. It appends records to local RocksDB MemTables and Write-Ahead Logs in memory.</li>
           <li><strong>Micro-Batch SST Flushes:</strong> Every 500 milliseconds (or upon reaching size thresholds), the Ingest VI flushes an immutable SSTable and uploads it to AWS S3.</li>
           <li><strong>Lightweight Manifest Broadcast:</strong> The Ingest VI does not broadcast raw data across the network. It publishes a lightweight <strong>Commit Manifest</strong> (containing SSTable S3 paths, document ID ranges, and delete tombstones) over a fast in-memory pub-sub channel. The manifest payload is only a few kilobytes.</li>
-          <li><strong>Instant Version Attachment:</strong> Query VIs receive the manifest in &lt; 50ms and atomically update their internal RocksDB <code>VersionSet</code>. The new data is instantly queryable!</li>
+          <li><strong>Instant Version Attachment:</strong> Query VIs receive the manifest in &lt; 50ms and atomically update their internal RocksDB <code>VersionSet</code>. The new data can be queried right away.</li>
           <li><strong>Lazy / On-Demand Block Caching:</strong> Query VIs fetch only the requested columnar or inverted index blocks from S3 or local NVMe cache, avoiding full dataset transfer.</li>
         </ol>
 
-        <p>The total latency from Kafka event generation to SQL result reflection is bounded by:</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the storage terms in this section</div>
+          <ul>
+            <li><strong>MemTable:</strong> the in-memory, sorted buffer that holds the most recent writes in a RocksDB (LSM-style) engine.</li>
+            <li><strong>Write-ahead log (WAL):</strong> a log file to which each write is appended before it is applied, so the write can be replayed after a crash.</li>
+            <li><strong>SSTable (sorted string table):</strong> an immutable, sorted file on disk. Files are never edited in place. Changes are written as new files.</li>
+            <li><strong>Manifest:</strong> a list of which SSTable files make up the current version of the data.</li>
+            <li><strong>Delete tombstone:</strong> a marker that records a deletion, so older copies of the row are hidden.</li>
+            <li><strong>VersionSet:</strong> RocksDB's in-memory record of the current set of SSTable files.</li>
+            <li><strong>Publish-subscribe (pub-sub):</strong> a messaging pattern in which a publisher sends messages to a channel and every subscriber to that channel receives them.</li>
+            <li><strong>Aggregators and leaves:</strong> in the diagram, aggregators coordinate a query, and leaves hold and scan the data.</li>
+          </ul>
+        </div>
+        <p>The total latency from Kafka event generation to SQL result reflection adds up to roughly:</p>
 
         $$T_{\text{freshness}} = T_{\text{ingest\_pull}} + T_{\text{memtable\_flush}} + T_{\text{manifest\_sync}} \approx 20\text{ms} + 500\text{ms} + 50\text{ms} \approx \mathbf{570\text{ ms}}$$
       </section>
 
       <section id="remote-compaction-isolation">
         <h2>5. Eliminating Compaction Contention</h2>
-        <p>In Log-Structured Merge-tree (LSM) engines, background compactions merge smaller SSTables into larger ones. This process consumes heavy CPU and disk bandwidth, causing tail latency spikes ("write stalls") in monolithic systems.</p>
+        <p>In Log-Structured Merge-tree (LSM) engines, background compactions merge smaller SSTables into larger ones. This process consumes heavy CPU and disk bandwidth. In monolithic systems it causes spikes in the slowest response times (tail latency, measured as p99) and "write stalls", periods when new writes have to wait.</p>
 
         <div class="note-box">
           <strong>Serverless Compaction Isolation:</strong> Rockset isolates compactions completely into a separate, serverless <strong>Remote Compaction Fleet</strong>. Neither the Ingest VI nor the Query VIs run compactions locally. The remote fleet reads SSTables from S3, merges them, writes new SSTables back to S3, and updates the shared manifest, preserving 100% of Query VI CPU for user queries.
@@ -216,13 +220,13 @@ flowchart TD
                 <td><strong>Production App VI</strong></td>
                 <td>Compute &amp; NVMe Optimized (High IOPS cache).</td>
                 <td><strong>p99 &lt; 50 ms</strong> (Customer-facing apps).</td>
-                <td>Guaranteed 100% compute isolation; zero latency jitter.</td>
+                <td>100% compute isolation from other Virtual Instances, with minimal latency jitter (variation in response time).</td>
               </tr>
               <tr>
                 <td><strong>Internal BI / Data Science VI</strong></td>
                 <td>Scalable Core Count (Elastic auto-pause).</td>
                 <td>Seconds to minutes (Ad-hoc exploratory SQL).</td>
-                <td>Can be shut down on weekends; zero cost waste.</td>
+                <td>Can be paused on weekends, so little cost is wasted.</td>
               </tr>
             </tbody>
           </table>
@@ -261,7 +265,7 @@ flowchart TD
               <tr>
                 <td><strong>Data Freshness (Kafka to Query)</strong></td>
                 <td>18 – 45 seconds (Replication lag)</td>
-                <td><strong>&lt; 1 second (Guaranteed)</strong></td>
+                <td><strong>&lt; 1 second (design target)</strong></td>
               </tr>
             </tbody>
           </table>
@@ -274,8 +278,8 @@ flowchart TD
           <ul>
             <li><strong>Separate Compute from Shared Durability:</strong> Leveraging cloud object storage (S3) as the immutable single source of truth allows spinning up isolated compute clusters (Virtual Instances) without duplicating raw data.</li>
             <li><strong>Broadcast Metadata, Not Data:</strong> Achieving sub-second freshness across isolated clusters requires broadcasting lightweight commit manifests (&lt; 50ms) rather than copying heavy data payloads.</li>
-            <li><strong>Offload Compaction to Serverless Fleets:</strong> Removing LSM-tree compactions from query and ingestion nodes eliminates write stalls and guarantees predictable p99 query latencies.</li>
-            <li><strong>Tailor Compute to Workload Profiles:</strong> Ingestion, customer-facing applications, and internal BI have conflicting latency and throughput profiles; dedicating isolated Virtual Instances guarantees robust operational SLAs.</li>
+            <li><strong>Offload Compaction to Serverless Fleets:</strong> Removing LSM-tree compactions from query and ingestion nodes eliminates write stalls and keeps p99 query latency predictable.</li>
+            <li><strong>Tailor Compute to Workload Profiles:</strong> Ingestion, customer-facing applications, and internal BI have conflicting latency and throughput profiles; dedicating isolated Virtual Instances helps each workload meet its SLA.</li>
           </ul>
         </div>
       </section>

@@ -107,13 +107,29 @@
 <div class="callout callout-note">
   <div class="callout-title">📌 Architectural Decomposition &amp; Foundational Axiom</div>
   <p><strong>The Foundational Axiom: "The Log is the Database"</strong><br>
-  In traditional monolithic relational databases deployed in cloud environments, the ultimate scalability bottleneck is neither CPU execution speed nor raw solid-state disk IOPS—it is <strong>network packet amplification</strong>. Amazon Aurora fundamentally transformed cloud database engineering by decoupling compute instances from the storage layer. By establishing the principle that <em>compute nodes only push redo log records over the network while the intelligent storage fleet materializes data pages asynchronously</em>, Aurora achieves up to a <strong>9x reduction in network I/O</strong>, instant crash recovery without log replaying, and cross-AZ quorum fault tolerance.</p>
+  In traditional monolithic relational databases deployed in cloud environments, the main scalability bottleneck is neither CPU speed nor raw solid-state disk speed, measured in input/output operations per second (IOPS). It is <strong>network packet amplification</strong>. Amazon Aurora changed cloud database design by separating compute instances from the storage layer. Compute nodes push only redo log records over the network. The storage fleet then builds the data pages asynchronously, in the background. This design achieves up to a <strong>9x reduction in network I/O</strong>, instant crash recovery without replaying logs, and fault tolerance across AZs through quorum (a majority-style voting rule across copies).</p>
+</div>
+
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: terms used in this article</div>
+  <ul>
+    <li><strong>Availability Zone (AZ):</strong> a separate data-centre site inside one cloud region. Failures are usually limited to one AZ.</li>
+    <li><strong>Redo log and binlog:</strong> the redo log records physical page changes so a crash can be repaired. The binary log (binlog) records changes so replicas can copy them and so data can be restored to a point in time.</li>
+    <li><strong>Dirty page:</strong> a page in memory whose contents have changed but are not yet written to disk.</li>
+    <li><strong>Checkpoint:</strong> a point at which all dirty pages have been written to disk, so recovery only has to replay the log written after that point.</li>
+    <li><strong>Write amplification:</strong> writing many more bytes to disk and the network than the logical change requires.</li>
+    <li><strong>Hypervisor and noisy neighbor:</strong> the hypervisor shares one physical server among several virtual machines. A noisy neighbor is another tenant on the same hardware that uses up shared resources and slows everyone else down.</li>
+    <li><strong>Segment, protection group and quorum:</strong> a segment is a fixed 10 GB slice of the volume. A protection group is the set of six copies of one segment. A quorum is the minimum number of copies that must acknowledge a read or write.</li>
+    <li><strong>Log Sequence Number (LSN):</strong> an increasing number that gives each log record its position in time order.</li>
+    <li><strong>Coalescing:</strong> applying a batch of redo records to an older page to produce a newer version of that page.</li>
+    <li><strong>Gossip:</strong> each node periodically exchanges its state with a few peers until all nodes agree.</li>
+  </ul>
 </div>
 
 <h2 id="monolithic-bottleneck">1. The Monolithic Bottleneck in Cloud RDBMS</h2>
 <p>In traditional relational database deployments (such as MySQL or PostgreSQL running on an AWS EC2 instance with mirrored Elastic Block Store [EBS] volumes), the entire database stack runs as a monolithic engine on a single compute node.</p>
 
-<p>This architecture was designed decades ago for on-premise servers with directly attached physical disks. When lifted and shifted into modern multi-tenant cloud environments, it encounters severe physical constraints:</p>
+<p>This architecture was designed decades ago for on-premise servers with directly attached physical disks. When it is lifted and shifted (moved to the cloud with little redesign) into modern multi-tenant cloud environments, it runs into serious physical limits:</p>
 
 <div class="diagram-wrapper">
   <svg viewBox="0 0 740 450" class="arch-diagram" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Monolithic Write Amplification Storm">
@@ -211,11 +227,11 @@
 <ol>
   <li><strong>Redo Log (Write-Ahead Log):</strong> Append-only delta records describing the physical mutation for crash recovery.</li>
   <li><strong>Binary Log (Binlog):</strong> Statement- or row-based events used for read-replica synchronization and point-in-time recovery.</li>
-  <li><strong>Doublewrite Buffer Pages:</strong> Operating systems write in 4 KB sectors, whereas relational databases write in 16 KB pages. If a server crashes midway through writing a 16 KB page, a catastrophic <em>torn-page write</em> occurs. To prevent corruption, MySQL must write every page twice: first to a sequential doublewrite buffer, and then to the table file.</li>
+  <li><strong>Doublewrite Buffer Pages:</strong> Operating systems write in 4 KB sectors, whereas relational databases write in 16 KB pages. If a server crashes midway through writing a 16 KB page, a <em>torn-page write</em> occurs, leaving the page partly new and partly old. To prevent this, MySQL writes every page twice: first to a sequential doublewrite buffer, and then to the table file.</li>
   <li><strong>Dirty Data Pages:</strong> The full 16 KB in-memory data page containing the 10-byte update must eventually be flushed across the hypervisor network to the block storage volume.</li>
 </ol>
 
-<p>Writing multi-megabyte streams of full pages across network-attached block devices creates extreme network congestion, high latency variance ($p99$ spikes), and noisy neighbor interference in cloud virtual machines.</p>
+<p>Writing multi-megabyte streams of full pages across network-attached block devices causes heavy network congestion, large swings in response time (visible as spikes in the 99th-percentile, or $p99$, latency), and noisy neighbor interference in cloud virtual machines.</p>
 
 <h2 id="offloading-shift">2. The Paradigm Shift: "The Log is the Database"</h2>
 <p>Amazon Aurora solved the write amplification crisis by redefining the line of architectural abstraction between compute and storage.</p>
@@ -258,7 +274,7 @@
       <tr>
         <td><strong>Crash Recovery</strong></td>
         <td>Cold replay of WAL redo logs from the last checkpoint across all database tables (minutes to hours).</td>
-        <td><strong>Near-instantaneous startup.</strong> Redo processing happens continuously in storage background threads. Zero checkpoint roll-forward required.</td>
+        <td><strong>Near-instantaneous startup.</strong> Redo processing happens continuously in storage background threads. No roll-forward from the last checkpoint is needed.</td>
         <td>Mean Time to Recovery (MTTR) drops from hours to seconds.</td>
       </tr>
       <tr>
@@ -272,7 +288,7 @@
 </div>
 
 <h2 id="aurora-anatomy">3. Disaggregated Engine: Compute vs Storage Pipelines</h2>
-<p>Decoupling compute from storage bifurcates the database engine into two specialized, independently scalable fleets.</p>
+<p>Separating compute from storage splits the database engine into two specialized fleets that scale independently.</p>
 
 <div class="diagram-wrapper">
   <svg viewBox="0 0 740 460" class="arch-diagram" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Aurora Disaggregated Compute vs Storage Architecture">
@@ -590,18 +606,18 @@ $$V_w + V_r > V \quad \text{and} \quad V_w > \frac{V}{2}$$
 <p>Aurora configures $V = 6$, $V_w = 4$, and $V_r = 3$:</p>
 <ul>
   <li><strong>Write Quorum ($V_w = 4/6$):</strong> A write is considered committed as soon as <strong>4 out of 6 storage nodes acknowledge receipt of the redo record</strong>. The compute node does not wait for the remaining 2 slower or stalled nodes.</li>
-  <li><strong>Read Quorum ($V_r = 3/6$):</strong> Reconstructing a page requires reading from 3 out of 6 storage copies. Because $4 + 3 = 7 > 6$, the read quorum is mathematically guaranteed to overlap with at least one node containing the latest committed write.</li>
+  <li><strong>Read Quorum ($V_r = 3/6$):</strong> Reconstructing a page requires reading from 3 out of 6 storage copies. Because $4 + 3 = 7 > 6$, any set of 3 copies must include at least one of the 4 copies that acknowledged the latest committed write. That copy shows the latest data.</li>
 </ul>
 
 <div class="callout callout-important">
-  <div class="callout-title">The "AZ+1" Catastrophic Failure Tolerance</div>
-  <p>Why 6 copies across 3 AZs instead of the classical 3 copies? Aurora's $4/6$ write quorum provides an unprecedented durability guarantee: <strong>it tolerates the complete catastrophic destruction of an entire Availability Zone (2 copies) PLUS one additional concurrent storage node failure elsewhere (1 copy) without losing committed writes</strong> ($6 - 3 = 3$ surviving copies, which still satisfies $V_r = 3$). Furthermore, the system can lose an entire AZ (2 copies) and continue accepting new transactional writes uninterrupted ($6 - 2 = 4$ nodes, satisfying $V_w = 4$).</p>
+  <div class="callout-title">The "AZ+1" Failure Tolerance</div>
+  <p>Why 6 copies across 3 AZs instead of the classical 3 copies? Aurora's $4/6$ write quorum provides a strong durability guarantee: <strong>it tolerates the complete loss of an entire Availability Zone (2 copies) PLUS one additional concurrent storage node failure elsewhere (1 copy) without losing committed writes</strong> ($6 - 3 = 3$ surviving copies, which still satisfies $V_r = 3$). Furthermore, the system can lose an entire AZ (2 copies) and continue accepting new transactional writes uninterrupted ($6 - 2 = 4$ nodes, satisfying $V_w = 4$).</p>
 </div>
 
 <h3 id="instantaneous-crash-recovery">Instantaneous Crash Recovery Without Log Replay</h3>
 <p>In traditional monolithic relational databases, recovering from an unexpected crash is a painful, time-consuming operation:</p>
 <ol>
-  <li>The database boots up, discovers a dirty shutdown, and identifies the last checkpoint.</li>
+  <li>The database boots up, discovers a dirty shutdown (one that did not flush all changes to disk), and identifies the last checkpoint.</li>
   <li>It must perform a cold scan of gigabytes of Write-Ahead Log (WAL) files.</li>
   <li>It sequentially replays every redo log record across every table to roll forward committed transactions, and executes undo logs to roll back uncommitted transactions.</li>
   <li>For a heavily loaded database, <strong>recovery can take 30 minutes to multiple hours</strong>, during which the system is completely offline.</li>
@@ -614,15 +630,15 @@ $$V_w + V_r > V \quad \text{and} \quad V_w > \frac{V}{2}$$
 </ul>
 
 <h2 id="industry-impact">6. Architectural Industry Impact &amp; Disaggregated Warehouses</h2>
-<p>The storage-compute separation pioneered by Amazon Aurora sparked a foundational architectural revolution that has reshaped modern cloud infrastructure:</p>
+<p>The storage-compute separation pioneered by Amazon Aurora has influenced how many cloud systems are built:</p>
 
 <ol>
   <li><strong>Independent Elastic Scaling:</strong> Because compute instances hold zero persistent state on local disks, they can scale up (from 2 vCPUs to 64 vCPUs) or scale down in seconds without copying terabytes of underlying data. In serverless configurations (e.g., Aurora Serverless v2), compute automatically scales dynamically with traffic demand.</li>
   <li><strong>Zero-Lag Shared Read Replicas:</strong> Up to <strong>15 read replicas</strong> can be provisioned in minutes by simply mounting the existing shared storage volume. Replicas do not replicate data blocks or execute write queries; they receive lightweight LSN metadata from the primary writer, achieving replica latency of <strong>$< 10\text{ ms}$</strong>.</li>
-  <li><strong>Standardization Across Modern Data Platforms:</strong> The disaggregated log architecture is now the universal standard for modern cloud data platforms:
+  <li><strong>Standardization Across Modern Data Platforms:</strong> Separating compute from storage is now a common design for cloud data platforms:
     <ul>
       <li><strong>Cloud Data Warehouses:</strong> Snowflake, Google BigQuery, and Databricks operate on separated compute clusters querying object storage (Amazon S3 / Google Cloud Storage).</li>
-      <li><strong>Next-Gen OLTP Engines:</strong> Google AlloyDB, Neon Serverless Postgres, and Microsoft Azure Hyperscale adopt Aurora's disaggregated redo log architecture to deliver serverless relational databases.</li>
+      <li><strong>Next-Gen OLTP Engines:</strong> Google AlloyDB, Neon Serverless Postgres, and Microsoft Azure Hyperscale use related designs that separate compute from a distributed storage layer. These designs aim to offer serverless relational databases.</li>
     </ul>
   </li>
 </ol>
@@ -642,7 +658,7 @@ $$V_w + V_r > V \quad \text{and} \quad V_w > \frac{V}{2}$$
       <tr>
         <td><strong>Write Path Optimization</strong></td>
         <td>Compute writes only append-only redo log records. Zero data page flushes over network.</td>
-        <td>Eliminates doublewrite buffer; slashes network traffic by up to $9\times$.</td>
+        <td>Eliminates doublewrite buffer; reduces network traffic by up to $9\times$.</td>
       </tr>
       <tr>
         <td><strong>Intelligent Storage Tier</strong></td>
@@ -672,8 +688,8 @@ $$V_w + V_r > V \quad \text{and} \quad V_w > \frac{V}{2}$$
   <div class="callout-title">Key Architectural Lessons for Systems Designers</div>
   <ul>
     <li><strong>Identify the True Cloud Bottleneck:</strong> In distributed cloud environments, network packets are orders of magnitude more expensive than local CPU cycles. Minimize network chatter above all else.</li>
-    <li><strong>Rethink Abstraction Boundaries:</strong> Do not treat cloud storage as a passive dumb disk. Pushing domain logic (such as log coalescing) into the storage tier unlocks radical scalability gains.</li>
-    <li><strong>Solve Durability via Quorum:</strong> Replace fragile two-node primary/replica mirroring with multi-AZ quorum consensus to survive availability zone catastrophic events without downtime.</li>
+    <li><strong>Rethink Abstraction Boundaries:</strong> Do not treat cloud storage as a passive dumb disk. Pushing domain logic (such as log coalescing) into the storage tier can bring large scalability gains.</li>
+    <li><strong>Solve Durability via Quorum:</strong> Replace two-node primary/replica mirroring with multi-AZ quorum voting to survive the loss of an availability zone without downtime.</li>
   </ul>
 </div>
 
