@@ -106,24 +106,33 @@
           <p>The difference between a textbook 2PC algorithm and a production distributed transaction engine lies entirely in <strong>crash durability invariants</strong>. In a live system, power can fail, processes can be killed via <code>SIGKILL</code>, and network interfaces can drop packets at any microsecond. To guarantee ACID properties across arbitrary crashes, both Coordinator and Cohort nodes must enforce strict <strong>Write-Ahead Logging (WAL)</strong> barriers: a cohort must physically flush its <code>PREPARED</code> state and undo/redo records to non-volatile disk via <code>fsync()</code> <em>before</em> emitting a network packet containing its vote. Without synchronous disk flushes prior to network transmission, a crashed and rebooted node risks violating the universal commitment invariant, resulting in silent data corruption.</p>
         </div>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: Two-Phase Commit in brief</div>
+          <p>Two-Phase Commit (2PC) is a protocol that makes one transaction span several databases or services, so that either all of them commit or all of them abort. A <strong>coordinator</strong> drives the protocol. The <strong>cohorts</strong> are the participants that hold the data.</p>
+          <ol>
+            <li><strong>Prepare (phase 1):</strong> the coordinator asks each cohort whether it can commit. Each cohort locks what it needs, records its state, and votes YES or NO.</li>
+            <li><strong>Decide and finish (phase 2):</strong> if every vote is YES, the coordinator decides to commit. If any vote is NO or a vote never arrives, it decides to abort. It then tells every cohort the decision, and each cohort applies it.</li>
+          </ol>
+        </div>
+
         <h2 id="architectural-components">1. Architectural Overview &amp; System Components</h2>
-        <p>Building a robust Two-Phase Commit transaction engine requires modularizing the responsibilities into two distinct software daemons:</p>
+        <p>Building a robust Two-Phase Commit transaction engine requires modularizing the responsibilities into two distinct software daemons (background programs that keep running):</p>
 
         <ol>
           <li><strong>The Coordinator Engine:</strong>
             <ul>
               <li><strong>Transaction State Table:</strong> An in-memory, thread-safe hash map tracking active transaction IDs, cohort registration lists, received votes, and state transition timers.</li>
               <li><strong>Write-Ahead Log (WAL) Appender:</strong> A sequential disk appender with synchronous <code>fsync</code> capabilities for recording transaction lifecycle milestones (<code>START_2PC</code>, <code>GLOBAL_COMMIT</code>, <code>GLOBAL_ABORT</code>, <code>END_2PC</code>).</li>
-              <li><strong>Timer &amp; Deadline Monitor:</strong> Asynchronous watchdog loops checking per-transaction prepare and commit deadlines to trigger proactive abort cascades.</li>
-              <li><strong>RPC Dispatcher:</strong> Thread-pooled or async network client managing multiplexed RPC communication to all cohorts.</li>
+              <li><strong>Timer &amp; Deadline Monitor:</strong> Asynchronous watchdog loops checking per-transaction prepare and commit deadlines, and aborting any transaction whose deadline has passed.</li>
+              <li><strong>RPC Dispatcher:</strong> Thread-pooled or async network client (RPC is a remote procedure call, a request sent to another machine) managing multiplexed RPC communication, meaning several requests share one connection, to all cohorts.</li>
             </ul>
           </li>
           <li><strong>The Cohort Resource Manager:</strong>
             <ul>
-              <li><strong>Local Lock Manager:</strong> Two-Phase Locking (2PL) engine acquiring shared read or exclusive write locks on local database rows or resources.</li>
+              <li><strong>Local Lock Manager:</strong> Two-Phase Locking (2PL) engine acquiring shared read or exclusive write locks on local database rows or resources. In 2PL a transaction takes its locks as it works and releases them only at the end, so no other transaction can see its half-finished changes.</li>
               <li><strong>Undo/Redo Log Engine:</strong> Records pre-images (original state for rollback) and post-images (new mutations for commit).</li>
               <li><strong>Cohort WAL Appender:</strong> Records local states (<code>INIT</code>, <code>PREPARED</code>, <code>COMMITTED</code>, <code>ABORTED</code>) to disk.</li>
-              <li><strong>Crash Recovery Daemon:</strong> On process boot, scans local WAL records to reconcile "in-doubt" transactions with the Coordinator.</li>
+              <li><strong>Crash Recovery Daemon:</strong> On process boot, scans local WAL records to reconcile "in-doubt" transactions with the Coordinator. An in-doubt transaction is one this cohort has voted YES on, but whose final commit or abort it has not yet learned.</li>
             </ul>
           </li>
         </ol>
@@ -204,11 +213,18 @@
             </defs>
           </svg>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the two state machines in plain words</div>
+          <ul>
+            <li><strong>Coordinator:</strong> starts in <code>INIT</code>, moves to <code>PREPARING</code> when it sends prepare requests, then to <code>COMMITTING</code> if every vote is YES, or to <code>ABORTING</code> if any vote is NO or a timeout (<code>&tau;</code>) fires. It ends in <code>TERMINATED</code> once every cohort has finished.</li>
+            <li><strong>Cohort:</strong> starts in <code>READY</code> and moves to <code>PREPARED</code> after it votes YES. From there it moves to <code>COMMITTED</code> when it receives a commit, or to <code>ABORTED</code> when it receives an abort. A cohort that votes NO goes straight to <code>ABORTED</code>.</li>
+          </ul>
+        </div>
 
         <h2 id="wal-disk-flushes">3. Write-Ahead Logging (WAL) &amp; Disk Flush Semantics</h2>
-        <p>In standard operating systems, executing <code>write()</code> on a file descriptor does not write bytes to physical storage media; it copies bytes into the OS page cache. If power is interrupted while bytes reside only in volatile RAM, data is permanently lost.</p>
+        <p>In standard operating systems, executing <code>write()</code> on a file descriptor (the OS handle for an open file) does not write bytes to physical storage media; it copies bytes into the OS page cache (a buffer in memory that the OS uses for file data). If power is interrupted while bytes reside only in volatile RAM, data is permanently lost.</p>
 
-        <p>Therefore, a production 2PC implementation must enforce explicit POSIX <code>fsync()</code> or <code>fdatasync()</code> calls at specific lifecycle checkpoints:</p>
+        <p>Therefore, a production 2PC implementation must enforce explicit POSIX <code>fsync()</code> or <code>fdatasync()</code> calls (POSIX is the standard set of Unix system calls; <code>fsync()</code> forces the file's data to disk and waits until the disk confirms) at specific lifecycle checkpoints:</p>
 
         <div class="table-wrapper">
           <table>
@@ -296,13 +312,13 @@
           <li><strong>Scenario 1: No WAL Record or only <code>INIT</code>:</strong> The cohort crashed before voting. It unlocks any transient memory structures and treats the transaction as aborted.</li>
           <li><strong>Scenario 2: Last Record is <code>COMMITTED</code>:</strong> Transaction was already completed before crash. Nothing to do.</li>
           <li><strong>Scenario 3: Last Record is <code>ABORTED</code>:</strong> Transaction was aborted. Nothing to do.</li>
-          <li><strong>Scenario 4: Last Record is <code>PREPARED</code>:</strong> <em>This is the in-doubt state.</em> The cohort re-acquires all exclusive row locks to prevent concurrent dirty reads, and sends an asynchronous inquiry RPC to the Coordinator: <code>INQUIRE_STATUS(TxID)</code>. If the Coordinator responds with <code>COMMITTED</code>, it applies redo logs. If it responds with <code>ABORTED</code>, it applies undo logs.</li>
+          <li><strong>Scenario 4: Last Record is <code>PREPARED</code>:</strong> <em>This is the in-doubt state.</em> The cohort re-acquires all exclusive row locks to prevent concurrent dirty reads (reading changes that another transaction has not committed), and sends an asynchronous inquiry RPC to the Coordinator: <code>INQUIRE_STATUS(TxID)</code>. If the Coordinator responds with <code>COMMITTED</code>, it applies redo logs. If it responds with <code>ABORTED</code>, it applies undo logs.</li>
         </ul>
 
         <h3 id="coordinator-recovery">Coordinator Recovery Rules</h3>
         <ul>
           <li><strong>Scenario 1: Last Record is <code>START_2PC</code> (No Decision):</strong> The Coordinator died during Phase 1. It writes <code>GLOBAL_ABORT</code> to disk and broadcasts abort to all registered cohorts.</li>
-          <li><strong>Scenario 2: Last Record is <code>GLOBAL_COMMIT</code> (No <code>END_2PC</code>):</strong> The transaction was committed, but the Coordinator died before collecting all ACKs. It re-broadcasts <code>GLOBAL_COMMIT</code> to all cohorts until all ACKs are collected, then flushes <code>END_2PC</code>.</li>
+          <li><strong>Scenario 2: Last Record is <code>GLOBAL_COMMIT</code> (No <code>END_2PC</code>):</strong> The transaction was committed, but the Coordinator died before collecting all ACKs. It re-broadcasts <code>GLOBAL_COMMIT</code> to all cohorts until all ACKs (acknowledgements) are collected, then flushes <code>END_2PC</code>.</li>
         </ul>
 
         <h2 id="production-code-walkthrough">5. Production Code Walkthrough: Robust 2PC in Python</h2>
@@ -439,7 +455,7 @@ class Coordinator:
             return False</code></pre>
 
         <h2 id="concurrency-deadlocks">6. Concurrency, Locks &amp; Deadlock Prevention</h2>
-        <p>In high-throughput architectures where multiple concurrent 2PC coordinators execute simultaneously across shared partitions, <strong>deadlocks</strong> are mathematically inevitable if lock acquisition order is not strictly enforced.</p>
+        <p>In high-throughput architectures where multiple concurrent 2PC coordinators execute simultaneously across shared partitions, <strong>deadlocks</strong> (two or more transactions each waiting for a lock the other holds) can occur whenever lock acquisition order is not enforced.</p>
 
         <p>Consider Transaction $T_1$ attempting to transfer funds from Account $A$ to Account $B$, while concurrent Transaction $T_2$ transfers funds from Account $B$ to Account $A$:</p>
         <ul>
@@ -452,8 +468,8 @@ class Coordinator:
         <ol>
           <li><strong>Global Canonical Resource Ordering:</strong> Enforce that all transactions must acquire locks in lexicographical order of their Primary Keys:
           $$\text{Lock Order: } \text{Key}_1 < \text{Key}_2 < \dots < \text{Key}_N$$
-          Because no transaction can request a lower-ordered key after acquiring a higher-ordered key, cycle formation in the Wait-For Graph is mathematically impossible.</li>
-          <li><strong>Wait-Die or Wound-Wait Deadlock Prevention:</strong> Assign each transaction a monotonically increasing timestamp. In <strong>Wound-Wait</strong>, an older transaction wounds (aborts) a younger transaction holding the desired lock, while a younger transaction is permitted to wait.</li>
+          Because no transaction can request a lower-ordered key after acquiring a higher-ordered key, a cycle cannot form in the Wait-For Graph. That graph has an edge from each waiting transaction to the transaction holding the lock it needs, and a cycle in it means a deadlock.</li>
+          <li><strong>Wait-Die or Wound-Wait Deadlock Prevention:</strong> Assign each transaction a monotonically increasing timestamp (a number that only goes up, so earlier transactions have smaller values). In <strong>Wound-Wait</strong>, an older transaction wounds (aborts) a younger transaction holding the desired lock, while a younger transaction is permitted to wait.</li>
         </ol>
 
         <h2 id="performance-bottlenecks">7. Performance Bottlenecks &amp; fsync Latency</h2>
@@ -462,18 +478,18 @@ class Coordinator:
         <div class="grid-2">
           <div class="card">
             <div class="card-title">Group Commit Optimization</div>
-            <p>Instead of executing an independent <code>fsync()</code> per transaction, production engines batch 50–200 concurrent prepare requests into a single continuous WAL disk write, amortizing the 2 ms rotational/flash sync latency across hundreds of QPS.</p>
+            <p>Instead of executing an independent <code>fsync()</code> per transaction, production engines batch 50–200 concurrent prepare requests into a single continuous WAL disk write, amortizing (spreading) the 2 ms rotational/flash sync latency across hundreds of QPS (queries per second).</p>
           </div>
           <div class="card">
             <div class="card-title">Pipelined 2PC</div>
-            <p>Phase 1 Prepare messages are bundled together with the original write RPC payload, eliminating one network round trip from the critical execution path.</p>
+            <p>Phase 1 Prepare messages are bundled together with the original write RPC payload, eliminating one network round trip (a request and its response) from the critical execution path.</p>
           </div>
         </div>
 
         <h2 id="engineering-takeaways">8. Key Engineering Takeaways</h2>
         <ol>
-          <li><strong>fsync is Non-Negotiable:</strong> A cohort that emits <code>VOTE_COMMIT</code> before disk flushing risks catastrophic atomicity violations if it crashes immediately following transmission.</li>
-          <li><strong>Idempotency in Phase 2 RPCs:</strong> Network retries mean a cohort can receive <code>GLOBAL_COMMIT</code> multiple times. Both <code>commit()</code> and <code>abort()</code> RPC endpoints must be strictly idempotent.</li>
+          <li><strong>fsync is Non-Negotiable:</strong> A cohort that emits <code>VOTE_COMMIT</code> before disk flushing risks serious atomicity violations (some cohorts committing while others do not) if it crashes immediately following transmission.</li>
+          <li><strong>Idempotency in Phase 2 RPCs:</strong> Network retries mean a cohort can receive <code>GLOBAL_COMMIT</code> multiple times. An operation is idempotent when running it again has the same effect as running it once. Both <code>commit()</code> and <code>abort()</code> RPC endpoints must be idempotent.</li>
           <li><strong>Always Implement an In-Doubt Recovery Loop:</strong> On restart, cohorts must never leave locks held permanently without querying the coordinator or cluster peers.</li>
           <li><strong>Group Commit Amortizes fsync Cost:</strong> Batching disk writes is mandatory to achieve throughput beyond 500 TPS on standard SSD hardware.</li>
         </ol>

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Airbnb Knowledge Graph: Semantic Search, Entity Resolution &amp; Graph Embeddings at Scale — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Airbnb's Knowledge Graph architecture: transforming unstructured listings into structured entity ontologies, Graph Neural Network (GNN) embeddings, entity resolution, and semantic search serving.">
+  <meta name="description" content="Technical explanation of Airbnb's Knowledge Graph architecture: transforming unstructured listings into structured entity ontologies, Graph Neural Network (GNN) embeddings, entity resolution, and semantic search serving.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -86,7 +86,7 @@
         <div class="note-box">
           <ul>
             <li>A user searches: <code>"cozy cabin near Lake Tahoe with hot tub and fast wifi"</code>.</li>
-            <li>In traditional inverted-index search (Elasticsearch/Lucene), this query requires exact keyword token matches against host descriptions. If a host writes <em>"rustic chalet near Emerald Bay with jacuzzi and 500Mbps fiber"</em>, the listing is excluded!</li>
+            <li>In traditional inverted-index search (Elasticsearch/Lucene), this query requires exact keyword token matches against host descriptions. An inverted index maps each word to the documents that contain it, so a document is found only when it contains the same words as the query. If a host writes <em>"rustic chalet near Emerald Bay with jacuzzi and 500Mbps fiber"</em>, the listing is missed.</li>
             <li><strong>The Core Objective:</strong> Build a structured graph of travel entities (Places, Listings, Amenities, Activities, Points of Interest) to interpret semantic meaning, synonyms, and geographical relationships rather than literal strings.</li>
           </ul>
         </div>
@@ -120,16 +120,25 @@
         <p>
           Nodes encompass diverse entity types: <code>Listing</code>, <code>Host</code>, <code>Neighborhood</code>, <code>PointOfInterest (POI)</code>, <code>Amenity</code>, and <code>Event</code>. Edges represent semantic predicates: <code>located_in</code>, <code>offers_amenity</code>, <code>near_poi</code>, <code>suitable_for</code>.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: graph terms used here</div>
+          <ul>
+            <li><strong>Node:</strong> one entity, such as a listing or a neighborhood.</li>
+            <li><strong>Edge:</strong> a link from one node to another, labelled with the relation it stands for (for example <code>located_in</code>). Directed means the link goes one way.</li>
+            <li><strong>Multigraph:</strong> two nodes can be joined by more than one edge, each with a different label.</li>
+            <li><strong>Ontology:</strong> the agreed list of entity types and relation names that the graph is allowed to contain.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="extraction-pipeline">
         <h2>3. Multi-Modal Entity Extraction Pipeline</h2>
         <p>
-          Populating the graph across millions of listings requires extracting structured relationships from unstructured, multilingual source data:
+          Populating the graph across millions of listings requires extracting structured relationships from unstructured, multilingual source data. Multi-modal means the pipeline reads more than one kind of input, here text and photos.
         </p>
         <ul>
-          <li><strong>Textual Named Entity Recognition (NER):</strong> Fine-tuned BERT/RoBERTa models parse listing titles, descriptions, and guest reviews, identifying implicit attributes (e.g. <em>"crib available"</em> ──► <code>offers_amenity:Crib</code>).</li>
-          <li><strong>Computer Vision Tagging:</strong> Multi-modal convolutional neural networks (ResNet / CLIP) scan listing photo galleries, verifying the presence of listed amenities (e.g. verifying swimming pool, dedicated workspace, or ocean view).</li>
+          <li><strong>Textual Named Entity Recognition (NER):</strong> NER is the task of finding spans of text that name a thing or an attribute. Fine-tuned BERT/RoBERTa models (pretrained language models that are further trained on labelled examples) parse listing titles, descriptions, and guest reviews, identifying implicit attributes (e.g. <em>"crib available"</em> ──► <code>offers_amenity:Crib</code>).</li>
+          <li><strong>Computer Vision Tagging:</strong> Multi-modal convolutional neural networks (ResNet / CLIP) scan listing photo galleries, verifying the presence of listed amenities (e.g. verifying swimming pool, dedicated workspace, or ocean view). ResNet is a standard image classifier. CLIP is a model that places images and text in one shared vector space, so a photo can be compared with a phrase such as "swimming pool".</li>
           <li><strong>External Knowledge Ingestion:</strong> Ingests geographical boundaries and landmark coordinates from Wikipedia, OpenStreetMap, and local tourism authorities.</li>
         </ul>
       </section>
@@ -142,9 +151,9 @@
         <div class="note-box">
           <h4>The Entity Resolution Algorithm:</h4>
           <ol>
-            <li><strong>Candidate Generation:</strong> Identifies potential duplicate entities using Jaro-Winkler string similarity and geographical distance bounds (&lt; 100 meters).</li>
-            <li><strong>Semantic Embedding Similarity:</strong> Evaluates cosine similarity of sentence embeddings generated by dense bi-encoders.</li>
-            <li><strong>Canonical Node Merging:</strong> If confidence score $S \ge 0.95$, entities are merged into a single canonical node, mapping alternate terms as alias properties.</li>
+            <li><strong>Candidate Generation:</strong> Identifies potential duplicate entities using Jaro-Winkler string similarity (a score from 0 to 1 that is high when two strings share most of their characters in a similar order, with extra weight for a shared prefix) and geographical distance bounds (&lt; 100 meters).</li>
+            <li><strong>Semantic Embedding Similarity:</strong> Evaluates cosine similarity (a score that is high when two vectors point in nearly the same direction) of sentence embeddings generated by dense bi-encoders. A bi-encoder turns each text into a fixed-length vector on its own, so the vectors can be compared cheaply.</li>
+            <li><strong>Canonical Node Merging:</strong> If confidence score $S \ge 0.95$, entities are merged into a single canonical node (the one node that stands for all the variants), mapping alternate terms as alias properties (extra names stored on that node).</li>
           </ol>
         </div>
       </section>
@@ -160,12 +169,21 @@
         <p>
           By aggregating structural features from neighboring nodes (e.g., listing neighbors in the same price tier, neighborhood amenities, and shared guest co-bookings), listings that offer similar vibes or travel experiences cluster closely in the vector space, enabling sub-millisecond approximate nearest neighbor (ANN) retrieval.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading the formula</div>
+          <ul>
+            <li>Each node starts with its own feature vector, <code>h_v^(0)</code>. Each round <em>k</em> (the layer number) updates it by combining its own previous vector with an aggregate of its neighbours' previous vectors.</li>
+            <li><strong>AGGREGATE</strong> combines the neighbours' vectors (for example by averaging them). <strong>CONCAT</strong> joins the node's own vector to that aggregate. <strong>W<sup>(k)</sup></strong> is a weight matrix learned during training, and <strong>σ</strong> is a non-linear activation function that lets the model learn patterns a straight-line rule could not.</li>
+            <li><strong>GraphSAGE</strong> (Stanford, 2017) and <strong>PinSage</strong> (Pinterest, 2018) are published GNN designs that use this idea on large graphs.</li>
+            <li><strong>Approximate nearest neighbour (ANN) search</strong> finds the vectors closest to a query vector quickly. It accepts a small chance of missing the exact closest one in return for speed.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="serving-architecture">
         <h2>6. Low-Latency Graph Serving Tier</h2>
         <p>
-          Real-time search queries cannot perform expensive multi-hop graph database scans across millions of edges. Airbnb decouples graph analytics from real-time serving:
+          Real-time search queries cannot perform expensive multi-hop graph database scans across millions of edges. A multi-hop query follows several edges in a row, for example from a listing to its neighborhood, then to a point of interest, then to other listings there. Airbnb decouples graph analytics from real-time serving, so the slow graph work happens ahead of time and the live queries only do fast lookups:
         </p>
 
         <div class="code-box">
@@ -185,6 +203,15 @@
                                     │ Ranked Results
                                     ▼
 [ Search Gateway: Delivers personalized, entity-enriched recommendations ]</div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms in the serving diagram</div>
+          <ul>
+            <li><strong>Forward index:</strong> a precomputed map from one entity to the entities it links to, so the answer is a single lookup rather than a graph walk.</li>
+            <li><strong>Hydrate:</strong> load the precomputed results into the online stores, replacing the old contents with the new nightly ones.</li>
+            <li><strong>HNSW (Hierarchical Navigable Small World):</strong> a common index structure for fast approximate nearest neighbour search over vectors. Milvus is an open-source vector database that uses such indexes.</li>
+          </ul>
+          <p>Airbnb's public engineering posts on its knowledge graph describe a relational database backing the graph, with periodic dumps to the offline data lake. They also describe a later move to a unified graph platform.</p>
+        </div>
       </section>
 
       <section id="comparative-matrix">

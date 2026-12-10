@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>How Slack Classifies Emails at Scale: The 10% Threshold Heuristic and Eventually Consistent Counter Healing — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Slack's email domain classification architecture: the 10% threshold heuristic, event-driven Kafka stream processing, atomic upserts, and resolving counter drift via relative delta reconciliation healers.">
+  <meta name="description" content="Technical explanation of Slack's email domain classification architecture: the 10% threshold heuristic, event-driven Kafka stream processing, atomic upserts, and resolving counter drift via relative delta reconciliation healers.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -101,10 +101,14 @@
         <p>This classification governs critical enterprise behavior:</p>
         <ul>
           <li><strong>Internal Domains:</strong> Permitted to auto-join workspace channels, discover organization directories, and invite teammates without explicit administrative approval.</li>
-          <li><strong>External Domains:</strong> Restricted to Single-Channel or Multi-Channel Guest roles, requiring explicit administrative sign-off to prevent unauthorized internal data exposure.</li>
+          <li><strong>External Domains:</strong> Restricted to Single-Channel or Multi-Channel Guest roles (guest accounts that can see only some channels), requiring explicit administrative sign-off to prevent unauthorized internal data exposure.</li>
         </ul>
 
-        <p>Calculating these domain ratios synchronously during user signups would lock user tables, degrade API latency, and create database bottlenecks across thousands of enterprise tenants.</p>
+        <p>Calculating these domain ratios synchronously during user signups (that is, while the signup request waits for the answer) would lock user tables, degrade API latency, and create database bottlenecks across thousands of enterprise tenants.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: admin rules come first</div>
+          <p>Slack's public engineering post on email classification (<a href="https://slack.engineering/email-classification" target="_blank" rel="noopener">slack.engineering/email-classification</a>) describes administrator settings as the first check. A domain that an admin has explicitly allowed or blocked is decided immediately. The ratio heuristic in the next section applies only when no admin rule matches.</p>
+        </div>
       </section>
 
       <section id="the-10-percent-heuristic">
@@ -113,20 +117,22 @@
 
         $$\text{IsInternal}(d, w) \iff \frac{C_{\text{domain}}(d, w)}{N_{\text{total}}(w)} \ge 0.10$$
 
+        <p>In plain words: count the members whose email uses the domain, divide that by the count of all members, and treat the domain as internal if the share is at least 10% (0.10).</p>
+
         <p>Where:</p>
         <ul>
-          <li>$C_{\text{domain}}(d, w)$ is the count of active enterprise members in workspace $w$ with email suffix $d$.</li>
+          <li>$C_{\text{domain}}(d, w)$ is the count of active enterprise members in workspace $w$ with email suffix $d$. The email suffix is the part after the @ sign, such as <code>acme.com</code>.</li>
           <li>$N_{\text{total}}(w)$ is the total count of active provisioned members in workspace $w$.</li>
         </ul>
 
         <div class="note-box">
-          <strong>The Engineering Trade-off:</strong> Computing $C_{\text{domain}}$ and $N_{\text{total}}$ on-the-fly via <code>SELECT COUNT(*) GROUP BY SUBSTRING_INDEX(email, '@', -1)</code> takes hundreds of milliseconds on large enterprise workspaces (100k+ employees). Slack maintains pre-aggregated counter tables updated asynchronously via event streams.
+          <strong>The Engineering Trade-off:</strong> Computing $C_{\text{domain}}$ and $N_{\text{total}}$ on-the-fly via <code>SELECT COUNT(*) GROUP BY SUBSTRING_INDEX(email, '@', -1)</code> takes hundreds of milliseconds on large enterprise workspaces (100k+ employees). This query counts rows for each domain, where <code>SUBSTRING_INDEX(email, '@', -1)</code> extracts the text after the @ sign. Slack maintains pre-aggregated counter tables, meaning the totals are stored in advance so a read is a simple lookup. The tables are updated in the background from an event stream, which is an ordered log of changes that workers read and process.
         </div>
       </section>
 
       <section id="event-driven-architecture">
         <h2>3. Event-Driven Architecture with Kafka</h2>
-        <p>Instead of calculating counts synchronously on the HTTP request-response path, Slack delegates all membership mutations to <strong>Apache Kafka</strong>:</p>
+        <p>Instead of calculating counts synchronously on the HTTP request-response path, Slack delegates all membership mutations to <strong>Apache Kafka</strong>. Kafka is a system that stores events in ordered topics (named streams), so background workers can read them later at their own pace:</p>
 
         <div class="mermaid">
 flowchart TD
@@ -152,7 +158,7 @@ flowchart TD
 
       <section id="atomic-upserts-role-transitions">
         <h2>4. Atomic Upserts &amp; Role Transitions</h2>
-        <p>Consumers process Kafka events and update the <code>domains</code> counter table. To avoid race conditions and expensive read-before-write checks, Slack uses <strong>Atomic Upserts</strong>:</p>
+        <p>Consumers process Kafka events and update the <code>domains</code> counter table. A race condition is a bug in which the result depends on which of two operations finishes first. A read-before-write check reads the current value, then writes a new one, which leaves a gap for another worker to interfere. To avoid both problems, Slack uses <strong>Atomic Upserts</strong>. An upsert inserts a row if it does not exist and updates it if it does (<code>ON DUPLICATE KEY UPDATE</code> in MySQL). "Atomic" means the database applies the whole statement as one indivisible step:</p>
 
         <div class="code-wrapper">
           <div class="code-header">
@@ -174,15 +180,15 @@ SET member_count = member_count + 1,
 WHERE workspace_id = :workspace_id AND domain = :domain;
 </code></pre>
 
-        <p>Because the database executes integer increments atomically, multiple concurrent workers can process events for the same workspace without lost updates.</p>
+        <p>Because the database applies each integer increment as one indivisible step, multiple concurrent workers can process events for the same workspace without lost updates. Without that guarantee, two workers could both read the same old value, add one, and write back the same result, losing one of the updates.</p>
       </section>
 
       <section id="counter-drift-dilemma">
         <h2>5. The Counter Drift Dilemma Under At-Least-Once Delivery</h2>
-        <p>A fundamental law of distributed message queues is that Kafka guarantees <strong>At-Least-Once Delivery</strong>, not exactly-once delivery across failure boundaries:</p>
+        <p>By default, Kafka gives consumers <strong>at-least-once delivery</strong>: each event arrives one or more times, and may arrive more than once after a failure. Exactly-once processing is possible inside Kafka, for example in Kafka-to-Kafka pipelines that use transactions. A write to an external database such as MySQL is outside that guarantee, so the same event can take effect twice:</p>
 
         <ul>
-          <li><strong>The Duplicate Delivery Scenario:</strong> A consumer reads a <code>user_created</code> event, executes <code>member_count = member_count + 1</code> in MySQL, but experiences a network timeout before committing its consumer offset back to Kafka.</li>
+          <li><strong>The Duplicate Delivery Scenario:</strong> A consumer reads a <code>user_created</code> event, executes <code>member_count = member_count + 1</code> in MySQL, but experiences a network timeout before committing its consumer offset back to Kafka. The offset is the consumer's saved position in the topic. Committing it tells Kafka the event is done.</li>
           <li><strong>The Drift:</strong> Kafka re-delivers the event to a second consumer, which executes <code>member_count = member_count + 1</code> a second time. A single user has now incremented the counter by $+2$.</li>
           <li><strong>Counter Drift:</strong> Over months of operations, dropped messages, re-deliveries, and network partitions cause the stored counters in <code>workspace_domains</code> to drift away from physical ground truth.</li>
         </ul>
@@ -197,7 +203,7 @@ WHERE workspace_id = :workspace_id AND domain = :domain;
         <div class="callout">
           <code>Naive Overwrite: UPDATE workspace_domains SET member_count = :ground_truth WHERE domain = :domain</code>
         </div>
-        <p>This introduces a severe <strong>concurrency race condition</strong>: if a genuine user creates an account while the healer is executing, the naive overwrite stomps over the valid $+1$ increment, creating fresh data corruption!</p>
+        <p>This introduces a severe <strong>concurrency race condition</strong>. If a genuine user creates an account while the healer is running, the naive overwrite replaces the stored value and erases the valid $+1$ increment, which corrupts the data.</p>
 
         <h3>Slack's Innovation: Relative Delta Adjustments</h3>
         <ol>
@@ -210,7 +216,14 @@ WHERE workspace_id = :workspace_id AND domain = :domain;
           </li>
         </ol>
 
-        <p>Because the adjustment is relative ($\pm \Delta$), live concurrent increments execute seamlessly alongside the healer, allowing the system to converge gracefully to exact consistency.</p>
+        <p>Because the adjustment is relative ($\pm \Delta$), live concurrent increments run alongside the healer without being erased. Each healing run moves the stored count closer to the true count, so the system converges to exact consistency.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: eventual consistency and snapshots</div>
+          <ul>
+            <li><strong>Eventual consistency:</strong> the stored counts may be briefly wrong after an update, but they agree with the true counts once events stop arriving and the healer has run.</li>
+            <li><strong>Snapshot timestamp:</strong> a fixed point in time (<code>T_snapshot</code>). The healer counts only the rows created at or before that time, so rows added while it runs do not confuse the comparison. Those newer rows are covered by the normal event stream.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="production-implementation">
@@ -282,7 +295,7 @@ class SlackDomainHealer:
         <div class="note-box">
           <ul>
             <li><strong>Embrace Eventual Consistency for Scale:</strong> Moving domain classification out of the synchronous signup request path keeps customer latency under 20ms while isolating database writes.</li>
-            <li><strong>Atomic Upserts Simplify Ingestion:</strong> Database-level atomic increments eliminate race conditions without requiring distributed distributed locks.</li>
+            <li><strong>Atomic Upserts Simplify Ingestion:</strong> Database-level atomic increments avoid many race conditions without requiring distributed locks (mechanisms that make other workers wait for a turn).</li>
             <li><strong>Never Use Absolute Overwrites for Reconciliation:</strong> Absolute overwrites destroy concurrent in-flight mutations. Always apply relative delta adjustments ($\pm \Delta$) to heal drift.</li>
             <li><strong>Decouple Healers from Live Pipelines:</strong> Running lightweight background snapshot audits provides a safety net that catches message duplication without impacting high-throughput stream processing.</li>
           </ul>

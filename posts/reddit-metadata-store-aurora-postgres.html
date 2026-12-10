@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Designing Reddit's Unified Media Metadata Store: 100k RPS at 17ms p99 Latency — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Reddit's media metadata store architecture: consolidating disparate Cassandra and DynamoDB silos into AWS Aurora PostgreSQL, PgBouncer pooling, cache-less 100k RPS serving, and sub-17ms p99 latency.">
+  <meta name="description" content="Technical explanation of Reddit's media metadata store architecture: consolidating disparate Cassandra and DynamoDB silos into AWS Aurora PostgreSQL, PgBouncer pooling, cache-less 100k RPS serving, and sub-17ms p99 latency.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -96,7 +96,7 @@
 
       <section id="the-fragmented-media-problem">
         <h2>1. The Fragmented Media Metadata Problem</h2>
-        <p>Reddit serves tens of billions of media impressions daily—images, short videos, animated GIFs, audio tracks, and previews. Behind every post card rendered in the mobile feed or desktop browser lies a complex web of media metadata: video bitrate ladders (HLS/DASH manifests), progressive thumbnail resolutions, encoding codecs, aspect ratios, and media processing states.</p>
+        <p>Reddit serves tens of billions of media impressions daily—images, short videos, animated GIFs, audio tracks, and previews. Behind every post card rendered in the mobile feed or desktop browser lies a complex web of media metadata: video bitrate ladders (the set of versions of a video at different quality levels), HLS/DASH manifests (playlist files, from HTTP Live Streaming and Dynamic Adaptive Streaming over HTTP, that let a player switch quality as the network changes), progressive thumbnail resolutions, encoding codecs, aspect ratios, and media processing states.</p>
 
         <p>Historically, Reddit's media metadata was fractured across disparate legacy databases:</p>
         <ul>
@@ -105,25 +105,29 @@
           <li><strong>Postgres Monolith (Thing2):</strong> Maintained legacy post-to-media associations.</li>
         </ul>
 
-        <p>This architectural fragmentation created severe operational penalties: multi-database distributed transactions were impossible, media metadata queries required multi-hop scatter-gather fan-outs, and cross-datastore consistency bugs plagued mobile client rendering.</p>
+        <p>This architectural fragmentation created severe operational penalties: multi-database distributed transactions were impossible, media metadata queries required multi-hop scatter-gather fan-outs (sending a query to several databases in turn, then combining the answers), and cross-datastore consistency bugs plagued mobile client rendering.</p>
       </section>
 
       <section id="why-no-read-through-cache">
         <h2>2. The Radical Decision: No Read-Through Cache</h2>
-        <p>When engineering a system to serve <strong>100,000 requests per second (RPS)</strong> at a strict <strong>p99 latency of 17 milliseconds</strong>, standard engineering orthodoxy dictates placing an in-memory caching tier (e.g., Redis or Memcached) in front of the database.</p>
+        <p>When engineering a system to serve <strong>100,000 requests per second (RPS)</strong> at a strict <strong>p99 latency of 17 milliseconds</strong> (99% of requests finish within that time), common practice is to place an in-memory caching tier (e.g., Redis or Memcached) in front of the database.</p>
 
-        <p>Reddit's engineering team deliberately rejected an external read-through cache:</p>
+        <p>A read-through cache is a cache that the application asks first. On a miss it loads the row from the database and stores it for next time. Reddit's engineering team deliberately rejected an external read-through cache:</p>
 
         <div class="note-box">
           <strong>The Cost of Distributed Caches at Hyperscale:</strong>
           <ul>
-            <li><strong>Cache Invalidation Bugs:</strong> Media undergoes continuous asynchronous updates (transcoding completes, thumbnails finish, moderation flags trigger). Keeping Redis synchronized across asynchronous workers introduces race conditions and cache poisoning.</li>
-            <li><strong>Thundering Herd / Cache Stampedes:</strong> When a viral post hits the Reddit front page (r/all), cache eviction or TTL expiration causes thousands of concurrent requests to hammer the backing database simultaneously.</li>
+            <li><strong>Cache Invalidation Bugs:</strong> Media undergoes continuous asynchronous updates (transcoding completes, thumbnails finish, moderation flags trigger). Keeping Redis synchronized across asynchronous workers introduces race conditions (wrong results depending on which update lands first) and cache poisoning (a stale or wrong value stored in the cache and served to many users).</li>
+            <li><strong>Thundering Herd / Cache Stampedes:</strong> When a viral post hits the Reddit front page (r/all), cache eviction or TTL expiration (a time-to-live limit after which an entry is removed) causes thousands of concurrent requests to miss the cache and hit the backing database at the same moment.</li>
             <li><strong>Infrastructure Cost:</strong> Maintaining a multi-terabyte Redis cluster with replication and cross-AZ durability introduces immense capital and operational overhead.</li>
           </ul>
         </div>
 
-        <p>Reddit committed to serving all <strong>100k RPS directly from the database tier</strong>, relying on AWS Aurora PostgreSQL with aggressive connection pooling and optimized B-Tree index structures.</p>
+        <p>Reddit committed to serving all <strong>100k RPS directly from the database tier</strong>, relying on AWS Aurora PostgreSQL with aggressive connection pooling and optimized B-Tree index structures. A B-Tree is a sorted, multi-level index that finds a row by walking down a few levels rather than scanning the table.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: what public write-ups say</div>
+          <p>Secondary write-ups of Reddit's post, such as InfoQ's March 2024 article (<a href="https://www.infoq.com/news/2024/03/reddit-metadata-s3-postgres/" target="_blank" rel="noopener">infoq.com/news/2024/03/reddit-metadata-s3-postgres</a>), describe the store as using JSONB columns (PostgreSQL's binary JSON type) and report a p99 of 17 ms reached without a read-through cache. Those summaries give a p50 of 2.6 ms, which differs from the telemetry table in section 7.</p>
+        </div>
       </section>
 
       <section id="aurora-postgres-architecture">
@@ -165,12 +169,13 @@ flowchart TD
   Replica3 -.-> StorageEngine
         </div>
 
-        <p>Aurora decouples compute from storage. Unlike standard PostgreSQL which writes full dirty 8KB pages to disk, Aurora writes only <strong>redo log records</strong> across 6 storage nodes spread across 3 Availability Zones (4/6 write quorum). Aurora read replicas do not perform local page writes; they stream log updates directly from storage, maintaining hot in-memory buffer caches with sub-10ms replica lag.</p>
+        <p>Aurora separates compute (the database instances that run queries) from storage (a shared fleet of storage nodes). Standard PostgreSQL writes full 8 KB pages to disk. A page is a fixed-size block of table data, and a page is "dirty" when it has changed in memory but not yet been written out. Aurora instead writes only <strong>redo log records</strong>, which describe each change, to 6 storage nodes spread across 3 Availability Zones (separate data centers within one region). A write counts as durable once 4 of the 6 copies confirm it. This is the 4/6 write quorum.</p>
+        <p>Aurora read replicas do not write pages locally. They receive log updates from storage and keep hot data in their in-memory buffer caches, with sub-10ms replica lag (the delay before a replica shows a new write).</p>
       </section>
 
       <section id="pgbouncer-connection-pooling">
         <h2>4. PgBouncer Architecture &amp; Connection Multiplexing</h2>
-        <p>Standard PostgreSQL employs a process-per-connection model. A fleet of 5,000 application worker processes trying to hold persistent TCP connections to PostgreSQL triggers severe memory bloat (each backend connection consumes 5–10MB RAM) and catastrophic CPU context switching.</p>
+        <p>Standard PostgreSQL uses a process-per-connection model: each client connection gets its own operating-system process (called a backend). A fleet of 5,000 application worker processes holding persistent TCP connections to PostgreSQL causes severe memory bloat (each backend connection consumes 5–10MB RAM) and heavy CPU context switching, where the CPU keeps stopping one process to run another.</p>
 
         <p>Reddit deployed <strong>PgBouncer</strong> configured in <strong>Transaction Pooling Mode</strong>:</p>
 
@@ -187,12 +192,12 @@ server_idle_timeout = 60
 query_timeout = 50ms
 </code></pre>
 
-        <p>In transaction pooling mode, a server database connection is assigned to a client <strong>only for the duration of a single transaction or query</strong>. Once the query completes, the connection is instantly recycled to the pool. This allows 30,000+ incoming client connections to be multiplexed across just 120 server backends per Aurora instance, completely eliminating backend connection thrashing.</p>
+        <p>In transaction pooling mode, a server database connection is assigned to a client <strong>only for the duration of a single transaction or query</strong>. Once the query completes, the connection is instantly recycled to the pool. This allows 30,000+ incoming client connections to be multiplexed (shared) across just 120 server backends per Aurora instance, which largely avoids repeated connection setup and teardown. PgBouncer is a lightweight connection pooler that sits between the application and the database.</p>
       </section>
 
       <section id="schema-partitioning-indexing">
         <h2>5. Relational Schema &amp; Partition Pruning</h2>
-        <p>To ensure index lookups execute strictly in memory ($O(\log N)$ B-Tree seeks), Reddit designed a unified relational schema partitioned by media asset type and creation epoch:</p>
+        <p>To keep index lookups in memory and fast ($O(\log N)$ B-Tree seeks, meaning the number of steps grows with the logarithm of the row count rather than with the row count itself), Reddit designed a unified relational schema partitioned by creation time. Partition pruning means the database skips every partition that cannot contain the requested rows:</p>
 
         <div class="code-wrapper">
           <div class="code-header">
@@ -218,12 +223,12 @@ CREATE INDEX idx_media_post_status ON media_assets (post_id, status)
 INCLUDE (variants, width, height);
 </code></pre>
 
-        <p>Using <code>INCLUDE</code> columns in the B-Tree index enables <strong>Index-Only Scans</strong>. Aurora retrieves the required video streams and thumbnails directly from the index leaf page in RAM without issuing a second heap page seek, dropping lookup latency to <strong>under 1.5 milliseconds per row</strong>.</p>
+        <p>Using <code>INCLUDE</code> columns in the B-Tree index enables <strong>Index-Only Scans</strong>. The index stores the extra columns alongside the key, so the query can be answered from the index alone. A leaf page is the bottom-level block of an index, and the heap is the table's main row storage. Aurora retrieves the required video streams and thumbnails directly from the index leaf page in RAM without a second seek into the heap, dropping lookup latency to <strong>under 1.5 milliseconds per row</strong>.</p>
       </section>
 
       <section id="cdc-event-streaming">
         <h2>6. Zero-Downtime Migration &amp; Kafka CDC Pipeline</h2>
-        <p>Migrating billions of records from legacy Cassandra and DynamoDB databases to Aurora without downtime required a dual-write and asynchronous reconciliation architecture:</p>
+        <p>Migrating billions of records from legacy Cassandra and DynamoDB databases to Aurora without downtime required a dual-write and asynchronous reconciliation architecture. A dual write sends each new record to both the old and the new store. Reconciliation compares the two stores later and repairs any differences:</p>
 
         <div class="mermaid">
 flowchart TB
@@ -240,7 +245,7 @@ flowchart TB
   end
         </div>
 
-        <p>During the 6-month migration window, shadow validation workers continuously compared primary read traffic between Cassandra and Aurora. Once read parity reached 100% and error rates were verified at zero, the read path was switched atomically via dynamic feature flags.</p>
+        <p>During the 6-month migration window, shadow validation workers continuously compared primary read traffic between Cassandra and Aurora. A shadow check runs the same read against the new store and compares the answers, without serving the new answer to users. Once read parity (the new store returning the same results as the old one) reached 100% and error rates were verified at zero, the read path was switched atomically via dynamic feature flags (runtime switches that change which code path is used without a redeploy).</p>
       </section>
 
       <section id="empirical-benchmarks">
@@ -277,6 +282,10 @@ flowchart TB
             </tbody>
           </table>
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading the percentiles</div>
+          <p>A p50 (median) latency means half of the requests were faster than this value. A p95 means 95% were faster, and a p99 means 99% were faster. The higher percentiles show how the slowest requests behave, which is what users notice most when a system is under load.</p>
+        </div>
       </section>
 
       <section id="architectural-takeaways">
@@ -285,7 +294,7 @@ flowchart TB
           <ul>
             <li><strong>Caches Aren't Always Mandatory:</strong> When data is read-heavy and heavily mutated, eliminating the caching layer removes cache invalidation bugs and thundering herds, provided the database is properly tuned.</li>
             <li><strong>Transaction Pooling Unlocks Relational Scale:</strong> Multiplexing 30,000 client connections into 120 Aurora server backends using PgBouncer prevents PostgreSQL process thrashing.</li>
-            <li><strong>Covering Indexes Avoid Heap Seeks:</strong> Index-Only Scans with <code>INCLUDE</code> clauses allow PostgreSQL to serve high-concurrency metadata lookups strictly from RAM.</li>
+            <li><strong>Covering Indexes Avoid Heap Seeks:</strong> Index-Only Scans with <code>INCLUDE</code> clauses allow PostgreSQL to serve high-concurrency metadata lookups from memory.</li>
             <li><strong>Aurora Decouples Replication Contention:</strong> Log-based replication allows read replicas to scale query throughput linearly without the write replication overhead of traditional engines.</li>
           </ul>
         </div>

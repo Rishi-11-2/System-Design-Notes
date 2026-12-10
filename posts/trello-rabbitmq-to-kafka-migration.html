@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Why and How Trello Moved from RabbitMQ to Kafka for WebSocket Real-Time Updates — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Trello's real-time messaging architecture: why Trello migrated from a 15-node RabbitMQ cluster to Apache Kafka for WebSocket updates, cutting costs 5x, eliminating split-brain outages, and doubling CPU efficiency.">
+  <meta name="description" content="Technical explanation of Trello's real-time messaging architecture: why Trello migrated from a 15-node RabbitMQ cluster to Apache Kafka for WebSocket updates, cutting costs 5x, eliminating split-brain outages, and doubling CPU efficiency.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -93,16 +93,20 @@
           Trello is one of the world's most popular visual project management platforms. At the core of Trello's user experience is <strong>instantaneous multiplayer synchronization</strong>: when a teammate drags a card across columns, attaches a label, or checks off a task, every other user viewing that board must see the UI update instantly without refreshing the browser.
         </p>
         <p>
-          To maintain real-time bidirectional communication, Trello manages millions of concurrent persistent <strong>WebSocket connections</strong> distributed across dozens of frontend socket servers.
+          To maintain real-time bidirectional communication, Trello manages millions of concurrent persistent <strong>WebSocket connections</strong> distributed across dozens of frontend socket servers. A WebSocket is a connection that stays open in both directions, so the server can push an update to the browser as soon as it happens, without the browser asking first.
         </p>
         <p>
           The underlying messaging backbone has evolved over three distinct architectural eras:
         </p>
         <ol>
           <li><strong>Era 1 (Redis Pub/Sub):</strong> Simple in-memory pub/sub; quickly hit memory limits and lacked persistence.</li>
-          <li><strong>Era 2 (RabbitMQ Clusters):</strong> Enterprise AMQP message broker cluster utilizing transient queues and exchange routing.</li>
+          <li><strong>Era 2 (RabbitMQ Clusters):</strong> Enterprise AMQP (Advanced Message Queuing Protocol) message broker cluster utilizing transient queues and exchange routing. An exchange receives a message and copies it to the queues bound to it.</li>
           <li><strong>Era 3 (Apache Kafka):</strong> Distributed, immutable partitioned commit log feeding dedicated Socket Master consumers.</li>
         </ol>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: message broker or commit log</div>
+          <p>A traditional message broker such as RabbitMQ keeps a queue of messages and deletes each one once a consumer has handled it. A commit log such as Kafka appends every event to a file-like sequence that is kept for a set time. Each consumer remembers its own position (its offset) in that sequence. A partition is one ordered slice of a topic, and a topic is a named stream of events.</p>
+        </div>
       </section>
 
       <section id="rabbitmq-architecture">
@@ -112,8 +116,8 @@
         </p>
         <ul>
           <li><strong>Inbound Cluster:</strong> Ingested user action events from web servers and API endpoints.</li>
-          <li><strong>The Shovel Plugin:</strong> Mirrored and forwarded messages between the inbound and outbound clusters.</li>
-          <li><strong>Outbound Cluster:</strong> Fanned out events to transient, ephemeral queues bound to specific WebSocket worker instances.</li>
+          <li><strong>The Shovel Plugin:</strong> A RabbitMQ plugin that copies messages from one broker cluster to another and forwards them between the inbound and outbound clusters.</li>
+          <li><strong>Outbound Cluster:</strong> Fanned out events (sent a copy to each of several queues) to transient, ephemeral queues bound to specific WebSocket worker instances.</li>
         </ul>
 
         <div class="mermaid-box">
@@ -143,12 +147,12 @@ flowchart TD
       <section id="rabbitmq-pain-points">
         <h2>3. The Three Pain Points: Split-Brain, Queues &amp; GC</h2>
         <p>
-          While RabbitMQ worked well at moderate scale, operating it under millions of active WebSocket sessions exposed three catastrophic failure modes:
+          While RabbitMQ worked well at moderate scale, operating it under millions of active WebSocket sessions exposed three serious failure modes:
         </p>
 
-        <h3>1. The Split-Brain Catastrophe</h3>
+        <h3>1. The Split-Brain Failure</h3>
         <p>
-          RabbitMQ relies on Erlang Mnesia distributed clustering. During transient cloud network partitions, the 15-node cluster would partition into separate sub-clusters. In a split-brain state, queues diverged, metadata became inconsistent, and the cluster could not automatically reconcile. Recovering required <strong>full manual cluster restarts</strong>, dropping all real-time events and degrading board synchronization across millions of users.
+          RabbitMQ relies on Erlang Mnesia distributed clustering. Mnesia is the database built into the Erlang runtime, and RabbitMQ uses it to store cluster metadata such as queue definitions. During transient cloud network partitions (periods when some nodes cannot reach others), the 15-node cluster would split into separate sub-clusters. Split-brain is the state in which each sub-cluster believes it is the valid one. Here, queues diverged, metadata became inconsistent, and the cluster could not automatically reconcile. Recovering required <strong>full manual cluster restarts</strong>, dropping all real-time events and degrading board synchronization across millions of users.
         </p>
 
         <h3>2. Ephemeral Queue Churn &amp; Erlang GC Pressure</h3>
@@ -156,12 +160,12 @@ flowchart TD
           Because WebSocket clients constantly connect, disconnect, and roam across Wi-Fi/mobile networks, Trello's architecture continually created and destroyed thousands of transient queues per minute:
         </p>
         <div class="note-box alert alert-warning">
-          <strong>The Erlang Process Table Bottleneck:</strong> In RabbitMQ, each queue is an Erlang process backed by internal Mnesia table entries. Constantly spinning up and tearing down thousands of ephemeral queues created massive garbage collection churn, memory fragmentation, and periodic CPU latency freezes.
+          <strong>The Erlang Process Table Bottleneck:</strong> In RabbitMQ, each queue is an Erlang process backed by internal Mnesia table entries. Constantly spinning up and tearing down thousands of ephemeral queues created heavy garbage collection work. Garbage collection (GC) is the runtime's process of finding and freeing memory that is no longer used. The result was memory fragmentation (free memory split into pieces too small to reuse well) and periodic CPU latency freezes.
         </div>
 
         <h3>3. Fan-out Binding Explosion</h3>
         <p>
-          When a card update occurred on a board with 50 active collaborators, RabbitMQ's exchange had to evaluate routing keys and copy the message into 50 distinct queue buffers in memory, ballooning memory usage and broker load.
+          Fan-out means one event is delivered to many receivers. When a card update occurred on a board with 50 active collaborators, RabbitMQ's exchange had to evaluate routing keys (the labels that decide which queue a message goes to) and copy the message into 50 distinct queue buffers in memory, ballooning memory usage and broker load.
         </p>
       </section>
 
@@ -198,7 +202,7 @@ flowchart TD
         <h3>The Socket Master Mechanics:</h3>
         <ul>
           <li><strong>Decoupled Ingestion:</strong> Board mutations are published into a persistent, partitioned Kafka topic (<code>board-updates</code>). Kafka doesn't know or care about individual WebSocket connections.</li>
-          <li><strong>The Socket Master Pool:</strong> A lean pool of stateless workers consumes from Kafka in parallel batches.</li>
+          <li><strong>The Socket Master Pool:</strong> A lean pool of stateless workers consumes from Kafka in parallel batches. Stateless means a worker keeps no data that another worker would need, so any worker can be replaced at any time. A consumer group is a set of workers that share a topic, with each partition read by one worker in the group.</li>
           <li><strong>Direct Targeted Forwarding:</strong> The Socket Master inspects an in-memory routing table mapping active user IDs to specific WebSocket server hosts. Instead of broadcasting to all nodes, it forwards the event directly over a persistent TCP/HTTP loop to the exact server holding the user's socket.</li>
         </ul>
       </section>
@@ -236,7 +240,7 @@ flowchart TD
             <tr>
               <td><strong>Cluster Consensus</strong></td>
               <td>Erlang Mnesia; vulnerable to split-brain network partitions.</td>
-              <td>Raft / KRaft (formerly ZooKeeper); strict quorum consensus, split-brain immune.</td>
+              <td>Raft / KRaft (Kafka's built-in Raft mode, which replaced the earlier ZooKeeper dependency). Raft is a consensus algorithm in which a majority (quorum) of nodes must agree on the leader, so two competing leaders cannot both be accepted.</td>
             </tr>
           </tbody>
         </table>
@@ -284,6 +288,14 @@ flowchart TD
             </tr>
           </tbody>
         </table>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms in the table</div>
+          <ul>
+            <li><strong>Page cache:</strong> the part of operating-system memory that holds recently read or written file data. Kafka relies on it, so recent events are often served from memory without touching the disk.</li>
+            <li><strong>Zero-copy:</strong> a way to send data from disk to a network socket without copying it through the application's own memory. This uses less CPU and memory.</li>
+          </ul>
+          <p>The original write-up is Atlassian's engineering post <em>Why we chose Kafka for the Trello socket architecture</em> (<a href="https://www.atlassian.com/engineering/why-we-chose-kafka" target="_blank" rel="noopener">atlassian.com/engineering/why-we-chose-kafka</a>). The figures in this section are as stated in this article and should be checked against that post.</p>
+        </div>
       </section>
 
       <section id="engineering-verdict">

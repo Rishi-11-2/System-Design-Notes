@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Backend for Frontend (BFF) Pattern in Microservices — System Design Notes</title>
-  <meta name="description" content="Deep architectural dive into the Backend for Frontend (BFF) pattern: solving multi-client UI discrepancies, eliminating generic API gateway bottlenecks, optimizing mobile payload sizes, and squad team autonomy.">
+  <meta name="description" content="Architecture explanation of the Backend for Frontend (BFF) pattern: solving multi-client UI discrepancies, eliminating generic API gateway bottlenecks, optimizing mobile payload sizes, and squad team autonomy.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -96,7 +96,7 @@
         <div class="callout warning">
           <div class="callout-title">The "One Size Fits None" Dilemma</div>
           <p>
-            When a single generic backend API attempts to serve all client types, mobile devices suffer from massive over-fetching (wasting cellular data and battery life) or are forced into chatty multi-request waterfalls that crush user experience.
+            When a single generic backend API attempts to serve all client types, mobile devices suffer from massive over-fetching (receiving more data than the screen needs, which wastes cellular data and battery life) or are forced into chatty multi-request waterfalls (many small requests, each waiting for the previous one) that crush user experience.
           </p>
         </div>
       </section>
@@ -104,7 +104,7 @@
       <section id="generic-gateway-bottleneck">
         <h2>2. The Generic API Gateway Bottleneck</h2>
         <p>
-          Before BFF, organizations built a single monolithic "One-Size-Fits-All" API Gateway. Over time, this gateway becomes an organizational nightmare:
+          Before BFF, organizations built a single monolithic "One-Size-Fits-All" API Gateway. An API gateway is the one entry point that receives every client request and routes it to the right backend service. Over time, this gateway becomes an organizational nightmare:
         </p>
 
         <div class="diagram-wrapper">
@@ -168,6 +168,13 @@
         <p>
           Instead of frontend clients calling downstream domain microservices directly, each client communicates exclusively with its own BFF. The BFF acts as a client-tailored translation and aggregation layer.
         </p>
+        <p>A single screen often needs data from several domain services, such as orders, shipping and recommendations. A typical request with a BFF works like this:</p>
+        <ol>
+          <li>The client makes one call to its own BFF.</li>
+          <li>The BFF calls the domain services it needs, often in parallel.</li>
+          <li>The BFF combines the results and removes the fields this client does not use, so the response has the shape that client needs.</li>
+          <li>The client receives one response and does not need to know which services produced it.</li>
+        </ol>
       </section>
 
       <section id="mobile-vs-desktop-optimization">
@@ -217,6 +224,10 @@
         <p>
           If the iOS team needs to alter a response schema, add caching, or reorder UI elements, they deploy their own BFF service directly without requesting backend team tickets.
         </p>
+        <div class="callout note">
+          <div class="callout-title">Added context: Conway's law</div>
+          <p>Conway's law says that a system tends to copy the communication structure of the organization that builds it. Giving each frontend team its own BFF makes the code boundaries match the team boundaries, so each team can release without waiting for a shared gateway release.</p>
+        </div>
       </section>
 
       <section id="operational-tradeoffs-and-pitfalls">
@@ -233,7 +244,7 @@
             <tr>
               <td><strong>Code Duplication</strong></td>
               <td>Common authentication, logging, and token validation duplicated across BFFs.</td>
-              <td>Extract cross-cutting concerns into a shared Node.js/Go library chassis.</td>
+              <td>Extract cross-cutting concerns (features that every service needs, such as logging) into a shared Node.js/Go library chassis, a common base library that each BFF builds on.</td>
             </tr>
             <tr>
               <td><strong>Business Logic Leakage</strong></td>
@@ -253,9 +264,9 @@
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
           <li><strong>Frontend Team On-Call:</strong> The team building the UI must be on-call for their respective BFF service.</li>
-          <li><strong>Zero Business Invariants in BFF:</strong> Forbid mutating domain rules inside the BFF; keep it strictly as an aggregation/view-adapter layer.</li>
-          <li><strong>Downstream gRPC Communication:</strong> BFFs should communicate with backend microservices over multiplexed gRPC for sub-millisecond fan-out.</li>
-          <li><strong>Edge CDN Caching:</strong> Front Web BFFs with Cloudflare/Fastly to cache static aggregations.</li>
+          <li><strong>Zero Business Invariants in BFF:</strong> Forbid mutating domain rules inside the BFF. An invariant is a rule that must always hold, such as how a price is calculated. Keep the BFF as an aggregation/view-adapter layer only.</li>
+          <li><strong>Downstream gRPC Communication:</strong> BFFs should communicate with backend microservices over multiplexed gRPC (a binary remote-call protocol that can send several requests over one connection) for sub-millisecond fan-out (sending one request to many services at once).</li>
+          <li><strong>Edge CDN Caching:</strong> Front Web BFFs with Cloudflare/Fastly (content delivery networks that cache responses on servers close to users) to cache static aggregations.</li>
         </ul>
       </section>
 

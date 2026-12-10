@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>How JunoDB is Engineered for Banking-Grade Security: mTLS, Envelope Encryption &amp; Cryptographic Shredding — System Design Notes</title>
-  <meta name="description" content="Technical breakdown of PayPal JunoDB's security architecture: zero-trust mTLS encryption in transit, envelope encryption at rest, per-tenant cryptographic isolation, and instantaneous key shredding for PCI-DSS compliance.">
+  <meta name="description" content="Technical breakdown of PayPal JunoDB's security architecture: zero-trust mTLS encryption in transit, envelope encryption at rest, per-tenant cryptographic isolation, and key shredding for PCI-DSS compliance.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -81,14 +81,14 @@
       <section id="compliance-threats">
         <h2>1. Threat Modeling &amp; PCI-DSS Regulatory Constraints</h2>
         <p>
-          As PayPal's primary key-value store, JunoDB holds extremely sensitive financial assets: credit card numbers, bank account verification tokens, two-factor authentication secrets, risk scores, and cryptographic nonce markers. Under <strong>PCI-DSS 4.0</strong>, <strong>GDPR</strong>, and <strong>SOC-2 Type II</strong> frameworks, the database architecture must withstand comprehensive threat vectors:
+          As PayPal's primary key-value store, JunoDB holds extremely sensitive financial assets: credit card numbers, bank account verification tokens, two-factor authentication secrets, risk scores, and cryptographic nonce markers. Under <strong>PCI-DSS 4.0</strong> (the Payment Card Industry Data Security Standard), <strong>GDPR</strong> (the EU data protection law), and <strong>SOC-2 Type II</strong> (an independent audit of security controls over a period of time) frameworks, the database architecture must withstand comprehensive threat vectors:
         </p>
         <div class="note-box">
           <ul>
             <li><strong>Man-in-the-Middle (MitM) Packet Sniffing:</strong> Any physical or software interception of datacenter fiber must yield zero plaintext transaction data.</li>
             <li><strong>Physical Drive Theft or Decommissioning:</strong> Stolen NVMe drives or decommissioned rack servers must be completely illegible without hardware security keys.</li>
             <li><strong>Cross-Tenant Data Leakage:</strong> A vulnerability in an internal marketing service must never grant access to core fraud detection or credit ledger records hosted on the same cluster.</li>
-            <li><strong>Right to be Forgotten (GDPR Article 17):</strong> Deleting a user's financial record across distributed LSM-trees, WAL logs, and cross-DC replicas must happen instantaneously without triggering cluster-wide compactions.</li>
+            <li><strong>Right to be Forgotten (GDPR Article 17):</strong> Deleting a user's financial record across distributed LSM-trees (log-structured merge trees, which write changes to sorted files that are merged later), WAL logs (write-ahead logs, which record each change before it is applied), and cross-DC replicas (copies in other data centers) must happen instantly without triggering cluster-wide compactions (background merges of storage files across the whole cluster).</li>
           </ul>
         </div>
       </section>
@@ -96,7 +96,7 @@
       <section id="mtls-transit">
         <h2>2. Zero-Trust mTLS &amp; Connection Termination</h2>
         <p>
-          JunoDB enforces mandatory <strong>Mutual TLS 1.3 (mTLS)</strong> across every network hop:
+          JunoDB enforces mandatory <strong>Mutual TLS 1.3 (mTLS)</strong> across every network hop. TLS (Transport Layer Security) is the protocol that encrypts a network connection. In mutual TLS, the client also presents a certificate, so each side proves its identity to the other:
         </p>
         <div class="code-box">
 [ Microservice Client ] ──── mTLS 1.3 ────► [ Juno Proxy Tier ] ──── mTLS 1.3 ────► [ Storage Nodes ]
@@ -105,8 +105,8 @@
           Key architectural decisions in JunoDB's transport security:
         </p>
         <ul>
-          <li><strong>SPIFFE/SPIRE Workload Identity:</strong> Rather than static API tokens, client microservices present short-lived X.509 SVID (SPIFFE Verifiable Identity Document) certificates signed by PayPal's internal certificate authority.</li>
-          <li><strong>Zero Plaintext Internal Hops:</strong> Even internal proxy-to-storage traffic over private backbones uses TLS 1.3 with AES-GCM-256 ciphers, utilizing CPU AES-NI instructions to keep encryption overhead below 2% of total CPU.</li>
+          <li><strong>SPIFFE/SPIRE Workload Identity:</strong> SPIFFE is a standard for giving each service a cryptographic identity, and SPIRE is a common implementation of it. Rather than static API tokens, client microservices present short-lived X.509 SVID (SPIFFE Verifiable Identity Document) certificates signed by PayPal's internal certificate authority (the trusted service that issues certificates).</li>
+          <li><strong>Zero Plaintext Internal Hops:</strong> Even internal proxy-to-storage traffic over private backbones uses TLS 1.3 with AES-GCM-256 ciphers, utilizing CPU AES-NI instructions (processor instructions that speed up AES encryption) to keep encryption overhead below 2% of total CPU.</li>
           <li><strong>Automated Rolling Certificate Rotation:</strong> Certificates rotate every 24 hours with zero connection dropping via graceful TLS handshake ticket re-negotiation.</li>
         </ul>
       </section>
@@ -121,10 +121,11 @@
             $$\text{Plaintext Data} \xrightarrow{\text{Encrypted with DEK}} \text{Ciphertext Record}$$
             $$\text{Data Encryption Key (DEK)} \xrightarrow{\text{Encrypted with KEK}} \text{Encrypted DEK Header}$$
           </p>
+          <p>In plain words: each record is encrypted with a data key (the DEK). That data key is then encrypted with a master key (the KEK), and the encrypted data key is stored in the record's header. Only the master key needs the highest protection, so it is kept in hardware.</p>
           <ul>
-            <li><strong>Key Encryption Key (KEK):</strong> Stored and managed inside dedicated, FIPS 140-2 Level 3 certified Hardware Security Modules (HSMs) and central Key Management Systems (KMS). The KEK never leaves the secure cryptographic boundary of the HSM.</li>
-            <li><strong>Data Encryption Key (DEK):</strong> Generated uniquely per namespace or tenant. The Juno storage node requests the decrypted DEK from KMS during startup, caching it in locked memory pages (<code>mlock</code>) to prevent swapping to disk.</li>
-            <li><strong>AES-256-XTS Storage:</strong> Disk blocks written to local NVMe drives (in RocksDB SSTables or commit logs) are encrypted using AES-256 in XTS mode, protecting against ciphertext manipulation attacks.</li>
+            <li><strong>Key Encryption Key (KEK):</strong> Stored and managed inside dedicated, FIPS 140-2 Level 3 certified Hardware Security Modules (HSMs, tamper-resistant hardware that holds keys) and central Key Management Systems (KMS, services that store and rotate keys). The KEK never leaves the secure cryptographic boundary of the HSM.</li>
+            <li><strong>Data Encryption Key (DEK):</strong> Generated uniquely per namespace or tenant. The Juno storage node requests the decrypted DEK from KMS during startup, caching it in locked memory pages (<code>mlock</code>, an operating-system call that stops those pages from being written to swap space on disk) to prevent swapping to disk.</li>
+            <li><strong>AES-256-XTS Storage:</strong> Disk blocks written to local NVMe drives (in RocksDB SSTables or commit logs) are encrypted using AES-256 in XTS mode. XTS is designed to encrypt disk sectors independently. It does not by itself authenticate the data, so it does not detect tampering. Integrity has to be checked by a separate mechanism.</li>
           </ul>
         </div>
       </section>
@@ -132,7 +133,7 @@
       <section id="cryptographic-shredding">
         <h2>4. Instantaneous Cryptographic Key Shredding (GDPR)</h2>
         <p>
-          Under European GDPR regulations, users have the "Right to be Forgotten." In an append-only distributed storage engine (like RocksDB or JunoDB's LSM-trees), physically deleting a key requires writing a tombstone, waiting for multiple tiers of compaction, and scouring historical cross-DC snapshots—a process that can take weeks.
+          Under European GDPR regulations, users have the "Right to be Forgotten." In an append-only distributed storage engine (like RocksDB or JunoDB's LSM-trees), physically deleting a key requires writing a tombstone (a marker that says the key was deleted), waiting for multiple tiers of compaction (merging storage files so that old and deleted versions are discarded), and scouring historical cross-DC snapshots—a process that can take weeks.
         </p>
         <p>
           JunoDB implements <strong>Cryptographic Key Shredding (Crypto-Shredding)</strong>:
@@ -142,7 +143,7 @@
 2. Coordinator deletes the tenant's specific Data Encryption Key (DEK) from KMS.
 3. In-memory DEK caches are immediately purged via OS memory-zeroing syscalls.
 4. Existing ciphertext records on disk and backups become mathematically impossible to decrypt.
-Result: Sub-second GDPR compliance without expensive disk rewrites!</div>
+Result: Sub-second GDPR compliance without expensive disk rewrites.</div>
       </section>
 
       <section id="network-isolation">
@@ -151,7 +152,7 @@ Result: Sub-second GDPR compliance without expensive disk rewrites!</div>
           JunoDB's 2D Storage Grid is completely hidden behind the stateless proxy tier:
         </p>
         <ul>
-          <li><strong>Private Subnet Isolation:</strong> Storage nodes reside in isolated, non-routable private subnets. Storage nodes possess zero public IP addresses, zero default internet gateways, and reject all TCP connections not originating from proxy security groups.</li>
+          <li><strong>Private Subnet Isolation:</strong> Storage nodes reside in isolated, non-routable private subnets. Storage nodes have no public IP addresses and no default route to an internet gateway (the network device that connects a subnet to the internet), and they reject all TCP connections not originating from proxy security groups.</li>
           <li><strong>Elimination of Direct Exposure:</strong> If a hacker compromises an application server, they cannot communicate directly with storage nodes. All queries must flow through the proxy tier where RBAC rules, query depth filters, and rate limiters are enforced.</li>
         </ul>
       </section>
@@ -177,12 +178,12 @@ Result: Sub-second GDPR compliance without expensive disk rewrites!</div>
             </tr>
             <tr>
               <td><strong>Identity-Based RBAC</strong></td>
-              <td>X.509 Common Name mapped to namespace ACLs at proxy</td>
+              <td>X.509 Common Name (the identity field in a certificate) mapped to namespace ACLs (access control lists) at proxy</td>
               <td>Only authenticated services can execute mutations on specific keys</td>
             </tr>
             <tr>
               <td><strong>Token Bucket Throttling</strong></td>
-              <td>Per-namespace rate limits enforced at proxy ingress</td>
+              <td>Per-namespace rate limits enforced at proxy ingress. A token bucket is a bucket that refills at a fixed rate, and each request must take a token from it, so bursts are allowed but sustained overload is blocked.</td>
               <td>Prevents DoS attacks or runaway scripts from starving peer applications</td>
             </tr>
           </tbody>
@@ -195,7 +196,7 @@ Result: Sub-second GDPR compliance without expensive disk rewrites!</div>
           To satisfy financial auditors, every administrative interaction with JunoDB—including cluster topology mutations, shard migrations, and key rotations—is streamed to an append-only, tamper-evident audit ledger:
         </p>
         <ul>
-          <li>Audit logs are cryptographically hashed using SHA-256 and chained into a Merkle tree sequence.</li>
+          <li>Audit logs are cryptographically hashed using SHA-256 (a hash function that produces a fixed 256-bit fingerprint of its input) and chained into a Merkle tree sequence. In a Merkle tree, each entry's hash depends on the entries before it, so changing any past entry would change every later hash and be detectable.</li>
           <li>Logs are continuously replicated to WORM (Write Once, Read Many) cloud storage buckets, ensuring even root-level database administrators cannot modify or delete audit trails.</li>
         </ul>
       </section>
