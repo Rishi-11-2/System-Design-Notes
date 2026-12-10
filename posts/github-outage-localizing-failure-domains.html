@@ -109,6 +109,17 @@
         </div>
 
         <h2 id="the-anatomy-of-blast-radius-expansion">1. The Anatomy of Blast Radius Expansion</h2>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the incident and key terms</div>
+          <ul>
+            <li><strong>The incident:</strong> on October 21, 2018, maintenance on failing optical equipment briefly cut the link between GitHub's US East Coast network hub and its primary East Coast data center. The loss lasted 43 seconds. The platform was degraded for about 24 hours (GitHub's post-incident analysis, <a href="https://github.blog/2018/10/30/oct21-post-incident-analysis/" target="_blank" rel="noopener">github.blog</a>).</li>
+            <li><strong>Failure domain:</strong> the set of components that a single fault can take down together, such as one rack, one data center, or one region.</li>
+            <li><strong>Control plane and data plane:</strong> the control plane makes decisions, such as which database is the primary. The data plane carries the actual user traffic and data.</li>
+            <li><strong>Split brain:</strong> two parts of a system each believe they are in charge, so both accept writes and their data diverges.</li>
+            <li><strong>Heartbeat:</strong> a periodic message that says "I am alive." A missing heartbeat is read as a failure.</li>
+            <li><strong>Availability zone (AZ):</strong> an isolated group of data centers within one cloud region.</li>
+          </ul>
+        </div>
         <p>A failure domain represents the maximum blast radius of a single fault. If a power distribution unit fails in Datacenter A, the failure domain should be Datacenter A. In distributed software architectures, failure domains frequently leak across boundaries due to invisible runtime dependencies:</p>
 
         <div class="table-container">
@@ -146,7 +157,7 @@
         </div>
 
         <h2 id="telemetry-blindness-paradox">2. Telemetry Blindness: The Observer Effect in Outages</h2>
-        <p>A critical revelation in the post-mortem was <strong>Telemetry Blindness</strong>: the monitoring systems tasked with detecting degradation were themselves victims of the degradation:</p>
+        <p>A critical revelation in the post-mortem was <strong>Telemetry Blindness</strong>: the monitoring systems tasked with detecting degradation were themselves victims of the degradation. This is sometimes called the observer effect, where the monitor depends on the system it is measuring:</p>
 
         <div class="callout callout-warning">
           <div class="callout-title">⚠️ The Circular Dependency Trap</div>
@@ -203,7 +214,7 @@
         </div>
 
         <h2 id="the-cellular-architecture-solution">3. Cellular Architecture: Building Autonomous Silos</h2>
-        <p>To prevent catastrophic blast radius expansion, modern engineering organizations (including AWS, Slack, and GitHub in their subsequent re-architecture) adopt <strong>Cellular Architectures</strong>:</p>
+        <p>To limit blast radius expansion, modern engineering organizations (including AWS, Slack, and GitHub in their subsequent re-architecture) adopt <strong>Cellular Architectures</strong>:</p>
 
         <ol>
           <li><strong>Autonomous, Self-Contained Units (Cells):</strong> Instead of a massive, monolithic database cluster serving 100M users, the system is sliced into $N$ identical, independent cells. Each cell contains its own application workers, cache layer, message queues, and dedicated MySQL database.</li>
@@ -212,7 +223,7 @@
         </ol>
 
         <h2 id="bulkhead-patterns-in-production">4. The Bulkhead Pattern: Physical Resource Isolation</h2>
-        <p>Borrowing from naval architecture—where a ship's hull is divided into watertight bulkheads so a breach in one compartment does not sink the ship—distributed systems must isolate internal resource pools:</p>
+        <p>Borrowing from naval architecture, where a ship's hull is divided into watertight bulkheads (walls) so that a breach in one compartment does not sink the ship, distributed systems must isolate internal resource pools. A resource pool is a fixed set of reusable things, such as database connections or worker threads.</p>
 
         <div class="callout callout-note">
           <div class="callout-title">📐 The Three Critical Bulkhead Boundaries</div>
@@ -222,6 +233,10 @@
         </div>
 
         <h2 id="decoupling-control-and-data-planes">5. Decoupling the Control Plane from the Data Plane</h2>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: fencing and STONITH</div>
+          <p><strong>Fencing</strong> isolates a node that may be faulty, so it cannot write to shared data. <strong>STONITH</strong> ("Shoot The Other Node In The Head") is a fencing method that forces the suspect machine off. A <strong>PDU</strong> (power distribution unit) is the rack device that supplies power, so cutting its power is a hardware-level way to fence a node.</p>
+        </div>
         <p>A core architectural law derived from this outage: <strong>The Control Plane must never depend on the Data Plane it controls.</strong></p>
 
         <pre><code class="language-text">BAD PATTERN (Coupled Control &amp; Data Planes):
@@ -241,7 +256,7 @@ GOOD PATTERN (Strict Plane Decoupling):
         <ol>
           <li><strong>Design for Bounded Failure:</strong> Assume every component will fail in the worst possible way at peak traffic. If a single optical link, switch, or database node fails, mathematically prove what percentage of traffic is affected. If the answer is 100%, redesign.</li>
           <li><strong>Avoid Automated WAN Failover:</strong> Automated cross-datacenter failover over wide-area networks is one of the most common causes of multi-hour enterprise outages. Prefer failing within a single multi-AZ region; WAN migrations should be initiated by humans or governed by 3-region quorums.</li>
-          <li><strong>Embrace Cellular Blast Radius Reductions:</strong> Break monoliths into autonomous cells. If a critical bug slips past CI into production, only 5% of users in the canary cell will encounter the defect, while 95% of users remain completely uninterrupted.</li>
+          <li><strong>Embrace Cellular Blast Radius Reductions:</strong> Break monoliths into autonomous cells. For example, if a critical bug slips past CI (the automated test pipeline) into production, only the 5% of users in the canary cell (the small first group that receives a new release) will encounter the defect, while the other 95% are not affected.</li>
         </ol>
       </article>
 

@@ -267,8 +267,8 @@ flowchart TB
     <p>Always choose a shard key that distributes load evenly (high cardinality) and keeps common access patterns local to one shard (e.g., partitioning multi-tenant SaaS data by <code>tenant_id</code> or social data by <code>user_id</code>). Four operational hazards follow sharding:</p>
     <ul>
       <li><strong>Resharding data:</strong> Fixed modulo ($\text{hash}(k) \bmod N$) requires massive data migration when a shard fills. Switch to <strong>Consistent Hashing</strong> (Chapter 5) to bound key movement.</li>
-      <li><strong>Celebrity (Hotkey) problem:</strong> Excessive allocation of famous accounts (e.g., Justin Bieber, Lady Gaga) on one shard melts its CPU/NIC. Mitigate by assigning dedicated isolated shards to whales or subdividing them with salted sub-keys (<code>celebrity_id#salt_0..9</code>).</li>
-      <li><strong>Join and de-normalization:</strong> SQL <code>JOIN</code>s across physically separated shards incur catastrophic scatter-gather latency. De-normalize tables aggressively so hot queries read from one row/shard.</li>
+      <li><strong>Celebrity (Hotkey) problem:</strong> Excessive allocation of famous accounts (e.g., Justin Bieber, Lady Gaga) on one shard overload its CPU and network. Mitigate by giving very large accounts their own dedicated shards or subdividing them with salted sub-keys (<code>celebrity_id#salt_0..9</code>).</li>
+      <li><strong>Join and de-normalization:</strong> SQL <code>JOIN</code>s across physically separated shards are slow, because every shard must be queried and the results combined. De-normalize tables aggressively so hot queries read from one row/shard.</li>
       <li><strong>Referential integrity:</strong> Foreign-key constraints cannot span nodes; enforce application-level validation or async compensating checks.</li>
     </ul>
   </div>

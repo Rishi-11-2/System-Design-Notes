@@ -96,7 +96,7 @@
       <article class="article-content">
         <div class="callout callout-note">
           <div class="callout-title">Chapter takeaway</div>
-          <p>Designing TinyURL boils down to computing short-URL length mathematically ($62^7 \approx 3.52\text{ trillion}$), eliminating collision-check overhead via distributed ID generation + Base62 encoding, choosing HTTP 301 vs. 302 intentionally, and shielding the database with aggressive read caching.</p>
+          <p>Designing TinyURL comes down to working out how long the short code must be ($62^7 \approx 3.52\text{ trillion}$), eliminating collision-check overhead via distributed ID generation + Base62 encoding, choosing HTTP 301 vs. 302 intentionally, and shielding the database with aggressive read caching.</p>
         </div>
         <p class="source-note">Notes on <em>System Design Interview: An Insider’s Guide</em>, Second Edition, Chapter 8: Design a URL Shortener.</p>
 
@@ -142,7 +142,7 @@ GET /{shortUrl}
         <tr><th>Status Code</th><th>Browser Caching Behavior</th><th>Server Load &amp; Latency</th><th>Analytics Accuracy</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>301 Moved Permanently</strong></td><td>Browser caches mapping locally; subsequent clicks skip TinyURL servers completely and jump straight to <code>longUrl</code></td><td><strong>Lowest server load;</strong> slashes backend redirect QPS</td><td><strong>Breaks click tracking</strong> (you lose visibility after the first visit per user browser)</td></tr>
+        <tr><td><strong>301 Moved Permanently</strong></td><td>Browser caches mapping locally; subsequent clicks skip TinyURL servers completely and jump straight to <code>longUrl</code></td><td><strong>Lowest server load;</strong> greatly reduces redirect traffic to your servers</td><td><strong>Breaks click tracking</strong> (you lose visibility after the first visit per user browser)</td></tr>
         <tr><td><strong>302 Found (Temporary)</strong></td><td>Browser does NOT cache redirect; every single click hits TinyURL API/edge servers first</td><td>Higher server/cache QPS (solvable via CDN/Redis)</td><td><strong>Full analytics</strong> (accurate click counts, referrer tracking, geo metrics, target URL updates)</td></tr>
       </tbody>
     </table>
@@ -189,7 +189,7 @@ flowchart TB
       <tbody>
         <tr><td><strong>Mechanics</strong></td><td>Compute <code>CRC32</code>, <code>MD5</code>, or <code>SHA-1</code> of <code>longUrl</code>; truncate to first 7 chars; query DB to verify uniqueness. If collision, append pre-defined salt string and re-hash iteratively.</td><td>Mint unique numeric ID via Snowflake (Chapter 7) or range allocator; convert integer directly from Base-10 to Base-62 (<code>2009215674938 -> zn9edcu</code>).</td></tr>
         <tr><td><strong>URL Length</strong></td><td>Fixed exactly 7 characters always.</td><td>Short keys at startup, growing gradually up to 7+ chars (can zero-pad if desired).</td></tr>
-        <tr><td><strong>Write Cost</strong></td><td>High DB overhead (requires checking collision before commit; mitigated with an in-memory <strong>Bloom Filter</strong>).</td><td><strong>Zero collision checks</strong> — guaranteed unique mathematically by ID allocator.</td></tr>
+        <tr><td><strong>Write Cost</strong></td><td>High DB overhead (requires checking collision before commit; mitigated with an in-memory <strong>Bloom Filter</strong>).</td><td><strong>Zero collision checks</strong> — every ID from the allocator is unique, so no check is needed.</td></tr>
         <tr><td><strong>Security / Dedupe</strong></td><td>Deterministic hash maps identical <code>longUrl</code> to same short link naturally.</td><td>Sequential IDs leak total URL count / next key prediction (use randomized/encrypted bits or Snowflake DC/machine noise to break guessability).</td></tr>
       </tbody>
     </table>

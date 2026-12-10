@@ -81,12 +81,12 @@
       <section id="shopify-sharding">
         <h2>1. Multi-Tenant Sharding at Shopify</h2>
         <p>
-          Shopify powers millions of online storefronts globally, processing billions in Gross Merchandise Volume (GMV). From its inception, Shopify adopted a <strong>shared-nothing, multi-tenant database sharding strategy</strong>:
+          Shopify powers millions of online storefronts globally, processing billions in Gross Merchandise Volume (GMV, the total value of goods sold through its merchants). From its inception, Shopify adopted a <strong>shared-nothing, multi-tenant database sharding strategy</strong>. Shared-nothing means each shard has its own storage and servers and does not share them with other shards. Multi-tenant means many merchants (tenants) share the same system:
         </p>
         <div class="note-box">
           <ul>
-            <li><strong>Tenant Scoping:</strong> All core database tables (orders, line items, customers, inventory) carry a foreign key <code>shop_id</code>.</li>
-            <li><strong>Pod Architecture:</strong> A "Pod" consists of independent MySQL primary-replica clusters, Redis instances, and Memcached caches. Each shop is assigned deterministically to a specific database pod.</li>
+            <li><strong>Tenant Scoping:</strong> All core database tables (orders, line items, customers, inventory) carry a foreign key <code>shop_id</code>. A foreign key is a column that refers to a row in another table. Here it records which shop owns each row.</li>
+            <li><strong>Pod Architecture:</strong> A "Pod" consists of independent MySQL primary-replica clusters, Redis instances, and Memcached caches. Redis and Memcached are in-memory stores used as caches. Each shop is assigned deterministically to a specific database pod, meaning the same shop always maps to the same pod.</li>
             <li><strong>Shared Infrastructure:</strong> Multiple smaller merchants co-exist on the same physical MySQL shard to optimize infrastructure costs and server utilization.</li>
           </ul>
         </div>
@@ -98,18 +98,22 @@
           While multi-tenant sharding is highly cost-effective, it introduces the <strong>"Noisy Neighbor" failure mode</strong>:
         </p>
         <p>
-          When a high-profile merchant launches a flash sale (e.g., Gymshark Black Friday drop or a celebrity makeup release), thousands of checkouts per second hit a single MySQL shard. CPU utilization hits 100%, disk IOPS saturate, and connection pools exhaust. Neighboring small businesses co-located on that same database shard suffer catastrophic latency degradation and dropped checkouts through no fault of their own.
+          When a high-profile merchant launches a flash sale (e.g., Gymshark Black Friday drop or a celebrity makeup release), thousands of checkouts per second hit a single MySQL shard. CPU utilization hits 100%, disk IOPS saturate, and connection pools exhaust. Neighboring small businesses co-located on that same database shard suffer severe latency increases and dropped checkouts through no fault of their own.
         </p>
         <p>
-          The solution is <strong>online re-sharding</strong>: moving the mega-merchant to a dedicated, isolated MySQL pod. However, scheduling multi-hour maintenance windows where the merchant must stop selling is completely unacceptable in modern e-commerce.
+          The solution is <strong>online re-sharding</strong>: moving the mega-merchant to a dedicated, isolated MySQL pod while the store keeps running. Scheduling multi-hour maintenance windows, during which the merchant cannot sell, is not acceptable in modern e-commerce.
         </p>
       </section>
 
       <section id="ghostferry-architecture">
         <h2>3. Ghostferry Core Architecture</h2>
         <p>
-          To solve live tenant migration, Shopify engineered <strong>Ghostferry</strong>—a high-performance Go-based live data migration engine that copies transactional MySQL tables while active writes continue executing:
+          To solve live tenant migration, Shopify engineered <strong>Ghostferry</strong>, a high-performance Go-based live data migration engine. It copies transactional MySQL tables while active writes continue. It has two parts that run at the same time:
         </p>
+        <ul>
+          <li><strong>Table data copier:</strong> reads rows in batches, using the primary key to split the table into ranges.</li>
+          <li><strong>Binlog streamer:</strong> reads the MySQL binary log (binlog), the ordered record of every change made on the source. It connects as a pseudo-replica, which means it pretends to be a replica server, and it uses row-based replication (RBR), where the binlog records the changed row values rather than the SQL statements.</li>
+        </ul>
 
         <div class="code-box">
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
@@ -138,12 +142,12 @@
             <li><strong>T0:</strong> Ghostferry plans to copy rows 1 to 1000.</li>
             <li><strong>T1:</strong> An active customer updates row 500 on the Source database. MySQL appends this <code>UPDATE</code> to its binary log.</li>
             <li><strong>T2:</strong> Ghostferry's binlog streamer reads the <code>UPDATE</code> event from the binlog and applies it to the Target database.</li>
-            <li><strong>T3:</strong> Ghostferry's batch copier finally executes <code>SELECT * FROM table WHERE id BETWEEN 1 AND 1000</code>. It reads row 500's state from before the update (if reading from a lagging snapshot) and writes it to the Target!</li>
-            <li><strong>Result:</strong> Stale data overwrites the newer update!</li>
+            <li><strong>T3:</strong> Ghostferry's batch copier finally executes <code>SELECT * FROM table WHERE id BETWEEN 1 AND 1000</code>. It reads row 500's state from before the update (if reading from a lagging snapshot) and writes it to the Target.</li>
+            <li><strong>Result:</strong> Stale data overwrites the newer update.</li>
           </ol>
         </div>
         <p>
-          Ghostferry solves this through <strong>Write Invalidation &amp; Row Fingerprinting</strong>. Ghostferry starts binlog streaming <em>before</em> copying table data. If a row is updated in the binlog while a batch is in flight, Ghostferry marks that row range as invalidated, guaranteeing that the target row reflects the latest serialized binlog event.
+          Ghostferry solves this through <strong>Write Invalidation &amp; Row Fingerprinting</strong>. A row fingerprint is a compact summary of a row's contents, such as a hash, which can be compared between source and target. Ghostferry starts binlog streaming <em>before</em> copying table data. If a row is updated in the binlog while a batch is in flight, Ghostferry marks that row range as invalidated. The target row then reflects the latest binlog event, in the order the events were written.
         </p>
       </section>
 
@@ -153,8 +157,8 @@
           Copying hundreds of gigabytes requires high concurrency without starving production database traffic:
         </p>
         <ul>
-          <li><strong>Cursor-Based Primary Key Pagination:</strong> Ghostferry slices tables by primary key: <code>WHERE id >= ? AND id &lt; ? AND shop_id = ?</code>. This avoids expensive table scans and preserves MySQL InnoDB buffer pool locality.</li>
-          <li><strong>Adaptive Throttling:</strong> Ghostferry continuously monitors the Source database's replication lag (<code>Seconds_Behind_Master</code>) and thread concurrency. If production CPU exceeds 80% or lag spikes, Ghostferry reduces batch sizes and pauses copier threads.</li>
+          <li><strong>Cursor-Based Primary Key Pagination:</strong> Ghostferry slices tables by primary key: <code>WHERE id >= ? AND id &lt; ? AND shop_id = ?</code>. The <code>?</code> marks are filled in with range boundaries for each batch. Reading by primary key avoids expensive full table scans and keeps related pages together in the InnoDB buffer pool (MySQL's in-memory cache of data pages).</li>
+          <li><strong>Adaptive Throttling:</strong> Ghostferry continuously monitors the Source database's replication lag (<code>Seconds_Behind_Master</code>, how far a replica trails its primary, in seconds) and thread concurrency. If production CPU exceeds 80% or lag spikes, Ghostferry reduces batch sizes and pauses copier threads.</li>
         </ul>
       </section>
 
@@ -181,18 +185,26 @@ Step 4: Atomic Routing Switch (~10ms)
         from Source Pod to Target Pod.
 
 Step 5: Release Tenant Lock (~10ms)
-        The shop returns to READ-WRITE on the Target Shard. Queued HTTP requests proceed!
-        Total customer-perceived freeze: &lt; 500 milliseconds!</div>
+        The shop returns to READ-WRITE on the Target Shard. Queued HTTP requests proceed.
+        Total customer-perceived freeze: &lt; 500 milliseconds.</div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: what the cutover steps mean</div>
+          <ul>
+            <li><strong>Cutover:</strong> the moment traffic switches from the source shard to the target shard.</li>
+            <li><strong>Checksum:</strong> a value computed from data to detect changes. Matching checksums on both sides suggest the copy is identical.</li>
+            <li><strong>Routing tier:</strong> the layer that decides which pod serves each request. ZooKeeper is a coordination service that can store this mapping.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="data-verification">
         <h2>7. Verification &amp; Checksumming Mechanics</h2>
         <p>
-          To guarantee 100% data integrity before releasing production traffic onto the new shard:
+          Before production traffic moves to the new shard, the data is checked for integrity (that it is complete and unchanged):
         </p>
         <ul>
-          <li><strong>Row Hash Verification:</strong> Ghostferry computes CRC32/MD5 hashes over concatenated column values across chunks of rows on both Source and Target.</li>
-          <li><strong>Foreign Key Integrity Check:</strong> Verifies that all associated child records (e.g., line items referencing order IDs) have transferred without orphan references.</li>
+          <li><strong>Row Hash Verification:</strong> Ghostferry computes CRC32/MD5 hashes (checksum functions that produce a short fingerprint of data) over concatenated column values across chunks of rows on both Source and Target.</li>
+          <li><strong>Foreign Key Integrity Check:</strong> Verifies that all associated child records (e.g., line items referencing order IDs) have transferred without orphan references. An orphan is a child row whose parent row is missing.</li>
         </ul>
       </section>
 
@@ -203,7 +215,7 @@ Step 5: Release Tenant Lock (~10ms)
             <li><strong>Binlog Tailing Enables Live Migrations:</strong> Combining table chunk copying with continuous Row-Based Replication (RBR) binlog tailing decouples migration duration from downtime duration.</li>
             <li><strong>Protect Production with Adaptive Throttling:</strong> Background data copies must yield instantly when customer checkouts spike. Always monitor replica lag and database thread count.</li>
             <li><strong>Tenant-Scoping Reduces Blast Radius:</strong> Because Shopify partitions data with <code>shop_id</code>, an entire database migration affects only one merchant at a time during cutover, while neighboring merchants experience 0% downtime.</li>
-            <li><strong>Queue, Don't Reject, During Cutover:</strong> A 400ms HTTP write delay is completely imperceptible to a browser checkout button, converting what could have been a catastrophic outage into a smooth, seamless transition.</li>
+            <li><strong>Queue, Don't Reject, During Cutover:</strong> A 400ms HTTP write delay is hard for a shopper to notice at a checkout button. Queuing the writes turns what could have been a severe outage into a smooth transition.</li>
           </ul>
         </div>
       </section>

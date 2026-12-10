@@ -110,7 +110,7 @@
         <tr><th>Mechanism</th><th>Connection Behavior</th><th>Trade-offs &amp; Fit</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>Short Polling</strong></td><td>Client asks server every 1–2s ("Any new message?")</td><td>Catastrophic wasted HTTP headers, empty 99% idle responses, drains mobile battery &amp; burns LB threads.</td></tr>
+        <tr><td><strong>Short Polling</strong></td><td>Client asks server every 1–2s ("Any new message?")</td><td>Most responses are empty, so the HTTP overhead is wasted, drains mobile battery &amp; burns LB threads.</td></tr>
         <tr><td><strong>Long Polling</strong></td><td>Client opens HTTP request; server holds it open until a new message arrives or timeout expires, then client immediately reconnects</td><td>Simpler HTTP infra, <em>but</em> still incurs repeated TCP/TLS reconnect churn, stateless server routing headaches (recipient reconnects may hit different servers from sender), and idle socket waste.</td></tr>
         <tr><td><strong>WebSocket (Chosen)</strong></td><td>Starts as HTTP/1.1 <code>Upgrade: websocket</code>, upgrading to one persistent, bidirectional full-duplex TCP stream</td><td>Sub-millisecond bidirectional frame push over minimal 2–6 byte framing overhead—essential for instant chat.</td></tr>
       </tbody>
@@ -151,7 +151,7 @@ flowchart TB
 <section id="storage-kv-and-message-ids">
   <h2>3. Why Wide-Column KV Store &amp; Message ID generation</h2>
   <h3>Storage engine choice</h3>
-  <p>Store relational data (user profiles, settings, contact lists) in replicated RDBMS (<code>MySQL/PostgreSQL</code>). However, chat history explodes into <strong>trillions of messages</strong> (Facebook Messenger and WhatsApp together process about $60$ billion messages a day) with classic characteristics:</p>
+  <p>Store relational data (user profiles, settings, contact lists) in replicated RDBMS (<code>MySQL/PostgreSQL</code>). However, chat history grows to <strong>trillions of messages</strong> (Facebook Messenger and WhatsApp together process about $60$ billion messages a day) with classic characteristics:</p>
   <ul>
     <li>Huge write/read QPS and random long-tail scrolling history lookups.</li>
     <li>Users rarely scroll past the newest 100 messages unless searching keywords.</li>

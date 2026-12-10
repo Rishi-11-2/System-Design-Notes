@@ -107,6 +107,17 @@
         </div>
 
         <h2 id="motivation-lcr-shortcoming">1. Motivation: Overcoming LCR's Quadratic Vulnerability</h2>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Candidate:</strong> a process that is still trying to become leader. Each process has a unique identifier (UID), and the largest UID wins.</li>
+            <li><strong>Hop:</strong> one step of a message from a process to its neighbour on the ring.</li>
+            <li><strong>Token:</strong> a small message that carries a candidate's UID and some control data (its direction and hop count).</li>
+            <li><strong>Unidirectional and bidirectional:</strong> a unidirectional ring sends messages in one direction only. A bidirectional ring sends them both ways.</li>
+            <li><strong>Quadratic, $\Theta(n^2)$:</strong> the total number of messages grows with the square of the ring size $n$. Doubling the ring makes the message count about four times larger.</li>
+            <li><strong>$\mathcal{O}(f)$, $\Theta(f)$:</strong> asymptotic notation for growth. $\mathcal{O}(f)$ is an upper bound and $\Theta(f)$ means the bound is tight, up to constant factors.</li>
+          </ul>
+        </div>
         <p>In the LCR algorithm, a candidate node has no mechanism to limit how far its identifier travels; once sent clockwise, it continues traversing the network until it meets a larger identifier or completes the full ring. In an adversarial ring where identifiers decrease monotonically ($n, n-1, \dots, 2, 1$), node $n-1$ traverses $n-1$ hops, node $n-2$ traverses $n-2$ hops, culminating in $\sum k = \Theta(n^2)$ total messages.</p>
 
         <p>The core insight of Hirschberg and Sinclair was that <em>nodes should not be permitted to send messages arbitrarily far around the ring in early rounds</em>. Instead, candidates must prove their dominance over small local neighborhoods first before being allowed to broadcast across wider sectors of the ring. By doubling the exploration radius at each phase ($1, 2, 4, 8, \dots, 2^k$), the vast majority of non-leader candidates are eliminated within tiny local hops, guaranteeing that very few nodes ever transmit messages across the global network.</p>
@@ -186,15 +197,15 @@
           <li><strong>If $v > \text{UID}(q)$ :</strong>
             <ul>
               <li>If $h > 1$: Node $q$ decrements the hop counter ($h \gets h - 1$) and forwards <code>OUT(v, dir, h - 1)</code> in the same direction.</li>
-              <li>If $h = 1$: The token has successfully reached its maximum exploration boundary ($2^k$ hops). Node $q$ reverses the direction and sends an <code>IN(v, reverse_dir)</code> token back toward the candidate!</li>
+              <li>If $h = 1$: The token has successfully reached its maximum exploration boundary ($2^k$ hops). Node $q$ reverses the direction and sends an <code>IN(v, reverse_dir)</code> token back toward the candidate.</li>
             </ul>
           </li>
           <li><strong>If $v < \text{UID}(q)$ :</strong> Node $q$ <strong>swallows (drops) the token</strong>. Candidate $v$ is permanently eliminated from advancing to subsequent phases.</li>
-          <li><strong>If $v = \text{UID}(q)$ :</strong> The outbound token traveled all the way around the ring and met its own originator! This means the exploration radius $2^k \ge n$. Process $q$ terminates the election and proclaims itself <code>LEADER</code>.</li>
+          <li><strong>If $v = \text{UID}(q)$ :</strong> The outbound token traveled all the way around the ring and met its own originator. This means the exploration radius $2^k \ge n$. Process $q$ terminates the election and proclaims itself <code>LEADER</code>.</li>
         </ul>
 
         <h2 id="formal-complexity-proof">4. Formal Mathematical Proof of $\mathcal{O}(n \log n)$ Complexity</h2>
-        <p>We analyze the worst-case message complexity of the HS algorithm across all phases.</p>
+        <p>This section analyzes the worst-case message complexity of the HS algorithm across all phases.</p>
 
         <h3 id="maximum-phases">Lemma 1: Bound on Total Phases</h3>
         <p>In each phase $k$, the exploration distance is $2^k$. The algorithm must terminate as soon as $2^k \ge \lfloor n / 2 \rfloor$ or $2^k \ge n$, because an outbound token from $\text{UID}_{\max}$ will encounter itself or span the entire ring.</p>
@@ -202,7 +213,7 @@
 
         <h3 id="candidate-survivors">Lemma 2: Maximum Surviving Candidates in Phase $k$</h3>
         <p>For a candidate $p$ to survive phase $k-1$ and participate in phase $k$, its identifier $\text{UID}(p)$ must be strictly greater than all nodes located within distance $2^{k-1}$ in both directions.</p>
-        <p>Therefore, between any two surviving candidates in phase $k$, there must be a distance of at least $2^{k-1}$ nodes. Consequently, the maximum number of candidates that can possibly reach phase $k$ is strictly bounded by:</p>
+        <p>Therefore, between any two surviving candidates in phase $k$, there must be a distance of at least $2^{k-1}$ nodes. Each survivor needs a clear stretch of that size around it, so the ring can hold only a limited number of them. Consequently, the maximum number of candidates that can possibly reach phase $k$ is bounded by:</p>
         $$N_k \le \frac{n}{2^{k-1} + 1} \le \frac{n}{2^{k-1}}$$
 
         <h3 id="messages-per-phase">Lemma 3: Messages Consumed in Phase $k$</h3>
@@ -214,16 +225,19 @@
         $$M_{\text{total}} = \sum_{k=0}^{\lceil \log_2 n \rceil} N_k \cdot M_{\text{candidate}}(k)$$
         $$M_{\text{total}} \le \sum_{k=0}^{\lceil \log_2 n \rceil} \left(\frac{n}{2^{k-1}}\right) \cdot \left(4 \cdot 2^k\right)$$
         $$M_{\text{total}} \le \sum_{k=0}^{\lceil \log_2 n \rceil} n \cdot \frac{4 \cdot 2^k}{2^{k-1}} = \sum_{k=0}^{\lceil \log_2 n \rceil} 8n = 8n (\lceil \log_2 n \rceil + 1)$$
+        <p>Each phase therefore costs at most a constant times $n$ messages, and there are about $\log_2 n$ phases. Multiplying the two gives $\mathcal{O}(n \log n)$.</p>
         $$M_{\text{total}} = \mathcal{O}(n \log n)$$
 
         <div class="callout callout-note">
           <div class="callout-title">💡 Worst-Case Guarantee</div>
-          <p>Unlike LCR, which relies on randomized permutations to achieve $\Theta(n \log n)$ average performance and collapses to $\Theta(n^2)$ under adversarial ordering, <strong>Hirschberg-Sinclair guarantees $\mathcal{O}(n \log n)$ message complexity in every possible execution</strong>, regardless of how maliciously the node IDs are distributed around the ring!</p>
+          <p>Unlike LCR, which relies on randomized permutations to achieve $\Theta(n \log n)$ average performance and collapses to $\Theta(n^2)$ under adversarial ordering, <strong>Hirschberg-Sinclair guarantees $\mathcal{O}(n \log n)$ message complexity in every possible execution</strong>, regardless of how the node IDs are distributed around the ring.</p>
         </div>
 
         <h2 id="time-complexity">5. Time Complexity Analysis</h2>
         <p>In a synchronous execution where each hop takes 1 round, in phase $k$, tokens travel $2^k$ hops out and $2^k$ hops back, taking $2 \cdot 2^k = 2^{k+1}$ rounds. The total time across all phases is:</p>
-        $$T_{\text{total}} = \sum_{k=0}^{\lceil \log_2 n \rceil} 2^{k+1} = 2 \sum_{k=0}^{\lceil \log_2 n \rceil} 2^k = 2 (2^{\lceil \log_2 n \rceil + 1} - 1) \le 4n = \mathcal{O}(n) \text{ rounds}$$
+        $$T_{\text{total}} = \sum_{k=0}^{\lceil \log_2 n \rceil} 2^{k+1} = 2 \sum_{k=0}^{\lceil \log_2 n \rceil} 2^k = 2 (2^{\lceil \log_2 n \rceil + 1} - 1) < 8n = \mathcal{O}(n) \text{ rounds}$$
+
+        <p>The last step uses $2^{\lceil \log_2 n \rceil} < 2n$, because $\lceil \log_2 n \rceil$ is the smallest integer whose power of two is at least $n$.</p>
 
         <p>Thus, the HS algorithm achieves both <strong>optimal message complexity $\mathcal{O}(n \log n)$</strong> and <strong>optimal time complexity $\mathcal{O}(n)$</strong> simultaneously.</p>
 

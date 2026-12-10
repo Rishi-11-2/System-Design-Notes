@@ -90,13 +90,23 @@
       <section id="shared-nothing-paradox">
         <h2>1. The Shared-Nothing Paradox: Parallelism vs Multi-Key Atomicity</h2>
         <p>
-          In modern database architecture, the <strong>shared-nothing, thread-per-core model</strong> is widely regarded as the ultimate engine for vertical scalability. Instead of sharing a monolithic hash table protected by fine-grained mutexes or spinlocks, the keyspace is strictly partitioned into independent <strong>shards</strong>. Each shard is exclusively bound to a dedicated CPU thread.
+          In modern database architecture, the <strong>shared-nothing, thread-per-core model</strong> is widely regarded as the strongest way to scale up on one machine (vertical scalability). Instead of sharing one large hash table protected by fine-grained mutexes or spinlocks, the keyspace is partitioned into independent <strong>shards</strong>. Each shard is bound to one dedicated CPU thread.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Keyspace and shard:</strong> the keyspace is the full set of keys a database stores. A shard is one partition of that set, owned by one thread.</li>
+            <li><strong>Mutex and spinlock:</strong> locks that stop two threads from changing the same data at once. A mutex makes a waiting thread sleep. A spinlock makes it loop and check until the lock is free.</li>
+            <li><strong>Atomic:</strong> an operation is atomic when it either fully happens or not at all, and no other operation sees it half done.</li>
+            <li><strong>Serializability:</strong> the result of running transactions at the same time is the same as running them one after another in some order.</li>
+            <li><strong>QPS:</strong> queries per second, a common throughput measure.</li>
+          </ul>
+        </div>
         <p>
           Because thread $T_i$ only ever reads and mutates data residing in shard $S_i$, <strong>all locks, memory barriers, and CPU cache-coherency ping-pong traffic are eliminated</strong> on the single-key data path.
         </p>
         <p>
-          However, this design encounters an architectural brick wall the moment an application executes a <strong>multi-key operation</strong>:
+          However, this design runs into a hard problem as soon as an application runs a <strong>multi-key operation</strong>. The example below sets two balances and then runs a transaction block:
         </p>
         <pre><code class="language-bash"># Multi-key atomic batching
 MSET user:100:balance 450 user:200:balance 820
@@ -106,65 +116,69 @@ SADD group:engineers user:100
 INCR counter:engineers_total
 EXEC</code></pre>
         <p>
-          If <code>user:100:balance</code> maps to Shard 1 (Thread 1) and <code>user:200:balance</code> maps to Shard 4 (Thread 4), how can a shared-nothing system execute the command atomically, with strict serializability, without locking the entire database or introducing cross-thread deadlocks?
+          Suppose <code>user:100:balance</code> maps to Shard 1 (Thread 1) and <code>user:200:balance</code> maps to Shard 4 (Thread 4). How can a shared-nothing system run the command atomically and with strict serializability? It must do this without locking the whole database and without causing deadlocks between threads (two operations each waiting for the other to release a lock).
         </p>
       </section>
 
       <section id="redis-vs-cluster">
         <h2>2. The Redis Trade-off: Single-Thread Simplicity vs Cluster Hash Tags</h2>
         <p>
-          To understand DragonflyDB's innovation, we must analyze how Redis handles multi-key commands:
+          To understand DragonflyDB's approach, start with how Redis handles multi-key commands:
         </p>
         <ul>
-          <li><strong>Standalone Redis:</strong> Salvatore Sanfilippo chose a single-threaded event loop specifically to sidestep concurrency control. Because all commands execute sequentially on one CPU core, multi-key commands and <code>MULTI/EXEC</code> transactions are trivially atomic. However, this caps throughput to a single CPU core (typically $100\text{k} - 150\text{k}\text{ QPS}$).</li>
-          <li><strong>Redis Cluster:</strong> Redis Cluster partitions the keyspace across 16,384 hash slots. Crucially, Redis Cluster <strong>strictly forbids multi-key commands spanning multiple slots</strong>. If keys map to different slots, Redis returns a <code>CROSSSLOT Keys in request don't hash to the same slot</code> error! Developers are forced to artificially cluster keys using Hash Tags (e.g. <code>{tenant_42}:user</code> and <code>{tenant_42}:account</code>), which creates devastating hot-slot skews under uneven tenant loads.</li>
+          <li><strong>Standalone Redis:</strong> Salvatore Sanfilippo chose a single-threaded event loop specifically to sidestep concurrency control. Because all commands execute one after another on one CPU core, multi-key commands and <code>MULTI/EXEC</code> transactions are atomic without any extra locking. However, this caps throughput at what a single CPU core can do (typically $100\text{k} - 150\text{k}\text{ QPS}$).</li>
+          <li><strong>Redis Cluster:</strong> Redis Cluster partitions the keyspace across 16,384 hash slots. Crucially, Redis Cluster <strong>does not allow multi-key commands that span multiple slots</strong>. A slot is one of the 16,384 buckets that keys are hashed into. If keys map to different slots, Redis returns a <code>CROSSSLOT Keys in request don't hash to the same slot</code> error. Developers are forced to group keys artificially using hash tags. A hash tag is a part of the key in curly braces, which Redis uses alone to pick the slot (e.g. <code>{tenant_42}:user</code> and <code>{tenant_42}:account</code> go to the same slot). This creates serious hot-slot skew, where one slot gets far more traffic than the others under uneven tenant loads.</li>
         </ul>
 
         <div class="note-box alert alert-warning">
-          <strong>The DragonflyDB Challenge:</strong> DragonflyDB eliminates the single-thread throughput ceiling by scaling across 64+ CPU cores, while simultaneously supporting true multi-key atomic transactions across arbitrary shards without requiring Hash Tags!
+          <strong>The DragonflyDB Challenge:</strong> DragonflyDB removes the single-thread throughput ceiling by scaling across 64+ CPU cores. It also supports true multi-key atomic transactions across any shards, without requiring hash tags.
         </div>
       </section>
 
       <section id="vll-adaptation">
         <h2>3. Very Lightweight Locking (VLL) on Cooperative Fibers</h2>
         <p>
-          To solve cross-shard atomicity within a shared-nothing architecture, Roman Gershman adapted the <strong>Very Lightweight Locking (VLL)</strong> algorithm (originally proposed by Ren, Thomson, and Abadi in VLDB 2012) and merged it natively with <strong>user-space cooperative fibers</strong>.
+          To solve cross-shard atomicity within a shared-nothing architecture, Roman Gershman adapted the <strong>Very Lightweight Locking (VLL)</strong> algorithm (originally proposed by Ren, Thomson, and Abadi in VLDB 2013) and merged it natively with <strong>user-space cooperative fibers</strong>.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: VLL and fibers</div>
+          <ul>
+            <li><strong>Lock as a queue entry:</strong> VLL avoids a heavy lock object per key. A transaction records its intent (read or write) on each key it needs, in a queue, and runs once every earlier conflicting entry has finished.</li>
+            <li><strong>Fiber:</strong> a lightweight unit of work that the program schedules itself, rather than the operating system. A fiber can pause (yield) and let another fiber run on the same thread, with no kernel context switch.</li>
+          </ul>
+        </div>
 
         <div class="mermaid">
 sequenceDiagram
     autonumber
     actor Client
-    participant Coord as Coordinator Fiber (Client Thread)
-    participant S1 as Shard Thread 1 (Key A)
-    participant S2 as Shard Thread 2 (Key B)
+    participant Coord as Coordinator
+    participant S1 as Shard 1
+    participant S2 as Shard 2
 
-    Client->>Coord: MSET KeyA ValA KeyB ValB
-    Coord->>Coord: Compute Shards: S1 owns KeyA, S2 owns KeyB
-    Coord->>Coord: Assign Global Monotonic TxId
-    
-    par Async Schedule Phase
-        Coord->>S1: ScheduleInShard(TxId, LockType::WRITE, KeyA)
-        Coord->>S2: ScheduleInShard(TxId, LockType::WRITE, KeyB)
+    Client->>Coord: MSET
+    Coord->>Coord: Assign TxId
+
+    par Schedule
+        Coord->>S1: Lock KeyA
+        Coord->>S2: Lock KeyB
     end
 
-    Note over Coord: Fiber yields CPU while waiting for lock ACKs
-    
-    S1-->>Coord: Lock Acquired on KeyA
-    S2-->>Coord: Lock Acquired on KeyB
-    Note over Coord: All Locks Granted -> Resume Fiber
+    S1-->>Coord: Granted
+    S2-->>Coord: Granted
+    Note over Coord: Fiber resumes
 
-    par Parallel Execution Phase
-        Coord->>S1: ExecuteOperation(KeyA, ValA)
-        Coord->>S2: ExecuteOperation(KeyB, ValB)
+    par Execute
+        Coord->>S1: Write KeyA
+        Coord->>S2: Write KeyB
     end
 
-    S1-->>Coord: Executed OK
-    S2-->>Coord: Executed OK
+    S1-->>Coord: Done
+    S2-->>Coord: Done
 
-    par Release Phase
-        Coord->>S1: ReleaseLock(TxId, KeyA)
-        Coord->>S2: ReleaseLock(TxId, KeyB)
+    par Release
+        Coord->>S1: Unlock KeyA
+        Coord->>S2: Unlock KeyB
     end
 
     Coord-->>Client: OK
@@ -179,7 +193,7 @@ sequenceDiagram
         <ol>
           <li><strong>Key Extraction &amp; Shard Mapping:</strong> The coordinator parses the command keys, hashes each key to its corresponding shard, and groups the keys by target shard ID.</li>
           <li><strong>Monotonic Transaction ID Allocation:</strong> A globally unique, monotonically increasing <code>TxId</code> is generated. This establishes a strict, deterministic ordering across all participating threads.</li>
-          <li><strong>Lock Type Classification:</strong> Commands are classified into Intent Read or Intent Write locks. For example, <code>MGET</code> requires shared read locks; <code>MSET</code> requires exclusive write locks.</li>
+          <li><strong>Lock Type Classification:</strong> Each command is classified by the kind of access it needs: an intent read or an intent write. For example, <code>MGET</code> needs shared read access, which many transactions can hold at once. <code>MSET</code> needs exclusive write access, which only one transaction can hold.</li>
         </ol>
       </section>
 
@@ -192,20 +206,20 @@ sequenceDiagram
           <li><strong>Shard-Local Lock Table:</strong> Each shard thread maintains a lightweight local lock table. When the coordinator sends a <code>ScheduleInShard</code> message, the shard thread checks if the key is currently locked.</li>
           <li><strong>Instant Lock Acquisition:</strong> If no conflicting transaction holds the key, the lock is acquired immediately, and an acknowledgment is signaled to the coordinator.</li>
           <li><strong>Wait Queue Insertion:</strong> If a conflicting transaction is currently holding the key, the new transaction is appended to that key's FIFO wait list inside the shard.</li>
-          <li><strong>Cooperative Fiber Yielding:</strong> While the coordinator fiber waits for lock confirmations across all involved shards, it <strong>yields execution</strong> to the Helio runtime scheduler. The underlying CPU core immediately runs other independent client fibers! There is zero kernel context switching or idle CPU time.</li>
+          <li><strong>Cooperative Fiber Yielding:</strong> While the coordinator fiber waits for lock confirmations across all involved shards, it <strong>yields execution</strong> to the Helio runtime scheduler. The underlying CPU core then runs other independent client fibers. The notes claim this involves no kernel context switching and no idle CPU time.</li>
         </ul>
       </section>
 
       <section id="deadlock-prevention">
         <h2>6. Global Serializability &amp; Monotonic TxId Ordering</h2>
         <p>
-          In multi-threaded distributed locking, acquiring locks across multiple partitions introduces the classic Dining Philosophers deadlock scenario: Transaction 1 locks Key A on Shard 1 and waits for Key B on Shard 2, while Transaction 2 locks Key B on Shard 2 and waits for Key A on Shard 1.
+          In multi-threaded distributed locking, acquiring locks across multiple partitions creates the classic deadlock. Deadlock is a circular wait, where each party holds something the other needs. (The Dining Philosophers problem is the classic illustration: each philosopher holds one fork and waits for the fork held by a neighbour.) Here, Transaction 1 locks Key A on Shard 1 and waits for Key B on Shard 2. Meanwhile, Transaction 2 locks Key B on Shard 2 and waits for Key A on Shard 1. Neither can finish.
         </p>
         <div class="note-box alert alert-success">
           <strong>Deadlock Freedom via Deterministic TxId Ordering:</strong> DragonflyDB guarantees deadlock-free execution by sorting and queuing transactions in strict monotonic <code>TxId</code> order across all shard lock tables.
         </div>
         <p>
-          Because every shard enforces the exact same total order based on <code>TxId</code>, circular wait conditions are mathematically impossible. Transactions execute in serializable order without requiring a heavyweight deadlock detection cycle or rollback/abort mechanisms!
+          Because every shard enforces the same total order based on <code>TxId</code>, a circular wait cannot form. Transactions run in a serializable order without needing a deadlock detector or any rollback or abort mechanism.
         </p>
       </section>
 

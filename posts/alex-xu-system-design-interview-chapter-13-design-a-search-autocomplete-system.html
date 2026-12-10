@@ -111,7 +111,7 @@
     <li><strong>Peak Read QPS ($2\times$):</strong> $\approx 48,000\text{ QPS}$.</li>
     <li><strong>Daily New Query Storage:</strong> Assume $20\%$ of queries are previously unseen strings at $20\text{ bytes}$ each $\implies 10^7\text{ users} \times 10\text{ queries} \times 20\text{ B} \times 20\% \approx 0.4\text{ GB/day}$ of net new storage.</li>
   </ul>
-  <p>At $48,000\text{ QPS}$ peak, running relational <code>SELECT ... WHERE query LIKE 'prefix%' ORDER BY frequency DESC LIMIT 5</code> against disk-backed SQL crashes instantly under full table/index scan saturation.</p>
+  <p>At $48,000\text{ QPS}$ peak, running relational <code>SELECT ... WHERE query LIKE 'prefix%' ORDER BY frequency DESC LIMIT 5</code> against a disk-based SQL database cannot keep up: each request needs an index or table scan.</p>
 </section>
 
 <section id="trie-and-topk-optimization">
@@ -182,7 +182,7 @@ flowchart TB
 <section id="sharding-trending-filtering">
   <h2>5. Frequency-balanced sharding, trending &amp; safety filters</h2>
   <h3>Avoiding naive alphabetical shard skew</h3>
-  <p>If one Trie no longer fits inside a single node's RAM ($&gt; 100\text{ GB}$ across dozens of languages), naively sharding by first letter (<code>Shard 1: a-m</code>, <code>Shard 2: n-z</code>) fails disastrously: <code>'s'</code> and <code>'c'</code> have $20\times$ more English words and searches than <code>'x'</code> or <code>'z'</code>!</p>
+  <p>If one Trie no longer fits inside a single node's RAM ($&gt; 100\text{ GB}$ across dozens of languages), naively sharding by first letter (<code>Shard 1: a-m</code>, <code>Shard 2: n-z</code>) works badly: <code>'s'</code> and <code>'c'</code> have $20\times$ more English words and searches than <code>'x'</code> or <code>'z'</code>!</p>
   <p><strong>Smart Prefix Sharding:</strong> Maintain a historical <strong>Shard Map / Frequency Lookup Table</strong> analyzing actual prefix sizes (<code>Shard 1: a-ag</code>, <code>Shard 2: ah-an</code>, ..., <code>Shard 26: u-z</code>). Query Servers resolve the shard in $O(1)$ local map lookup and balance RAM + QPS uniformly across servers.</p>
   <ul>
     <li><strong>Filtering Offensive / Illegal Suggestions:</strong> Place a dedicated lightweight <strong>Filter Layer</strong> between Trie Cache and API response (fast in-memory regex/blocklist) to strip hate speech, PII, or banned queries instantaneously <em>without</em> waiting hours for an offline Trie rebuild. Delete offending entries physically during the next nightly Worker compaction.</li>

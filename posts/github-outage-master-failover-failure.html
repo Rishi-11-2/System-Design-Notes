@@ -88,7 +88,7 @@
         <span class="badge badge-rounds">GTID Divergence</span>
       </div>
       <h1 class="article-title">Dissecting GitHub Outage: When Automated MySQL Master Failover Fails</h1>
-      <p class="article-subtitle">The catastrophic mechanics of promotion deadlocks: semi-sync fallbacks, errant transaction collisions, and why automated topology failover halted replication across entire clusters.</p>
+      <p class="article-subtitle">The mechanics of promotion deadlocks: semi-sync fallbacks, errant transaction collisions, and why automated topology failover halted replication across entire clusters.</p>
       <div class="article-meta">
         <span class="meta-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> 23 min read</span>
         <span class="meta-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> Outage Dissections</span>
@@ -105,26 +105,26 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Failover Deadlock Abstract</div>
-          <p>Automated database failover is designed to turn a physical server crash into a brief, transparent promotion of a replica. However, when the automated failover process itself fails mid-execution, the resulting state is often far worse than a dead server: <strong>the database enters a failover deadlock</strong>. In this GitHub incident, an automated promotion occurred while semi-synchronous replication was degraded. The newly promoted master lacked transactions that existed on other surviving replicas, creating <strong>Errant Transactions</strong> in MySQL's Global Transaction Identifier (GTID) sets. When replicas refused to replicate from the new master, replication broke across the entire cluster, leaving the platform without an authoritative database.</p>
+          <p>Automated database failover is designed to turn a server crash into a brief, transparent promotion of a replica (a copy of the database that can take over as the primary). However, when the automated failover process itself fails mid-execution, the resulting state is often far worse than a dead server: <strong>the database enters a failover deadlock</strong>. In this GitHub incident, an automated promotion occurred while semi-synchronous replication was degraded. The newly promoted master lacked transactions that existed on other surviving replicas, creating <strong>Errant Transactions</strong> in MySQL's Global Transaction Identifier (GTID) sets. When replicas refused to replicate from the new master, replication broke across the entire cluster, leaving the platform without an authoritative database.</p>
         </div>
 
         <h2 id="the-promise-and-peril-of-automated-failover">1. The Promise and Peril of Automated Master Failover</h2>
         <p>In high-throughput MySQL architectures, automated master failover involves four coordinated steps:</p>
         <ol>
-          <li><strong>Crash Detection:</strong> Orchestrator confirms the primary master is dead via multi-probe consensus.</li>
-          <li><strong>Candidate Evaluation:</strong> Identify the healthiest replica with the most up-to-date binlog coordinates.</li>
-          <li><strong>Promotion:</strong> Set <code>read_only = 0</code> on the candidate and execute promotion hooks.</li>
+          <li><strong>Crash Detection:</strong> Orchestrator (a MySQL topology manager that watches the cluster) confirms the primary master is dead by having several independent probes agree.</li>
+          <li><strong>Candidate Evaluation:</strong> Identify the healthiest replica with the most up-to-date binlog coordinates. The binlog is the log of changes that a server records, and its coordinates show how far a replica has read it.</li>
+          <li><strong>Promotion:</strong> Set <code>read_only = 0</code> on the candidate, which lets it accept writes, and run any promotion hooks (custom scripts that run during the switch).</li>
           <li><strong>Replica Repointing:</strong> Repoint all other replicas in the cluster to replicate from the newly promoted master.</li>
         </ol>
 
-        <p>The entire operation hinges on a fundamental assumption: <em>the promoted candidate must be a superset of all committed data in the cluster</em>. If this invariant fails, catastrophic replication deadlocks occur.</p>
+        <p>The entire operation hinges on a fundamental assumption: <em>the promoted candidate must be a superset of all committed data in the cluster</em>. In other words, it must already hold every transaction that any other replica holds. If this invariant fails, replication deadlocks occur.</p>
 
         <h2 id="the-catch-semi-sync-fallback">2. The Catch: Semi-Synchronous Replication Fallbacks</h2>
-        <p>To prevent data loss, GitHub used MySQL <strong>Semi-Synchronous Replication</strong>. Under semi-sync, the master waits for at least one replica to write each transaction to its relay log before returning success to the client:</p>
+        <p>To prevent data loss, GitHub used MySQL <strong>Semi-Synchronous Replication</strong>. Under semi-sync, the master waits for at least one replica to write each transaction to its relay log (the local copy of changes that a replica has received but not yet applied) before returning success to the client. A transaction is a group of changes that succeeds or fails as a unit.</p>
 
         <div class="callout callout-warning">
           <div class="callout-title">⚠️ The Silent Killer: rpl_semi_sync_master_timeout</div>
-          <p>By default in standard MySQL configurations, if no replica acknowledges a transaction within <code>rpl_semi_sync_master_timeout</code> (e.g. 1,000ms), MySQL <strong>silently falls back to asynchronous replication</strong> to prevent writes from blocking. During this incident, a transient network hiccup caused semi-sync to time out. The master continued committing transactions asynchronously. Moments later, the master crashed. The replica selected for promotion had <em>not</em> received those asynchronous transactions!</p>
+          <p>The timeout variable is <code>rpl_semi_sync_master_timeout</code>, measured in milliseconds. Its default is 10,000 ms (10 seconds). The example in this article uses 1,000 ms. If no replica acknowledges a transaction within that time, MySQL <strong>silently falls back to asynchronous replication</strong> to prevent writes from blocking. In asynchronous replication the master does not wait for replicas at all. During this incident, a transient network hiccup caused semi-sync to time out. The master continued committing transactions asynchronously. Moments later, the master crashed. The replica selected for promotion had <em>not</em> received those asynchronous transactions!</p>
         </div>
 
         <div class="mermaid-diagram-wrapper">
@@ -152,7 +152,7 @@
             <text x="705" y="105" text-anchor="middle" font-size="12" font-weight="700" fill="var(--accent-rose)">Sibling Replica C</text>
             <text x="705" y="125" text-anchor="middle" font-size="10" fill="var(--text-muted)">Received up to GTID 103:</text>
             <rect x="610" y="135" width="190" height="30" rx="3" fill="var(--bg-card)" stroke="var(--accent-rose)" stroke-width="1"/>
-            <text fill="var(--text-heading)" x="705" y="155" text-anchor="middle" font-size="9" font-family="var(--mono)" font-weight="700">UUID: 1-103 (Has 101-103!)</text>
+            <text fill="var(--text-heading)" x="705" y="155" text-anchor="middle" font-size="9" font-family="var(--mono)" font-weight="700">UUID: 1-103 (Has 101-103)</text>
 
             <!-- Repoint Arrow with ERROR -->
             <path d="M 705 190 L 705 270 L 435 270 L 435 190" stroke="var(--accent-rose)" stroke-width="2" stroke-dasharray="4"/>
@@ -164,7 +164,8 @@
         </div>
 
         <h2 id="the-errant-transaction-nightmare">3. The Errant Transaction Nightmare</h2>
-        <p>In MySQL GTID replication, an <strong>Errant Transaction</strong> is a transaction executed on a replica that never existed on the master. When Orchestrator attempted to repoint Replica C to Promoted Master B, MySQL compared their GTID sets:</p>
+        <p>In MySQL GTID replication, every transaction has a Global Transaction Identifier (GTID), written as the server's UUID plus a sequence number. A replica keeps the set of GTIDs it has applied. An <strong>Errant Transaction</strong> is a transaction executed on a replica that never existed on the master.</p>
+        <p>When Orchestrator attempted to repoint Replica C to Promoted Master B, MySQL compared their GTID sets:</p>
 
         $$\text{Master B GTID Set} = \{ 1 \dots 100 \}$$
         $$\text{Replica C GTID Set} = \{ 1 \dots 103 \}$$
@@ -176,7 +177,7 @@
         <p>Every surviving replica in the cluster halted. The cluster was now completely fractured: one master accepting writes, but zero replicas receiving updates, causing read replicas to lag indefinitely and database monitoring to light up in red.</p>
 
         <h2 id="surgical-remediation">4. Surgical Remediation: Errant GTID Injection</h2>
-        <p>Resolving this deadlock required database administrators to execute manual, low-level binary log surgical repairs:</p>
+        <p>Resolving this deadlock required database administrators to make manual, low-level repairs to the binary log and GTID sets. The steps were:</p>
 
         <ol>
           <li><strong>Isolate Errant Transactions:</strong> Run <code>gtid_subtract(Replica_GTID, Master_GTID)</code> to identify the exact missing transactions ($101, 102, 103$).</li>
@@ -190,11 +191,11 @@ SET GTID_NEXT = '3E11FA47-71CA-11E1-9E33-C80AA9429562:103';
 BEGIN; COMMIT;
 SET GTID_NEXT = 'AUTOMATIC';</code></pre>
           </li>
-          <li><strong>Resume Replication:</strong> Issue <code>START SLAVE</code> on Replica C. Because Master B now contains matching GTID entries in its history, Replica C accepts Master B as valid and replication resumes.</li>
+          <li><strong>Resume Replication:</strong> Issue <code>START SLAVE</code> on Replica C. (Newer MySQL versions name this command <code>START REPLICA</code>.) Because Master B now contains matching GTID entries in its history, Replica C accepts Master B as valid and replication resumes.</li>
         </ol>
 
         <h2 id="hardening-automated-failovers">5. Hardening Automated Failovers Against Deadlock</h2>
-        <p>To eliminate promotion deadlocks permanently, modern production architectures implement three foundational safeguards:</p>
+        <p>To eliminate promotion deadlocks, modern production architectures use three safeguards:</p>
 
         <pre><code class="language-text">1. Strict Semi-Sync Without Fallback:
    └── Set rpl_semi_sync_master_timeout = 1000000000 (effectively infinite).
@@ -214,9 +215,9 @@ SET GTID_NEXT = 'AUTOMATIC';</code></pre>
 
         <h2 id="engineering-takeaways">6. Systems Engineering Takeaways</h2>
         <ol>
-          <li><strong>A Silent Fallback is an Outage in Disguise:</strong> Semi-sync replication that silently degrades to async on timeout gives engineers a false sense of security. You believe you have zero RPO (Recovery Point Objective), but the moment a network blip occurs, you are completely vulnerable to data loss and errant transactions.</li>
+          <li><strong>A Silent Fallback is an Outage in Disguise:</strong> Semi-sync replication that silently degrades to async on timeout gives engineers a false sense of security. You believe you have zero RPO (Recovery Point Objective, the maximum amount of recent data you can afford to lose), but the moment a network blip occurs, you are fully exposed to data loss and errant transactions.</li>
           <li><strong>GTID Guarantees Consistency at the Cost of Liveness:</strong> GTID prevents data divergence by refusing to replicate from masters that lack history. It prioritizes consistency over availability. Automated failover systems must be equipped to reconcile GTID gaps automatically.</li>
-          <li><strong>Test Failed Failovers in Production:</strong> Don't just test happy-path failovers. Inject packet loss to trigger semi-sync degradation, kill the master mid-flight, and verify whether your failover automation deadlocks or completes cleanly.</li>
+          <li><strong>Test Failed Failovers in Production:</strong> Don't just test happy-path failovers. Inject packet loss to trigger semi-sync degradation, kill the master mid-flight, and verify whether your failover automation deadlocks or completes without errors.</li>
         </ol>
       </article>
 
