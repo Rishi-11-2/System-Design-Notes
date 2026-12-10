@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../theme.css?v=3.3">
   <link rel="stylesheet" href="../blog-theme.css?v=3.3">
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.4">
   <script>
     (function() {
       const saved = localStorage.getItem('theme');
@@ -105,7 +105,11 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Database Internals Incident Abstract</div>
-          <p>Developers routinely assume that adding an index to a relational database is a purely additive optimization: at best it accelerates queries; at worst it takes up disk space. In this classic infrastructure incident, GitHub added what appeared to be an innocuous secondary index to a core multi-million-row table. Instead of accelerating traffic, the new index tricked the <strong>MySQL Cost-Based Optimizer (CBO)</strong> into an catastrophic <strong>Index Flip</strong>. Rather than executing a 1ms indexed B+ tree seek, MySQL switched query execution plans to scan millions of rows under an <code>ORDER BY ... LIMIT</code> clause. Concurrently executed across thousands of web requests, database CPU surged to 100%, connections backed up, and the platform collapsed.</p>
+          <p>Developers routinely assume that adding an index to a relational database is a purely additive optimization: at best it accelerates queries; at worst it takes up disk space. In this classic infrastructure incident, GitHub added what appeared to be an innocuous secondary index to a core multi-million-row table. Instead of accelerating traffic, the new index led the <strong>MySQL Cost-Based Optimizer (CBO)</strong>, the component that chooses how each query runs, to a harmful <strong>Index Flip</strong>. Rather than executing a 1ms indexed B+ tree seek, MySQL switched query execution plans to scan millions of rows under an <code>ORDER BY ... LIMIT</code> clause. Concurrently executed across thousands of web requests, database CPU surged to 100%, connections backed up, and the platform collapsed.</p>
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: about the figures</div>
+          <p>The query, row counts and timings below come from the source notes. GitHub's public post-incident write-ups (for example the <a href="https://github.blog/news-insights/company-news/february-service-disruptions-post-incident-analysis/">February service disruptions analysis</a>) describe database-load incidents in general terms and do not publish these exact numbers.</p>
         </div>
 
         <h2 id="the-innocent-schema-change">1. The Innocent Schema Migration</h2>
@@ -133,10 +137,10 @@ INDEX idx_created_at (created_at);</code></pre>
           <div class="callout-title">⚠️ The Optimizer Cost Calculation Trap</div>
           <p>MySQL's Cost-Based Optimizer calculates two competing query execution paths:</p>
           <ul>
-            <li><strong>Path A (idx_repo_created):</strong> Scan rows matching <code>repository_id = 12345</code>, already sorted. Cost estimate: $C_A$.</li>
+            <li><strong>Path A (idx_repo_created):</strong> Scan rows matching <code>repository_id = 12345</code>, already sorted. Cost estimate: $C_A$. The optimizer compares this estimate with the estimate for Path B and picks the lower one.</li>
             <li><strong>Path B (idx_created_at):</strong> Read the <code>idx_created_at</code> index backwards, hoping to find 30 rows matching <code>repository_id = 12345</code> quickly, avoiding any sorting.</li>
           </ul>
-          <p>Because the query included <code>LIMIT 30</code>, the optimizer believed it only needed to read 30 rows from the new index! It failed to realize that repository 12345 was a low-volume repository whose records were scattered sparsely across <strong>50,000,000 rows</strong> in the global <code>created_at</code> index. Path B resulted in scanning <strong>12,000,000 index pages</strong> instead of 30 rows!</p>
+          <p>Because the query included <code>LIMIT 30</code>, the optimizer believed it only needed to read 30 rows from the new index. It failed to realize that repository 12345 was a low-volume repository whose records were scattered sparsely across <strong>50,000,000 rows</strong> in the global <code>created_at</code> index. Path B resulted in scanning <strong>12,000,000 index pages</strong> instead of 30 rows.</p>
         </div>
 
         <div class="mermaid-diagram-wrapper">
@@ -181,9 +185,9 @@ INDEX idx_created_at (created_at);</code></pre>
         <p>Because this dashboard query was executed on nearly every repository pageview, the impact was immediate and non-linear:</p>
         <ol>
           <li><strong>CPU Spike:</strong> Scanning millions of rows across hundreds of concurrent threads drove MySQL server CPU utilization from 20% to <strong>100%</strong> in 15 seconds.</li>
-          <li><strong>Lock Contention:</strong> Long-running queries acquired read view locks, stalling the InnoDB purge thread and causing the undo log to balloon.</li>
-          <li><strong>Connection Queue Overflow:</strong> Web workers waited 8+ seconds for query results. The connection pool hit its <code>max_connections</code> cap (2,000 connections). ProxySQL began rejecting queries with <code>Max connections reached</code>.</li>
-          <li><strong>Health Check Timeouts:</strong> Orchestrator probes could not establish connections to execute heartbeats, falsely assuming the master had died and triggering chaotic automated failovers.</li>
+          <li><strong>Lock Contention:</strong> Long-running queries kept old row versions visible to their snapshots (read views). The InnoDB purge thread, which removes old row versions once nothing needs them, was blocked from cleaning up, so the undo log (the store of old row versions) grew very large.</li>
+          <li><strong>Connection Queue Overflow:</strong> Web workers waited 8+ seconds for query results. The connection pool hit its <code>max_connections</code> cap (2,000 connections). ProxySQL, the proxy that sits between the web workers and MySQL, began rejecting queries with <code>Max connections reached</code>.</li>
+          <li><strong>Health Check Timeouts:</strong> Orchestrator, the tool that monitors MySQL topology and promotes replicas, could not open connections to run its heartbeat checks. It therefore assumed the primary (master) had died and started automated failovers.</li>
         </ol>
 
         <h2 id="engineering-solutions">4. Engineering Solutions: Defeating Optimizer Inversion</h2>
@@ -202,13 +206,13 @@ LIMIT 30;</code></pre>
 
         <div class="card" style="margin-bottom: 8px;">
           <div class="card-title">Solution 2: MySQL 8.0 Invisible Indexes</div>
-          <p>In modern MySQL versions, indexes can be created in an <strong>INVISIBLE</strong> state. The optimizer ignores the index during query planning while the storage engine maintains it in the background. Engineers can test queries explicitly using <code>USE INDEX</code> in staging before making it globally visible:</p>
+          <p>In MySQL 8.0 and later, an index can be created in an <strong>INVISIBLE</strong> state. The optimizer ignores it when planning queries, but the storage engine keeps it updated on every write. Engineers can then test queries against it, for example with a <code>USE INDEX</code> hint, or by enabling the <code>use_invisible_indexes</code> optimizer switch for their own session. They check the query plans and make the index visible once the plans look correct. The <a href="https://dev.mysql.com/doc/refman/8.0/en/invisible-indexes.html">MySQL 8.0 invisible indexes documentation</a> describes this behavior. Example:</p>
           <pre><code class="language-sql">-- Create index invisibly first
 CREATE INDEX idx_created_at ON issues (created_at) INVISIBLE;
 
 -- Validate performance in production canary session:
 SET SESSION optimizer_switch = 'use_invisible_indexes=on';
-EXPLAIN SELECT ...; -- Verify no plan regressions occur!
+EXPLAIN SELECT ...; -- Check that no plan regressions occur
 
 -- Safely make visible:
 ALTER TABLE issues ALTER INDEX idx_created_at VISIBLE;</code></pre>
@@ -224,7 +228,7 @@ SET GLOBAL max_execution_time = 1000;</code></pre>
         <h2 id="engineering-takeaways">5. Systems Engineering Takeaways</h2>
         <ol>
           <li><strong>Indexes Are Not Purely Additive:</strong> Adding an index alters the statistical cost model of every query touching that table. A new index can inadvertently degrade existing queries from $O(\log n)$ to $O(n)$.</li>
-          <li><strong>Beware of ORDER BY ... LIMIT Optimization Traps:</strong> MySQL's optimizer treats <code>LIMIT</code> as an aggressive cost discount. If an index matches the <code>ORDER BY</code> column, the optimizer will frequently choose a massive index scan over an indexed <code>WHERE</code> filter.</li>
+          <li><strong>Beware of ORDER BY ... LIMIT Optimization Traps:</strong> MySQL's optimizer reads <code>LIMIT</code> as a sign that only a few rows will be needed, which can make a long index scan look cheap. If an index matches the <code>ORDER BY</code> column, the optimizer will frequently choose a massive index scan over an indexed <code>WHERE</code> filter.</li>
           <li><strong>Automate EXPLAIN Diffing in CI/CD:</strong> Never deploy schema changes without automated query plan verification. Compare <code>EXPLAIN</code> plans on production clones before and after migrations to catch plan inversions before deployment.</li>
         </ol>
       </article>
@@ -283,6 +287,6 @@ SET GLOBAL max_execution_time = 1000;</code></pre>
     </div>
   </footer>
 
-  <script src="../assets/js/main.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.4"></script>
 </body>
 </html>

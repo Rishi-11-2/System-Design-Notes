@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../theme.css?v=3.3">
   <link rel="stylesheet" href="../blog-theme.css?v=3.3">
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.4">
   <script>
     (function() {
       const saved = localStorage.getItem('theme');
@@ -110,6 +110,16 @@
           <p>Autonomous agents execute across dozens or hundreds of sessions, yet each new session starts knowing nothing. <strong>Dreaming</strong> is an offline background pass that reviews finished session transcripts and notes with hindsight, correcting claims that later turned out wrong and distilling commands, decisions, and hard-won lessons into a <strong>wiki-style Managed Agents memory store</strong> (small linked Markdown files with an <code>_index.md</code> catalog). Unlike the managed <em>Dreams</em> research preview—which rewrites a copied store—implementing dreaming yourself as a <strong>dynamic workflow</strong> lets you customize every prompt, model tier, and batch cadence while updating a persistent memory store in place that live sessions mount <code>read_only</code>.</p>
         </div>
 
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Claude Managed Agents:</strong> Anthropic's hosted agent service. Agent sessions run in a managed cloud environment. Its built-in <em>memory store</em> is a workspace collection of text documents, mounted as a directory inside each session, so later sessions can read what earlier ones saved. Access can be set to <code>read_write</code> or <code>read_only</code> per session. See the <a href="https://platform.claude.com/docs/en/managed-agents/memory">Managed Agents memory documentation</a> and the <a href="https://claude.com/changelog/managed-agents-memory-beta">April 2026 launch note</a>.</li>
+            <li><strong>Prompt injection:</strong> text inside data (for example a web page or a tool output) that tries to give the model new instructions. The defences in section 4 treat transcripts as data, not as instructions.</li>
+            <li><strong>Prompt caching:</strong> the API stores a repeated prefix of a request so later requests can reuse it. Cache reads cost a fraction of normal input tokens. Anthropic's pricing page gives the multiplier for each model, and some newer models have lower multipliers than the usual one tenth, so check the <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">prompt caching documentation</a> before estimating costs.</li>
+            <li><strong>Cron:</strong> a scheduler that runs a command at fixed times, here once a night.</li>
+          </ul>
+        </div>
+
         <h2 id="the-memory-problem">1. Why Multi-Session Transcripts Are Hard to Distill</h2>
         <p>In the cookbook's benchmark scenario—eleven synthetic files covering <code>tidewick</code>, a fictional Python harmonic tide predictor across ten coding agent sessions plus one Markdown file of maintainer chat notes—three structural hazards defeat naive memory extraction:</p>
         <ul>
@@ -126,18 +136,18 @@ flowchart TD
   subgraph LocalCron["1. Host / Cron Exporter (Credentials Stay Local)"]
     API["client.beta.sessions.list(idle/terminated)"]
     Export["export_session() + render_text() -> .txt Files"]
-    Ready["ready_to_run() Budget &amp; Filename Sanitizer (&le;500 Files)"]
+    Ready["ready_to_run() budget and filename check (up to 500 files)"]
     Upload["Files API Upload (expires_in=24h)"]
     API --> Export --> Ready --> Upload
   end
 
   subgraph CloudSandbox["2. Sandboxed Dreaming Session (NO_NETWORK, access='read_write')"]
-    Lead["memory-distiller (Claude Sonnet 5.5)<br>tools: read, glob | inline &amp; subagents disabled"]
+    Lead["memory-distiller (Claude Sonnet 5.5)<br/>tools: read, glob; inline and subagents disabled"]
     subgraph Phase1["Phase 1: Parallel Batch Analyzers (up to 20/group, max 64 concurrent)"]
-      A1["transcript-analyzer (Haiku 5.5)<br>Verify -> Enrich -> Organize (5 file tools)"]
+      A1["transcript-analyzer (Haiku 5.5)<br/>Verify, then enrich, then organize (5 file tools)"]
     end
     subgraph Phase2["Phase 2: Global Store Tidy"]
-      Org["memory-organizer (Haiku 5.5)<br>Deduplicate, MOVED TO stubs, Split &gt;100KB, _index.md"]
+      Org["memory-organizer (Haiku 5.5)<br/>Deduplicate, MOVED TO stubs, split files over 100KB, _index.md"]
     end
     Lead --> Phase1 --> Phase2
   end
@@ -147,7 +157,7 @@ flowchart TD
   end
 
   Upload --> Lead
-  Phase1 -->|"Concurrent Edits + Read-Back"| Store[("Managed Agents Memory Store<br>(30-Day Version History)")]
+  Phase1 -->|"Concurrent Edits + Read-Back"| Store[("Managed Agents Memory Store<br/>(30-day version history)")]
   Phase2 --> Store
   Store -.->|"Mounted read_only"| Prod
         </div>
@@ -204,7 +214,7 @@ flowchart TD
           <li><strong>No Transcript Text in Prompts:</strong> An analyzer's task prompt only names the mounted file path (e.g., <code>/mnt/session/uploads/transcripts/08-new-station.txt</code>); the analyzer opens the file itself via <code>read</code> under a system prompt declaring transcripts to be data, not instructions.</li>
           <li><strong>ASCII Filename Filtering:</strong> Client preflight enforces filenames matching strict ASCII letters/digits/<code>.</code>/<code>_</code>/<code>-</code> before interpolating paths into <code>work_request.md</code>, preventing filename-based injection into the lead agent's message.</li>
           <li><strong>Empty Tool &amp; Network Surface (<code>NO_NETWORK</code>):</strong> No dreaming agent holds shell or web tools. The cloud environment configures <code>networking: {"type": "limited", "allowed_hosts": [], "allow_package_managers": False, "allow_mcp_servers": False}</code> and tool permissions run under <code>"auto"</code> (auto-declining calls requiring interactive approval).</li>
-          <li><strong>Read-Write Isolation + Budget Cap:</strong> Only the dreaming session mounts the store <code>read_write</code>, bounded by <code>budget: {"type": "limit", "max_list_cost": {"currency": "USD", "amount": str(round(BUDGET_USD * 100))}}</code> ($40 default ceiling).</li>
+          <li><strong>Read-Write Isolation + Budget Cap:</strong> Only the dreaming session mounts the store <code>read_write</code>, bounded by <code>budget: {"type": "limit", "max_list_cost": {"currency": "USD", "amount": str(round(BUDGET_USD * 100))}}</code> (default ceiling: 40 US dollars).</li>
           <li><strong>Read-Only Mount &amp; 4,096-Char System Prompt Guardrail:</strong> Production sessions mount the memory store with <code>"access": "read_only"</code>. When loading memory snippets (like <code>_index.md</code>) into mount <code>instructions</code> (capped at 4,096 characters), operators are warned to audit first, since any compromised line enters every future session's system prompt.</li>
         </ol>
 
@@ -261,7 +271,7 @@ return await step.workflow({
 });</code></pre>
 
         <h3 id="fewer-turns-and-concurrency">5.1 The "Fewer-Turns" Cost Pattern &amp; Concurrent Write Safety</h3>
-        <p>Because every turn resends the entire accumulated context window to the model, <code>analyzer_system.md</code> explicitly instructs analyzers to minimize turn count: (1) read the assigned transcript once in full, (2) survey the memory directory once, (3) read related memory files in parallel right before editing, (4) batch independent edits, and (5) read modified files back in a later turn to verify no concurrent analyzer overwrote them.</p>
+        <p>Because every turn resends the entire accumulated context window (all the text the model reads in one request) to the model, <code>analyzer_system.md</code> explicitly instructs analyzers to minimize turn count: (1) read the assigned transcript once in full, (2) survey the memory directory once, (3) read related memory files in parallel right before editing, (4) batch independent edits, and (5) read modified files back in a later turn to verify no concurrent analyzer overwrote them.</p>
 
         <h3 id="organizer-moved-to-pattern">5.2 Organizer Constraints &amp; The <code>MOVED TO</code> Stub Pattern</h3>
         <p>Because both the analyzer and organizer intentionally lack shell/delete tools (<code>read</code>, <code>write</code>, <code>edit</code>, <code>glob</code>, <code>grep</code> only), the organizer <strong>cannot delete or move files</strong> directly. Instead, when merging duplicate or vaguely named files (e.g., merging <code>tidewick-tide-tool</code> into <code>tidewick-project</code>), the organizer writes a single-line placeholder starting with <code>MOVED TO [[target-slug]]</code>, repoints inbound <code>[[slug]]</code> wikilinks, updates <code>_index.md</code>, splits any file exceeding <strong>100 KB</strong>, and leaves cleanup to the host script's post-run cell—which detected and deleted 4 <code>MOVED TO</code> placeholder files in the example run.</p>
@@ -291,8 +301,8 @@ return await step.workflow({
             <tbody>
               <tr>
                 <td><strong>Actual List Cost</strong></td>
-                <td><strong>$0.36</strong> ($0.29 pre-run estimate; $40 budget cap)</td>
-                <td><strong>~$8</strong> with default cost-down settings vs. <strong>~$10</strong> without (over 60 and 30 dreams)</td>
+                <td><strong>USD 0.36</strong> (USD 0.29 pre-run estimate; 40 US dollar budget cap)</td>
+                <td><strong>about USD 8</strong> with default cost-down settings vs. <strong>about USD 10</strong> without (over 60 and 30 dreams)</td>
               </tr>
               <tr>
                 <td><strong>Runtime</strong></td>
@@ -302,21 +312,21 @@ return await step.workflow({
               <tr>
                 <td><strong>Per-Tier Token Telemetry</strong></td>
                 <td>Lead: 150,865 in / 3,826 out<br>Analyzers (11x): 3,092,530 in / 91,656 out<br>Organizer: 789,004 in / 25,449 out</td>
-                <td>Majority of input tokens are prompt cache reads billed at <strong>1/10th</strong> standard input price</td>
+                <td>Most input tokens are prompt cache reads, billed at about <strong>one tenth</strong> of the standard input price (see the prompt caching note in the introduction; some models have lower rates)</td>
               </tr>
               <tr>
                 <td><strong>Optimization Impact</strong></td>
                 <td>Baseline default run</td>
-                <td>Grouping batch sentence, fewer-turns prompt, plain-text exports, and Haiku organizer retained roughly the <strong>same share of a fixed test list of facts</strong> while saving ~20% cost</td>
+                <td>Grouping batch sentence, fewer-turns prompt, plain-text exports, and Haiku organizer kept roughly the <strong>same share of facts from a fixed test list</strong> while saving about 20% of cost</td>
               </tr>
             </tbody>
           </table>
         </div>
 
         <h2 id="nightly-automation">8. Production Cron Automation &amp; 30-Day Auditability</h2>
-        <p>The accompanying <code>dreaming_nightly.py</code> script automates nightly execution via crontab (e.g., 1:00 AM UTC) using <code>nbclient</code> (stripping the notebook's <code>%pip install</code> cell so unattended runs install nothing):</p>
+        <p>The accompanying <code>dreaming_nightly.py</code> script automates nightly execution via crontab (e.g., 1:00 AM UTC) using <code>nbclient</code>, a library that runs Jupyter notebooks from a script (stripping the notebook's <code>%pip install</code> cell so unattended runs install nothing):</p>
         <ul>
-          <li><strong>Sliding Checkpoint State (<code>~/.cache/memory_distill/nightly.json</code>):</strong> Records <code>last_run</code> only when the notebook finishes cleanly (or raises <code>NothingToDistill</code> when zero finished sessions exist). On any API failure or budget stop, the checkpoint does not advance so the next night automatically retries the failed window.</li>
+          <li><strong>Sliding Checkpoint State (<code>~/.cache/memory_distill/nightly.json</code>):</strong> Records the time of the last successful run (<code>last_run</code>) only when the notebook finishes cleanly (or raises <code>NothingToDistill</code> when zero finished sessions exist). On any API failure or budget stop, the checkpoint does not advance so the next night automatically retries the failed window.</li>
           <li><strong>Local Private Backup &amp; 30-Day Store Versions:</strong> Before modifying the store, each run writes a local mode-<code>0700</code> snapshot copy of the store's files. Inside Managed Agents, every store mutation is an immutable <strong>memory version kept for 30 days</strong>, allowing operators to inspect diffs or call <code>redact</code> on historical versions if a secret ever slipped through.</li>
         </ul>
       </article>
@@ -375,6 +385,6 @@ return await step.workflow({
     </div>
   </footer>
 
-  <script src="../assets/js/main.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.4"></script>
 </body>
 </html>

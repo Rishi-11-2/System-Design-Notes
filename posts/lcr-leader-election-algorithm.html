@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../theme.css?v=3.3">
   <link rel="stylesheet" href="../blog-theme.css?v=3.3">
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.4">
   <script>
     (function() {
       const saved = localStorage.getItem('theme');
@@ -103,21 +103,22 @@
       <article class="prose">
         <div class="callout callout-note">
           <div class="callout-title">📌 Primary Algorithmic Takeaway: Symmetry Breaking with Unidirectional Flow</div>
-          <p>In distributed systems lacking a centralized authority, <strong>Leader Election</strong> is the foundational symmetry-breaking primitive required for coordination, primary-backup replication, and mutual exclusion. The <strong>LeLann-Chang-Roberts (LCR)</strong> algorithm achieves leader election in a unidirectional ring of $n$ processes using strictly local message forwarding rules without requiring global network knowledge. While its adversarial worst-case message complexity is $\mathcal{O}(n^2)$ when node identifiers are arranged in decreasing order, its expected message complexity across random permutations is strictly $\Theta(n \log n)$, derived elegantly via <strong>Harmonic Numbers</strong>.</p>
+          <p>In distributed systems lacking a centralized authority, <strong>Leader Election</strong> is the foundational symmetry-breaking primitive required for coordination, primary-backup replication, and mutual exclusion. The <strong>LeLann-Chang-Roberts (LCR)</strong> algorithm achieves leader election in a unidirectional ring of $n$ processes. Each process uses only local message-forwarding rules and needs no global knowledge of the network. Its worst-case message count is $\mathcal{O}(n^2)$, which occurs when node identifiers are arranged in decreasing order around the ring. Its expected message count over random arrangements is $\Theta(n \log n)$, which follows from the <strong>Harmonic Numbers</strong>.</p>
+          <p>Here, $\mathcal{O}$ (upper bound) and $\Theta$ (tight bound) describe how the message count grows with $n$, the number of processes.</p>
         </div>
 
         <h2 id="intro-leader-election">1. Introduction to Leader Election in Ring Topologies</h2>
         <p>In distributed computing, many coordination problems (such as distributed locking, log compaction, transaction coordination, and view changes) require electing a single distinguished node known as the <strong>Leader</strong>. The fundamental challenge is <strong>symmetry breaking</strong>: if all nodes execute identical code and possess identical local views, how can one node deterministically distinguish itself without an external arbiter?</p>
 
-        <p>The standard academic model begins with a <strong>Ring Network Topology</strong>. Ring networks represent the minimal 2-regular connected graph structure where each node communicates solely with its immediate neighbors. Formally proposed by Gérard LeLann (1977) and refined by Ernest Chang and Rosemary Roberts (1979), the <strong>LCR algorithm</strong> solves leader election on a ring with the minimal possible communication capability: a strictly <strong>unidirectional ring</strong> where messages can only travel in one direction (conventionally clockwise).</p>
+        <p>The standard academic model begins with a <strong>Ring Network Topology</strong>. A ring is a connected graph in which every node has exactly two neighbours (a "2-regular" graph), and each node talks only to those two neighbours. Formally proposed by Gérard LeLann (1977) and refined by Ernest Chang and Rosemary Roberts (1979), the <strong>LCR algorithm</strong> solves leader election on a ring with the minimal possible communication capability: a strictly <strong>unidirectional ring</strong> where messages can only travel in one direction (conventionally clockwise).</p>
 
         <h2 id="system-model">2. System Model &amp; Network Assumptions</h2>
         <p>The formal execution model assumes:</p>
         <ul>
           <li><strong>Network Topology:</strong> A directed ring graph $G = (V, E)$ containing $n = |V|$ processes denoted $p_1, p_2, \dots, p_n$. Communication channels are unidirectional: each process $p_i$ can only transmit messages to its clockwise successor $p_{i+1}$ and receive messages from its counter-clockwise predecessor $p_{i-1}$ (with indices evaluated modulo $n$).</li>
-          <li><strong>Unique Identifiers (UIDs):</strong> Each process $p_i$ is assigned a unique, totally ordered identifier $\text{UID}(p_i) \in \mathcal{U}$, such that $\text{UID}(p_i) \neq \text{UID}(p_j)$ for all $i \neq j$.</li>
+          <li><strong>Unique Identifiers (UIDs):</strong> Each process has a unique identifier (UID), a value that can be compared with others. Each process $p_i$ is assigned a unique, totally ordered identifier $\text{UID}(p_i) \in \mathcal{U}$, such that $\text{UID}(p_i) \neq \text{UID}(p_j)$ for all $i \neq j$.</li>
           <li><strong>No Global Topology Knowledge:</strong> Processes do not know the total ring size $n$, nor do they know the UIDs or positions of other processes on the ring (the algorithm is <em>uniform</em>).</li>
-          <li><strong>Reliable FIFO Channels:</strong> Messages are delivered reliably without corruption, loss, or reordering.</li>
+          <li><strong>Reliable FIFO Channels:</strong> Messages are delivered reliably, without corruption, loss, or reordering. FIFO means "first in, first out": messages arrive in the order they were sent.</li>
           <li><strong>Objective:</strong> Exactly one process (conventionally the process with the maximum UID, $\text{UID}_{\max}$) must transition its local state to <code>LEADER</code>, while all other $n-1$ processes transition to <code>FOLLOWER</code>.</li>
         </ul>
 
@@ -165,7 +166,7 @@
             <text x="120" y="80" text-anchor="middle" font-family="var(--sans)" font-size="11" font-weight="700" fill="var(--text-heading)">LCR Comparison Filter</text>
             <text x="35" y="100" font-family="var(--mono)" font-size="9.5" fill="var(--primary)">v &gt; UID:  Forward v</text>
             <text x="35" y="120" font-family="var(--mono)" font-size="9.5" fill="var(--accent-rose)">v &lt; UID:  Drop / Discard</text>
-            <text x="35" y="140" font-family="var(--mono)" font-size="9.5" fill="var(--accent-emerald)">v == UID: Elected Leader!</text>
+            <text x="35" y="140" font-family="var(--mono)" font-size="9.5" fill="var(--accent-emerald)">v == UID: Elected leader</text>
 
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -182,7 +183,7 @@
             <ul>
               <li><strong>If $v > \text{UID}(p_i)$ :</strong> Process $p_i$ forwards $v$ to its clockwise neighbor. (A process with a larger UID exists in the network, so $p_i$ knows it cannot be the leader).</li>
               <li><strong>If $v < \text{UID}(p_i)$ :</strong> Process $p_i$ <strong>discards (swallows) $v$</strong> and forwards nothing. (The candidate $v$ is strictly smaller than $p_i$ and can never be $\text{UID}_{\max}$).</li>
-              <li><strong>If $v = \text{UID}(p_i)$ :</strong> Process $p_i$'s own identifier has traversed all $n$ nodes in the ring and returned back to its origin without being swallowed by any larger node! Process $p_i$ terminates the election, transitions its status to <code>LEADER</code>, and sends an elected announcement around the ring.</li>
+              <li><strong>If $v = \text{UID}(p_i)$ :</strong> Process $p_i$'s own identifier has traveled all $n$ nodes in the ring and returned to its origin without being swallowed by any larger node. Process $p_i$ terminates the election, transitions its status to <code>LEADER</code>, and sends an elected announcement around the ring.</li>
             </ul>
           </li>
         </ol>
@@ -192,7 +193,7 @@
 
         $$\text{Ring Arrangement: } \text{UID}(p_1) > \text{UID}(p_2) > \text{UID}(p_3) > \dots > \text{UID}(p_n)$$
 
-        <p>Let $\text{UID}(p_1) = n, \text{UID}(p_2) = n-1, \dots, \text{UID}(p_n) = 1$. Let us trace how many hops each process's identifier travels before encountering a larger node:</p>
+        <p>Let $\text{UID}(p_1) = n, \text{UID}(p_2) = n-1, \dots, \text{UID}(p_n) = 1$. A <em>hop</em> is one message transfer from a process to its clockwise neighbour. Let us trace how many hops each process's identifier travels before a larger identifier stops it:</p>
 
         <ul>
           <li><strong>Process $p_1$ ($\text{UID} = n$):</strong> Since $n$ is the maximum identifier, it is larger than every node it encounters. It travels through all $n$ nodes and completes a full circuit. <strong>Messages = $n$</strong>.</li>
@@ -206,7 +207,7 @@
 
         $$M_{\text{worst}} = \sum_{k=1}^n k = \frac{n(n+1)}{2} = \frac{n^2 + n}{2} = \Theta(n^2)$$
 
-        <p>For a ring of $n = 1,000$ nodes in reverse order, the LCR algorithm transmits over <strong>500,500 messages</strong>!</p>
+        <p>For a ring of $n = 1,000$ nodes in reverse order, the LCR algorithm transmits over <strong>500,500 messages</strong>.</p>
 
         <h2 id="best-case-analysis">5. Best-Case Analysis: $\Theta(n)$ Direct Elimination</h2>
         <p>The best-case execution occurs when the processes are arranged in <strong>strictly increasing order</strong> along the direction of clockwise transmission:</p>
@@ -228,6 +229,16 @@
         <p>What is the expected message complexity when the $n$ distinct UIDs are placed <strong>uniformly at random</strong> on the ring? (Assuming all $n!$ permutations of node assignments are equally likely).</p>
 
         <p>We analyze the expected number of hops traversed by any arbitrary node's identifier using indicator random variables.</p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the probability tools used below</div>
+          <ul>
+            <li><strong>Expected value:</strong> the average outcome over all possible random arrangements, weighted by how likely each one is.</li>
+            <li><strong>Indicator variable:</strong> a variable that equals 1 if an event happens and 0 otherwise. Its expected value is simply the probability of the event.</li>
+            <li><strong>Linearity of expectation:</strong> the expected value of a sum equals the sum of the expected values. It holds even when the terms depend on each other, which is why the per-node results can be added together.</li>
+            <li><strong>Harmonic number:</strong> $H_n = 1 + \tfrac{1}{2} + \dots + \tfrac{1}{n}$, which grows like $\ln n$.</li>
+          </ul>
+          <p>Chang and Roberts (1979) published the average-case result. Two standard references are the <a href="https://www.cs.mcgill.ca/~carl/changandroberts.pdf">original paper</a> and the <a href="https://cs.yale.edu/homes/aspnes/pinewiki/LeaderElection.html">Aspnes leader-election notes</a>.</p>
+        </div>
 
         <h3 id="probabilistic-formulation">Probabilistic Formulation</h3>
         <p>Consider the message generated by process $p_i$. Let this message travel clockwise along the sequence of nodes $p_{i+1}, p_{i+2}, \dots, p_{i+k}$.</p>
@@ -269,7 +280,7 @@
 
         <div class="callout callout-note">
           <div class="callout-title">💡 Significance of the Harmonic Bound</div>
-          <p>Even though an adversarial placement of nodes produces an $\mathcal{O}(n^2)$ communication storm, an uncoordinated random placement yields an exceptionally efficient $\Theta(n \log n)$ message complexity without requiring any modifications to the algorithm or bidirectional channels!</p>
+          <p>Even though an adversarial placement of nodes produces an $\mathcal{O}(n^2)$ burst of messages, a random placement gives an expected $\Theta(n \log n)$ message count. This needs no change to the algorithm and no bidirectional channels.</p>
         </div>
 
         <h2 id="algorithm-comparison">7. LCR vs. HS vs. Bully Algorithm Comparison</h2>
@@ -325,7 +336,7 @@
         <h2 id="engineering-lessons">8. Distributed Systems Engineering Lessons</h2>
         <ol>
           <li><strong>Minimal Channel Capability:</strong> LCR proves that leader election does not require bidirectional links or full network mesh topologies. A single unidirectional ring with $O(n)$ total edges is sufficient to break symmetry deterministically.</li>
-          <li><strong>Adversarial vs. Random Complexity:</strong> When designing distributed protocols, worst-case polynomial bounds often conceal outstanding average-case behavior. For LCR, random node bootstrapping guarantees near-optimal $\Theta(n \log n)$ traffic.</li>
+          <li><strong>Adversarial vs. Random Complexity:</strong> When designing distributed protocols, worst-case polynomial bounds often conceal outstanding average-case behavior. For LCR, random placement of nodes gives an expected traffic level of $\Theta(n \log n)$, which is far below the worst case.</li>
           <li><strong>The Price of Asymmetry:</strong> In LCR, the leader node does all the heavy communication lifting (its packet traverses the entire ring), whereas smaller nodes are rapidly silenced. This property naturally protects low-powered or edge nodes from network overload.</li>
           <li><strong>Handling Crash Failures:</strong> In an asynchronous ring, a single node crash breaks the ring topology, causing packets to be lost forever. Production rings (like Apache Cassandra's token ring) implement virtual nodes and Gossip-based failure detectors (like Phi Accrual) to bypass dead nodes dynamically.</li>
         </ol>
@@ -389,6 +400,6 @@
     </div>
   </footer>
 
-  <script src="../assets/js/main.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.4"></script>
 </body>
 </html>

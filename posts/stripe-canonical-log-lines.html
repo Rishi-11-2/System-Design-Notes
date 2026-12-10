@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../theme.css?v=3.3">
   <link rel="stylesheet" href="../blog-theme.css?v=3.3">
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.4">
   <script>
     (function() {
       const saved = localStorage.getItem('theme');
@@ -111,14 +111,14 @@
 
       <div class="mermaid">
 flowchart TD
-  subgraph BrokenWorld["Traditional Fragmented Logging (The 3 AM Nightmare)"]
-    R1["Request R1"] --> L1["Log Line 1: Ingress Route"]
+  subgraph BrokenWorld["Traditional Fragmented Logging<br/>(The 3 AM Nightmare)"]
+    R1["Request R1"] --> L1["Log Line 1:<br/>Ingress Route"]
     R1 --> L2["Log Line 2: Auth"]
     R1 --> L3["Log Line 3: DB Query"]
     R1 --> L4["Log Line 4: Redis Cache"]
     R1 --> L5["Log Line 5: Exit 500"]
 
-    Interleaved["100,000 Concurrent Requests Interleaving Thousands of Lines Every Millisecond"]
+    Interleaved["100,000 Concurrent Requests Interleaving<br/>Thousands of Lines Every Millisecond"]
     L1 -.-> Interleaved
     L2 -.-> Interleaved
     L3 -.-> Interleaved
@@ -126,7 +126,7 @@ flowchart TD
     L5 -.-> Interleaved
   end
 
-  Interleaved --> SearchHell["Engineer forced to regex-join request_id across multi-terabyte log clusters!"]
+  Interleaved --> SearchHell["Engineer forced to regex-join request_id<br/>across multi-terabyte log clusters!"]
       </div>
 
       <p><strong>Core Flaws of Fragmented Logging:</strong></p>
@@ -140,23 +140,23 @@ flowchart TD
       <p>Stripe dismantled this paradigm by introducing the <strong>Canonical Log Line</strong> pattern (often called <em>Wide Events</em> or <em>Structured Service Logs</em>).</p>
 
       <div class="mermaid">
-flowchart LR
-  subgraph RequestFlow["Request Ingress to Egress"]
-    Req["Incoming HTTP Request"] --> MW["Middleware: Init Context Bag"]
+flowchart TB
+  subgraph RequestFlow["Request Ingress<br/>to Egress"]
+    Req["Incoming HTTP Request"] --> MW["Middleware: Init<br/>Context Bag"]
     MW --> Auth["Auth & API Key Layer"]
     Auth --> DB["Database / Cache Layer"]
     DB --> Biz["Business Execution"]
-    Biz --> Resp["Response Delivery / Error"]
+    Biz --> Resp["Response Delivery<br/>/ Error"]
   end
 
-  ContextBag[("Request Context Accumulator (Thread-Local / Context Bag)")]
+  ContextBag[("Request Context Accumulator<br/>(Thread-Local / Context Bag)")]
   MW -.->|"Inject request_id, client_ip"| ContextBag
   Auth -.->|"Append merchant_id, api_key_type"| ContextBag
   DB -.->|"Accumulate db_queries=4, db_time_ms=38.4"| ContextBag
   Biz -.->|"Record amount=4999, currency=usd"| ContextBag
   Resp -.->|"Record status=200, duration_ms=142.1"| ContextBag
 
-  Resp ==>|"EMIT EXACTLY ONE CANONICAL LOG LINE"| Engine[("Columnar Log Store (Splunk / ClickHouse)")]
+  Resp ==>|"EMIT EXACTLY ONE CANONICAL LOG LINE"| Engine[("Columnar Log Store<br/>(Splunk / ClickHouse)")]
       </div>
 
       <div class="box">
@@ -452,6 +452,6 @@ func CanonicalLogMiddleware(next http.Handler) http.Handler {
     </div>
   </footer>
 
-  <script src="../assets/js/main.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.4"></script>
 </body>
 </html>

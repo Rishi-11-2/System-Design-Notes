@@ -435,6 +435,15 @@ async function initMermaid(forcedTheme) {
     } catch (err) {
       console.warn('Mermaid rendering error:', err);
     }
+
+    // Keep diagram text readable: never shrink a diagram below 80% of its
+    // natural size. Wider diagrams scroll horizontally inside their wrapper.
+    document.querySelectorAll('.mermaid svg').forEach(svg => {
+      const vb = svg.viewBox && svg.viewBox.baseVal;
+      if (vb && vb.width) {
+        svg.style.minWidth = Math.round(vb.width * 0.8) + 'px';
+      }
+    });
   }
 }
 window.initMermaid = initMermaid;

@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../theme.css?v=3.3">
   <link rel="stylesheet" href="../blog-theme.css?v=3.3">
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.4">
   <script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
   <!-- KaTeX for Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -99,7 +99,7 @@
         <p>In distributed payment processing, network unreliability is an unavoidable physical reality. Consider a customer submitting a checkout form:</p>
 
         <ol>
-          <li>The client issues an HTTP <code>POST /v1/charges</code> request with an authorization payload to transfer \$100.00.</li>
+          <li>The client issues an HTTP <code>POST /v1/charges</code> request with an authorization payload to transfer USD 100.00.</li>
           <li>The payment gateway successfully processes the charge against banking rails, updates customer balance records, and generates an authorization code.</li>
           <li><strong>The Network Failure:</strong> Immediately prior to delivering the HTTP 200 OK response back across the public internet, a transient TCP connection reset or proxy timeout occurs.</li>
         </ol>
@@ -186,18 +186,18 @@ Content-Type: application/json
 
         <div class="mermaid">
 flowchart TD
-  Req["Client Request with Idempotency-Key"] --> Check{"Key Exists in Database?"}
+  Req["Client Request with<br/>Idempotency-Key"] --> Check{"Key Exists in Database?"}
   
   Check -- "No (First Arrival)" --> Lock["1. Atomic Insert: status = 'PROCESSING'<br/>Acquire DB Row Lock"]
-  Lock --> Exec["2. Execute Banking Charge &amp; Mutate Ledger"]
+  Lock --> Exec["2. Execute Banking Charge<br/>&amp; Mutate Ledger"]
   Exec --> Save["3. Update DB: status = 'COMPLETED'<br/>Store Response Code &amp; Body"]
-  Save --> Resp["4. Return HTTP 200 OK to Client"]
+  Save --> Resp["4. Return HTTP<br/>200 OK to Client"]
 
   Check -- "Yes: Status = 'COMPLETED'" --> Verify{"Payload SHA-256 Matches?"}
   Verify -- "Yes" --> Replay["Short-Circuit Execution!<br/>Return Cached Response Body<br/>Header: Idempotent-Replay: true"]
   Verify -- "No (Mismatch)" --> Error["HTTP 400 Bad Request:<br/>Key reused with different parameters"]
 
-  Check -- "Yes: Status = 'PROCESSING'" --> Concurrent{"Concurrent Retry in-flight?"}
+  Check -- "Yes: Status = 'PROCESSING'" --> Concurrent{"Concurrent Retry<br/>in-flight?"}
   Concurrent --> Wait["Block / Poll on DB Lock<br/>or Return HTTP 409 Conflict"]
         </div>
       </section>
@@ -375,6 +375,6 @@ class IdempotencyMiddleware:
     </div>
   </footer>
 
-  <script src="../assets/js/main.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.4"></script>
 </body>
 </html>

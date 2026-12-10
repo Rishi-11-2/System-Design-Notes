@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../theme.css?v=3.3">
   <link rel="stylesheet" href="../blog-theme.css?v=3.3">
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.4">
   <script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
   <!-- KaTeX for Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -101,7 +101,7 @@
 
         <div class="note-box alert alert-warning">
           <strong>The Waste of Client Idle Time:</strong>
-          While the backend server is busy spending $400\text{ ms}$ querying databases and computing prices, the user's high-speed broadband connection and browser CPU sit <strong>completely idle</strong>. The browser has zero work to do because not a single byte has crossed the wire!
+          While the backend server is busy spending $400\text{ ms}$ querying databases and computing prices, the user's high-speed broadband connection and browser CPU sit <strong>completely idle</strong>. The browser has no work to do, because not a single byte has crossed the wire.
         </div>
       </section>
 
@@ -131,7 +131,7 @@ gantt
         </div>
 
         <p>
-          Browsers cannot begin downloading critical CSS stylesheets, JavaScript bundles, or web fonts referenced in the HTML <code>&lt;head&gt;</code> until they receive the opening bytes of the document. Under the buffered model, asset discovery is artificially held hostage until the slowest backend database query completes!
+          Browsers cannot begin downloading critical CSS stylesheets, JavaScript bundles, or web fonts referenced in the HTML <code>&lt;head&gt;</code> until they receive the opening bytes of the document. Under the buffered model, asset discovery is held back until the slowest backend database query completes.
         </p>
       </section>
 
@@ -143,11 +143,11 @@ gantt
 
         <h3>The HTTP/1.1 <code>Transfer-Encoding: chunked</code> Wire Format</h3>
         <p>
-          In HTTP/1.1, streaming is enabled by omitting <code>Content-Length</code> and setting:
+          In HTTP/1.1, streaming is enabled by omitting <code>Content-Length</code> (the header that states the total body size in bytes, which a streaming server cannot know in advance) and setting:</p>
           <pre><code class="language-http">HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 Transfer-Encoding: chunked</code></pre>
-          Each chunk is transmitted as a hexadecimal size string, followed by CRLF (<code>\r\n</code>), the raw byte payload, and another CRLF. The stream terminates with a 0-byte chunk:
+          <p>Each chunk is sent as a hexadecimal size string, followed by CRLF (<code>\r\n</code>, a carriage return and a line feed), the raw byte payload, and another CRLF. The stream terminates with a 0-byte chunk:
         </p>
         <pre><code class="language-text">1F\r\n
 &lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;...\r\n
@@ -187,7 +187,7 @@ flowchart TD
     end
 
     FLUSH1 --> WIRE[("High-Speed Wire Transfer")]
-    WIRE --> BROWSER["Browser Preload Scanner starts fetching CSS/JS/Fonts!"]
+    WIRE --> BROWSER["Browser Preload Scanner starts fetching CSS/JS/Fonts"]
 
     ASSEMBLE --> FLUSH2["FLUSH CHUNK 2 (Page Body) TO WIRE"]
     FLUSH2 --> FINISH["FLUSH CHUNK 3 (Closing html)"]
@@ -206,10 +206,15 @@ flowchart TD
         </div>
       </section>
 
+      <div class="callout callout-tip">
+          <div class="callout-title">Added context: a limit of early flush</div>
+          <p>Once the server has sent the response headers and the first chunk, the status code (for example 200 or 302) can no longer change. The server cannot send a redirect after that point. Airbnb's engineering blog describes this trade-off in its <a href="https://medium.com/airbnb-engineering/improving-performance-with-http-streaming-ba9e72c66408">HTTP streaming post</a>, which is also summarised by <a href="https://www.infoq.com/news/2023/06/airbnb-web-http-streaming/">InfoQ</a>.</p>
+        </div>
+
       <section id="parallel-execution-pipeline">
         <h2>5. Parallel Pipeline: Browser Preload Scanner</h2>
         <p>
-          By flushing the <code>&lt;head&gt;</code> early, Airbnb triggers the browser's <strong>Preload Scanner</strong> while the backend server is still waiting on slow database queries:
+          By flushing the <code>&lt;head&gt;</code> early, Airbnb triggers the browser's <strong>Preload Scanner</strong>. This is a part of the browser that reads ahead through the HTML and starts downloading linked files before the parser reaches them. It runs while the backend server is still waiting on slow database queries:
         </p>
 
         <div class="mermaid-box">
@@ -228,12 +233,12 @@ gantt
     Receive Chunk 1               :done, 25, 30
     Download Critical CSS & JS    :crit, 30, 250
     Receive Chunk 2 (Body)        :done, 380, 400
-    Immediate Paint (Assets ready!):milestone, 400, 400
+    Immediate Paint (assets ready):milestone, 400, 400
           </pre>
         </div>
 
         <p>
-          Notice how the $220\text{ ms}$ external asset download is completely <strong>overlapped</strong> with the backend database query time! When Chunk 2 (the page body) arrives at millisecond 380, the browser has <em>already finished</em> downloading the CSS stylesheets and scripts. The browser can construct the render tree and paint the screen <strong>instantly</strong>.
+          Notice how the $220\text{ ms}$ external asset download is completely <strong>overlapped</strong> with the backend database query time. When Chunk 2 (the page body) arrives at millisecond 380, the browser has <em>already finished</em> downloading the CSS stylesheets and scripts. The browser can construct the render tree and paint the screen <strong>instantly</strong>.
         </p>
       </section>
 
@@ -281,6 +286,12 @@ gantt
         </table>
       </section>
 
+      <div class="callout callout-tip">
+          <div class="callout-title">Added context: how strong the performance numbers are</div>
+          <p>Airbnb's engineering blog reports that early flush reduced First Contentful Paint (FCP, the moment the first text or image appears) by roughly 100 ms on the pages it tested. Airbnb does not describe the test conditions or which percentile was measured. The more detailed millisecond ranges in the table above come from the source notes rather than Airbnb's published post.</p>
+          <p>Sources: <a href="https://medium.com/airbnb-engineering/improving-performance-with-http-streaming-ba9e72c66408">Airbnb Engineering, "Improving Performance with HTTP Streaming"</a> and <a href="https://www.infoq.com/news/2023/06/airbnb-web-http-streaming/">InfoQ summary</a>.</p>
+        </div>
+
       <section id="implementation-pitfalls">
         <h2>7. Production Pitfalls: Gzip Buffering &amp; CDNs</h2>
         <p>
@@ -289,7 +300,7 @@ gantt
 
         <h3>1. Reverse Proxy &amp; CDN Buffering Traps</h3>
         <p>
-          Intermediate proxies (Nginx, HAProxy) and CDNs (Cloudflare, Akamai) often default to buffering responses to apply Gzip/Brotli compression or analyze response sizes. If Nginx buffers Chunk 1, the early flush is swallowed and held until the body completes!
+          Intermediate proxies (Nginx, HAProxy) and CDNs (Cloudflare, Akamai) often default to buffering responses to apply Gzip/Brotli compression or analyze response sizes. If Nginx buffers Chunk 1, the early flush is swallowed and held until the body completes.
         </p>
         <div class="note-box alert alert-warning">
           <strong>The Nginx Fix:</strong> Disable proxy buffering for streaming endpoints by sending the header:
@@ -299,7 +310,7 @@ gantt
 
         <h3>2. Gzip Flush Boundaries</h3>
         <p>
-          Compression algorithms (zlib) buffer data in memory blocks (typically 4 KB to 32 KB) to find compression dictionaries. If Chunk 1 is only 1 KB, zlib will refuse to emit bytes! Servers must explicitly invoke <code>Z_SYNC_FLUSH</code> after flushing Chunk 1 to force the compression engine to emit the compressed bytes immediately.
+          Compression algorithms (zlib) buffer data in memory blocks (typically 4 KB to 32 KB) to find compression dictionaries. If Chunk 1 is only 1 KB, zlib may hold the bytes back. Servers must explicitly invoke <code>Z_SYNC_FLUSH</code> after flushing Chunk 1. This zlib flush option forces the compressor to output everything it has buffered so far, so the compressed bytes reach the client immediately. Without it, the compressor may hold the bytes until its buffer fills.
         </p>
       </section>
 
@@ -307,7 +318,7 @@ gantt
         <h2>8. First-Principles Summary &amp; Design Lessons</h2>
         <ul>
           <li><strong>Overlap Network I/O with Compute I/O:</strong> Never allow the client's network connection to sit idle while the backend computes. Flushing critical headers early enables the browser's preload scanner to fetch assets in parallel with backend database queries.</li>
-          <li><strong>FCP Trumps TTFB:</strong> HTTP streaming may slightly alter Time-To-First-Byte (TTFB) interpretations in monitoring dashboards, but drastically accelerates First Contentful Paint (FCP) and Largest Contentful Paint (LCP)—the metrics that dictate real user experience.</li>
+          <li><strong>FCP Trumps TTFB:</strong> HTTP streaming may slightly alter Time-To-First-Byte (TTFB) interpretations in monitoring dashboards, but greatly speeds up First Contentful Paint (FCP) and Largest Contentful Paint (LCP)—the metrics that dictate real user experience.</li>
           <li><strong>Defensive Proxy Tuning:</strong> Transparent streaming requires deliberate coordination across the entire delivery chain (Nginx, reverse proxies, CDN edge nodes, and compression buffers) to ensure early chunks are never held in transit.</li>
         </ul>
       </section>
@@ -352,6 +363,6 @@ gantt
     </div>
   </footer>
 
-  <script src="../assets/js/main.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.4"></script>
 </body>
 </html>

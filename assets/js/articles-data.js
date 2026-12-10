@@ -361,7 +361,7 @@ const ARTICLES_DATA = [
     "date": "Jan 9, 2026",
     "badge": "Deep Dive",
     "pdfSource": "Docs/Amazon_Aurora_Cloud_Native_Databases.pdf",
-    "excerpt": "A comprehensive technical analysis of cloud-native database architecture: storage-compute separation, the 'Log is the Database' paradigm, Aurora's 4/6 quorum durability across 3 AZs, 10GB segmented storage, and instant crash recovery mechanics.",
+    "excerpt": "Cloud-native database architecture: storage-compute separation, the 'Log is the Database' paradigm, Aurora's 4/6 quorum durability across 3 AZs, 10GB segmented storage, and instant crash recovery mechanics.",
     "tags": [
       "Amazon Aurora",
       "Cloud-Native",
@@ -381,7 +381,7 @@ const ARTICLES_DATA = [
     "categorySlug": "cloud-databases",
     "badge": "Paper Deep-Dive",
     "pdfSource": "Docs/Storage_Compute_Separation_Aurora_Architecture.pdf",
-    "excerpt": "Architectural decomposition based on an engineering dissection and the landmark ACM SIGMOD paper: why network packet amplification is the cloud bottleneck, the 'Log is the Database' principle, smart storage offloading, and 4/6 quorum durability across 3 AZs.",
+    "excerpt": "Why network packet amplification is the cloud bottleneck, the 'Log is the Database' principle, smart storage offloading, and 4/6 quorum durability across 3 AZs.",
     "tags": [
       "Amazon Aurora",
       "Storage-Compute",
@@ -425,7 +425,7 @@ const ARTICLES_DATA = [
     "date": "Oct 17, 2026",
     "badge": "Core Architecture",
     "pdfSource": "Docs/Consistent_Hashing_Guide.pdf",
-    "excerpt": "A comprehensive technical guide to Consistent Hashing from first principles: solving the modulo hashing rehashing catastrophe, circular hash ring mechanics on [0, 2^32 - 1], virtual nodes (VNodes) for uniform distribution, and O(log N) binary search routing implementation.",
+    "excerpt": "Consistent Hashing from first principles: solving the modulo hashing rehashing catastrophe, circular hash ring mechanics on [0, 2^32 - 1], virtual nodes (VNodes) for uniform distribution, and O(log N) binary search routing implementation.",
     "tags": [
       "Consistent Hashing",
       "Hash Ring",
@@ -490,7 +490,7 @@ const ARTICLES_DATA = [
     "date": "Mar 1, 2026",
     "badge": "High Availability",
     "pdfSource": "Docs/Kafka_Architecture_Part2.pdf",
-    "excerpt": "Deep analysis of Kafka Consumer Groups, partition assignment semantics, __consumer_offsets internal topic management, commit strategies (At-least-once, At-most-once, Exactly-once), ISR replication, and broker leader failover.",
+    "excerpt": "Kafka Consumer Groups, partition assignment semantics, __consumer_offsets internal topic management, commit strategies (At-least-once, At-most-once, Exactly-once), ISR replication, and broker leader failover.",
     "tags": [
       "Apache Kafka",
       "Consumer Groups",
@@ -555,7 +555,7 @@ const ARTICLES_DATA = [
     "categorySlug": "in-memory-redis",
     "badge": "Storage Engine",
     "pdfSource": "Docs/DragonflyDB_BPlus_Tree_Sorted_Set_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on an engineering dissection: why DragonflyDB replaces Redis SkipLists with in-memory B+ Trees, 3.2-byte vs 37-byte pointer overhead, 256-byte cache-line aligned leaf nodes, 40% memory reduction, and 5x to 24x throughput scaling.",
+    "excerpt": "Why DragonflyDB replaces Redis SkipLists with in-memory B+ Trees, 3.2-byte vs 37-byte pointer overhead, 256-byte cache-line aligned leaf nodes, 40% memory reduction, and 5x to 24x throughput scaling.",
     "tags": [
       "DragonflyDB",
       "Redis",
@@ -647,7 +647,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Atlassian Cache Invalidation Architecture Breakdown.pdf",
-    "excerpt": "Architectural decomposition of Atlassian's Tenant Context Service (TCS): why centralized Redis was rejected for 11 \u03bcs local L1 caches, the O(N) message amplification crisis of SNS+SQS push fanout, and how migrating to S3 pull batching collapsed cloud costs by >90%.",
+    "excerpt": "Atlassian's Tenant Context Service (TCS): why centralized Redis was rejected for 11 \u03bcs local L1 caches, the O(N) message amplification crisis of SNS+SQS push fanout, and how migrating to S3 pull batching collapsed cloud costs by >90%.",
     "tags": [
       "Cache Invalidation",
       "Atlassian",
@@ -667,7 +667,7 @@ const ARTICLES_DATA = [
     "categorySlug": "in-memory-redis",
     "badge": "Storage Engine",
     "pdfSource": "Docs/Bitcask Storage Engine Technical Breakdown.pdf",
-    "excerpt": "A deep dive into Bitcask's log-structured storage engine: replacing B-Tree random writes with append-only sequential disk logs and in-memory KeyDir hash indexing, guaranteeing O(1) reads with 1 disk seek, background compaction, and Hint Files for instant crash recovery.",
+    "excerpt": "Bitcask's log-structured storage engine: replacing B-Tree random writes with append-only sequential disk logs and in-memory KeyDir hash indexing, guaranteeing O(1) reads with 1 disk seek, background compaction, and Hint Files for instant crash recovery.",
     "tags": [
       "Bitcask",
       "Storage Engines",
@@ -707,7 +707,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Zomato_Search_Intent_NLP_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on an engineering dissection: overcoming naive Elasticsearch title-boosting failures, multi-entity decomposition (Dishes, Restaurants, Cuisines, Locations), Byte Pair Encoding (BPE), domain Word2Vec, BiLSTM with CRF sequence tagging, and the Intent Detour microservice architecture.",
+    "excerpt": "Overcoming naive Elasticsearch title-boosting failures, multi-entity decomposition (Dishes, Restaurants, Cuisines, Locations), Byte Pair Encoding (BPE), domain Word2Vec, BiLSTM with CRF sequence tagging, and the Intent Detour microservice architecture.",
     "tags": [
       "Zomato",
       "Search Relevance",
@@ -728,7 +728,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Booking_User_Review_System_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on an engineering dissection: handling 10,000+ peak QPS with sub-50ms P99 latency across 250M+ reviews, pre-materialized database views, centralized remote caching, multi-AZ database sharding, and consistent hashing with virtual nodes to survive peak holiday surges with zero downtime.",
+    "excerpt": "Handling 10,000+ peak QPS with sub-50ms P99 latency across 250M+ reviews, pre-materialized database views, centralized remote caching, multi-AZ database sharding, and consistent hashing with virtual nodes to survive peak holiday surges with zero downtime.",
     "tags": [
       "Booking.com",
       "Consistent Hashing",
@@ -749,7 +749,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Uber_Emergency_SOS_Architecture_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on an engineering dissection: achieving 99.999% availability and sub-second dispatch latency (< 1000ms), dual-channel mobile telemetry (IP + native voice dialer + encrypted SMS), spatial reverse geocoding, RapidSOS 911 integration, and hybrid synchronous/asynchronous Kafka pipelines.",
+    "excerpt": "Achieving 99.999% availability and sub-second dispatch latency (< 1000ms), dual-channel mobile telemetry (IP + native voice dialer + encrypted SMS), spatial reverse geocoding, RapidSOS 911 integration, and hybrid synchronous/asynchronous Kafka pipelines.",
     "tags": [
       "Uber",
       "High Availability",
@@ -770,7 +770,7 @@ const ARTICLES_DATA = [
     "categorySlug": "architecture",
     "badge": "Architecture Breakdown",
     "pdfSource": "Docs/Google_Monorepo_Architecture_Technical_Breakdown.pdf",
-    "excerpt": "Deep technical breakdown of Google's monorepo architecture: managing 2+ billion lines of code, 86 TB of data, Piper distributed VCS on Spanner, CitC FUSE virtual file system, Blaze/Bazel hermetic builds, Rosie automated refactoring, and eliminating diamond dependencies.",
+    "excerpt": "Google's monorepo architecture: managing 2+ billion lines of code, 86 TB of data, Piper distributed VCS on Spanner, CitC FUSE virtual file system, Blaze/Bazel hermetic builds, Rosie automated refactoring, and eliminating diamond dependencies.",
     "tags": [
       "Google",
       "Monorepo",
@@ -791,7 +791,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Stripe_Zero_Downtime_Schema_Migrations_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on an engineering dissection: migrating hundreds of millions of financial records with zero downtime, dual-writing, offline snapshot backfills, shadow-mode discrepancy validation, and reverse dual-writing rollback safety nets.",
+    "excerpt": "Migrating hundreds of millions of financial records with zero downtime, dual-writing, offline snapshot backfills, shadow-mode discrepancy validation, and reverse dual-writing rollback safety nets.",
     "tags": [
       "Stripe",
       "Database Engineering",
@@ -811,7 +811,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Stripe_Canonical_Log_Lines_Technical_Breakdown.pdf",
-    "excerpt": "Technical breakdown of Stripe's canonical log line pattern: replacing fragmented microservice log noise with pre-joined, high-cardinality wide events, request-scoped context accumulators, and ultra-fast incident analytics.",
+    "excerpt": "Stripe's canonical log line pattern: replacing fragmented microservice log noise with pre-joined, high-cardinality wide events, request-scoped context accumulators, and ultra-fast incident analytics.",
     "tags": [
       "Stripe",
       "Observability",
@@ -832,7 +832,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/Stripe_Scaling_MongoDB_5M_QPS_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition based on an engineering dissection: scaling MongoDB to 5M QPS across hundreds of clusters, hot shard elimination, custom Mongo proxies, hedge reads, automated failover, and index lifecycle governance.",
+    "excerpt": "Scaling MongoDB to 5M QPS across hundreds of clusters, hot shard elimination, custom Mongo proxies, hedge reads, automated failover, and index lifecycle governance.",
     "tags": [
       "Stripe",
       "MongoDB",
@@ -853,7 +853,7 @@ const ARTICLES_DATA = [
     "categorySlug": "case-studies",
     "badge": "Case Study",
     "pdfSource": "Docs/OpenAI_Postgres_Scaling_ChatGPT_Technical_Breakdown.pdf",
-    "excerpt": "Technical deep-dive into OpenAI's PostgreSQL architecture: scaling a single primary database to 800M+ ChatGPT users, 50 read replicas, PgBouncer transaction pooling, cache stampede mitigation, and write offloading.",
+    "excerpt": "OpenAI's PostgreSQL architecture: scaling a single primary database to 800M+ ChatGPT users, 50 read replicas, PgBouncer transaction pooling, cache stampede mitigation, and write offloading.",
     "tags": [
       "OpenAI",
       "PostgreSQL",
@@ -874,7 +874,7 @@ const ARTICLES_DATA = [
     "categorySlug": "database-internals",
     "badge": "Deep Dive",
     "pdfSource": "Docs/MySQL_Midpoint_Insertion_Buffer_Pool_Technical_Breakdown.pdf",
-    "excerpt": "Technical deep-dive into MySQL InnoDB's Buffer Pool architecture: scan resistance, LRU sublist partitioning (New vs. Old sublist), midpoint insertion mechanics, and innodb_old_blocks_pct / innodb_old_blocks_time tuning.",
+    "excerpt": "MySQL InnoDB's Buffer Pool architecture: scan resistance, LRU sublist partitioning (New vs. Old sublist), midpoint insertion mechanics, and innodb_old_blocks_pct / innodb_old_blocks_time tuning.",
     "tags": [
       "MySQL",
       "InnoDB",
@@ -895,7 +895,7 @@ const ARTICLES_DATA = [
     "categorySlug": "resilience-engineering",
     "badge": "Case Study",
     "pdfSource": "Docs/PayPal_Thundering_Herd_Cache_Stampede_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition of PayPal/Braintree's thundering herd solution: breaking synchronized retry storms with Full Jitter exponential backoff, collapsing unnecessary microservices into queue workers, and implementing Singleflight and XFetch stampede defenses.",
+    "excerpt": "PayPal/Braintree's thundering herd solution: breaking synchronized retry storms with Full Jitter exponential backoff, collapsing unnecessary microservices into queue workers, and implementing Singleflight and XFetch stampede defenses.",
     "tags": [
       "PayPal",
       "Braintree",
@@ -937,7 +937,7 @@ const ARTICLES_DATA = [
     "categorySlug": "infrastructure",
     "badge": "Architecture Breakdown",
     "pdfSource": "Docs/Stripe_Rate_Limiter_Architecture_Technical_Breakdown.pdf",
-    "excerpt": "Technical deep-dive into Stripe's rate limiting and load shedding architecture: token-bucket rate limiters, concurrent request limiters, fleet-level load shedders reserving 20% capacity for critical payments, worker backpressure, and fail-open resilience.",
+    "excerpt": "Stripe's rate limiting and load shedding architecture: token-bucket rate limiters, concurrent request limiters, fleet-level load shedders reserving 20% capacity for critical payments, worker backpressure, and fail-open resilience.",
     "tags": [
       "Stripe",
       "Rate Limiting",
@@ -979,7 +979,7 @@ const ARTICLES_DATA = [
     "categorySlug": "distributed-systems",
     "badge": "Case Study",
     "pdfSource": "Docs/Atlassian_Sidecar_Pattern_Latency_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition of Atlassian's Tenant Contact Service: eliminating polyglot client SDK maintenance, solving connection handshake churn, transparent request multiplexing, in-memory local caching, and achieving a 70% latency reduction via the sidecar pattern.",
+    "excerpt": "Atlassian's Tenant Contact Service: eliminating polyglot client SDK maintenance, solving connection handshake churn, transparent request multiplexing, in-memory local caching, and achieving a 70% latency reduction via the sidecar pattern.",
     "tags": [
       "Atlassian",
       "Sidecar Pattern",
@@ -999,7 +999,7 @@ const ARTICLES_DATA = [
     "categorySlug": "database-engineering",
     "badge": "Architecture Breakdown",
     "pdfSource": "Docs/Bitbucket_Read_Your_Write_Consistency_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition of Bitbucket's database scaling: solving Read-Your-Writes consistency across PostgreSQL read replicas using Write-Ahead Log (WAL) Log Sequence Numbers (LSNs), eliminating causal anomalies, and cutting primary database query load by 50%.",
+    "excerpt": "Bitbucket's database scaling: solving Read-Your-Writes consistency across PostgreSQL read replicas using Write-Ahead Log (WAL) Log Sequence Numbers (LSNs), eliminating causal anomalies, and cutting primary database query load by 50%.",
     "tags": [
       "Bitbucket",
       "PostgreSQL",
@@ -1020,7 +1020,7 @@ const ARTICLES_DATA = [
     "categorySlug": "performance-engineering",
     "badge": "Case Study",
     "pdfSource": "Docs/Jira_JSON_to_Protobuf_Migration_Technical_Breakdown.pdf",
-    "excerpt": "Technical deep-dive into Atlassian Jira's serialization migration from JSON to Protocol Buffers: achieving 55% infrastructure cost reduction, 75% caching tier CPU drop, 33x deserialization speedup, 80% smaller payloads, and a zero-downtime 3-state shadow verification rollout.",
+    "excerpt": "Atlassian Jira's serialization migration from JSON to Protocol Buffers: achieving 55% infrastructure cost reduction, 75% caching tier CPU drop, 33x deserialization speedup, 80% smaller payloads, and a zero-downtime 3-state shadow verification rollout.",
     "tags": [
       "Jira",
       "Protobuf",
@@ -1041,7 +1041,7 @@ const ARTICLES_DATA = [
     "categorySlug": "real-time-messaging",
     "badge": "Architecture Breakdown",
     "pdfSource": "Docs/Trello_RabbitMQ_to_Kafka_Migration_Technical_Breakdown.pdf",
-    "excerpt": "Architectural decomposition of Trello's real-time messaging evolution: migrating from a 15-node RabbitMQ mesh to Apache Kafka and Socket Masters, cutting infrastructure costs 5x, eliminating split-brain outages, and doubling CPU efficiency.",
+    "excerpt": "Trello's real-time messaging evolution: migrating from a 15-node RabbitMQ mesh to Apache Kafka and Socket Masters, cutting infrastructure costs 5x, eliminating split-brain outages, and doubling CPU efficiency.",
     "tags": [
       "Trello",
       "Apache Kafka",
@@ -1083,7 +1083,7 @@ const ARTICLES_DATA = [
     "categorySlug": "web-performance",
     "badge": "Architecture Breakdown",
     "pdfSource": "Docs/Airbnb_HTTP_Streaming_Technical_Breakdown.pdf",
-    "excerpt": "Technical deep-dive into HTTP Streaming and chunked transfer encoding: how Airbnb optimizes page load performance with Early Flush, breaking network waterfalls, and reducing First Contentful Paint by 100ms+.",
+    "excerpt": "HTTP Streaming and chunked transfer encoding: how Airbnb optimizes page load performance with Early Flush, breaking network waterfalls, and reducing First Contentful Paint by 100ms+.",
     "tags": [
       "Airbnb",
       "HTTP Streaming",
@@ -1103,7 +1103,7 @@ const ARTICLES_DATA = [
     "categorySlug": "outages",
     "badge": "Debugging Deep Dive",
     "pdfSource": "Docs/GitHub_Rate_Limiter_Bug_Technical_Breakdown.pdf",
-    "excerpt": "Technical breakdown of the classic distributed systems bug in GitHub's Redis-based rate limiter: diagnosing the wobbling X-RateLimit-Reset header, dynamic TTL arithmetic flaws, clock drift, and atomic Lua script persistence.",
+    "excerpt": "The classic distributed systems bug in GitHub's Redis-based rate limiter: diagnosing the wobbling X-RateLimit-Reset header, dynamic TTL arithmetic flaws, clock drift, and atomic Lua script persistence.",
     "tags": [
       "GitHub",
       "Redis",
@@ -1551,7 +1551,7 @@ const ARTICLES_DATA = [
     "date": "Jan 16, 2026",
     "badge": "Fintech Security",
     "pdfSource": "Docs/JunoDB_Security_Architecture_Technical_Breakdown.pdf",
-    "excerpt": "Technical breakdown of PayPal JunoDB's security architecture: zero-trust mTLS encryption in transit, envelope encryption at rest, per-tenant cryptographic isolation, and instantaneous key shredding for PCI-DSS compliance.",
+    "excerpt": "PayPal JunoDB's security architecture: zero-trust mTLS encryption in transit, envelope encryption at rest, per-tenant cryptographic isolation, and instantaneous key shredding for PCI-DSS compliance.",
     "tags": [
       "PayPal",
       "JunoDB",

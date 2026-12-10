@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../theme.css?v=3.3">
   <link rel="stylesheet" href="../blog-theme.css?v=3.3">
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.4">
   <script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
   <!-- KaTeX for Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -132,32 +132,32 @@
 
         <div class="mermaid">
 flowchart TD
-  subgraph AppTier ["Stateless Application Tier"]
-    C1["Feed Service Worker Fleet (Python/Baseplate)"]
-    C2["Media Transcoding Workers (Go)"]
+  subgraph AppTier ["Stateless Application<br/>Tier"]
+    C1["Feed Service Worker Fleet<br/>(Python/Baseplate)"]
+    C2["Media Transcoding Workers<br/>(Go)"]
   end
 
-  subgraph PoolTier ["Connection Multiplexing Tier"]
-    PGB1["PgBouncer Pool (Transaction Mode)"]
-    PGB2["PgBouncer Pool (Transaction Mode)"]
+  subgraph PoolTier ["Connection Multiplexing<br/>Tier"]
+    PGB1["PgBouncer Pool<br/>(Transaction Mode)"]
+    PGB2["PgBouncer Pool<br/>(Transaction Mode)"]
   end
   C1 --> PGB1
   C2 --> PGB2
 
-  subgraph AuroraCluster ["AWS Aurora PostgreSQL Tier"]
-    Primary["Aurora Writer (Ingest &amp; State Updates)"]
-    Replica1["Aurora Read Replica 1 (NVMe Buffer Cache)"]
-    Replica2["Aurora Read Replica 2 (NVMe Buffer Cache)"]
-    Replica3["Aurora Read Replica 3 (NVMe Buffer Cache)"]
+  subgraph AuroraCluster ["AWS Aurora PostgreSQL<br/>Tier"]
+    Primary["Aurora Writer<br/>(Ingest &amp; State Updates)"]
+    Replica1["Aurora Read Replica 1<br/>(NVMe Buffer Cache)"]
+    Replica2["Aurora Read Replica 2<br/>(NVMe Buffer Cache)"]
+    Replica3["Aurora Read Replica 3<br/>(NVMe Buffer Cache)"]
   end
   PGB1 --> Primary
   PGB2 --> Replica1
   PGB2 --> Replica2
   PGB2 --> Replica3
 
-  subgraph StorageEngine ["Shared Distributed Storage Fleet (Log is the Database)"]
-    S1["Storage Segment 1 (6-way Quorum)"]
-    S2["Storage Segment 2 (6-way Quorum)"]
+  subgraph StorageEngine ["Shared Distributed Storage Fleet<br/>(Log is the Database)"]
+    S1["Storage Segment 1<br/>(6-way Quorum)"]
+    S2["Storage Segment 2<br/>(6-way Quorum)"]
   end
   Primary -.->|Async Redo Log Only| StorageEngine
   Replica1 -.-> StorageEngine
@@ -226,17 +226,17 @@ INCLUDE (variants, width, height);
         <p>Migrating billions of records from legacy Cassandra and DynamoDB databases to Aurora without downtime required a dual-write and asynchronous reconciliation architecture:</p>
 
         <div class="mermaid">
-flowchart LR
-  Writer["App Services"] --> Kafka["Kafka Topic: 'media_events'"]
-  Kafka --> Consumer["Dual-Write Ingestion Consumer"]
+flowchart TB
+  Writer["App Services"] --> Kafka["Kafka Topic:<br/>'media_events'"]
+  Kafka --> Consumer["Dual-Write Ingestion<br/>Consumer"]
   Consumer -->|Write Old| Cass["Legacy Cassandra"]
   Consumer -->|Write New| Aurora["Aurora PostgreSQL"]
   
-  subgraph Reconciler ["Background Shadow Validator"]
+  subgraph Reconciler ["Background Shadow<br/>Validator"]
     Job["Reconciliation Worker"]
     Job --> Cass
     Job --> Aurora
-    Job --> Diff["Log Inconsistency &amp; Patch"]
+    Job --> Diff["Log Inconsistency<br/>&amp; Patch"]
   end
         </div>
 
@@ -342,6 +342,6 @@ flowchart LR
     </div>
   </footer>
 
-  <script src="../assets/js/main.js?v=3.3"></script>
+  <script src="../assets/js/main.js?v=3.4"></script>
 </body>
 </html>
