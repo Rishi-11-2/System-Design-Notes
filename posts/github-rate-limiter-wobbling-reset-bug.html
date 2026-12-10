@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>A Bug in GitHub's Rate Limiter: The Wobbling Reset Header — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into the classic distributed systems bug in GitHub's Redis rate limiter: why the X-RateLimit-Reset header wobbled, clock drift across application servers, and fixing distributed time with atomic Lua scripts.">
+  <meta name="description" content="Explains a classic distributed systems bug in GitHub's Redis rate limiter: why the X-RateLimit-Reset header wobbled, clock drift across application servers, and fixing distributed time with atomic Lua scripts.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -128,10 +128,10 @@ sequenceDiagram
     Client->>Edge: Request 1 (t = 12:00:00.120)
     Edge-->>Client: 200 OK | X-RateLimit-Reset: 1724064530
     Client->>Edge: Request 2 (t = 12:00:00.150)
-    Edge-->>Client: 200 OK | X-RateLimit-Reset: 1724064531 (JUMPED +1s!)
+    Edge-->>Client: 200 OK | X-RateLimit-Reset: 1724064531 (JUMPED +1s)
     Client->>Edge: Request 3 (t = 12:00:00.180)
-    Edge-->>Client: 200 OK | X-RateLimit-Reset: 1724064530 (JUMPED BACK -1s!)
-    Note over Client: Client SDK backoff scheduler gets confused!
+    Edge-->>Client: 200 OK | X-RateLimit-Reset: 1724064530 (JUMPED BACK -1s)
+    Note over Client: Client SDK backoff scheduler gets confused
           </pre>
         </div>
 
@@ -147,13 +147,13 @@ sequenceDiagram
           Why would an immutable 1-hour window reset timestamp fluctuate?
         </p>
         <p>
-          The bug was rooted in how GitHub originally calculated the reset value. Rather than storing the absolute expiration timestamp when the rate-limiting key was created, the application server calculated it <strong>dynamically on every single incoming request</strong>!
+          The bug was rooted in how GitHub originally calculated the reset value. Rather than storing the absolute expiration timestamp when the rate-limiting key was created, the application server calculated it <strong>dynamically on every single incoming request</strong>.
         </p>
         <p>
           The original implementation flow looked like this:
         </p>
         <ol>
-          <li>The user sends a request. The application server issues an <code>INCR</code> to increment the user's request count in Redis.</li>
+          <li>The user sends a request. The application server issues an <code>INCR</code> to increment the user's request count in Redis. <code>INCR</code> adds 1 to a counter stored under a key, starting from 0 if the key does not exist yet.</li>
           <li>If the key was newly created, it issued <code>EXPIRE user:12345 3600</code>.</li>
           <li>To return the <code>X-RateLimit-Reset</code> header, the Ruby application server executed:
             <pre><code class="language-ruby">ttl_remaining = redis.ttl("user:12345") # Returns integer seconds e.g. 3542
@@ -164,7 +164,7 @@ reset_timestamp = Time.now.to_i + ttl_remaining</code></pre>
         <p>
           Notice the formula:
           $$\text{Reset} = \text{Time.now} + \text{redis.ttl}(\text{key})$$
-          This seemingly harmless line of code contains a catastrophic distributed systems flaw.
+          This seemingly harmless line of code contains a serious distributed systems flaw.
         </p>
       </section>
 
@@ -189,13 +189,13 @@ flowchart TD
 
     APP2 -->|"1. PING redis.ttl()"| REDIS
     REDIS -->|"2. Crossed subsecond threshold: Returns 3599s"| APP2
-    APP2 -->|"3. Math: 12:00:00.520 + 3599s (Rounded up!)"| R2["Reset = 1724064531"]
+    APP2 -->|"3. Math: 12:00:00.520 + 3599s (rounded up)"| R2["Reset = 1724064531"]
           </pre>
         </div>
 
         <h3>The Three Compounding Flaws:</h3>
         <ul>
-          <li><strong>Integer Truncation in Redis <code>TTL</code>:</strong> Redis's standard <code>TTL</code> command rounds remaining milliseconds down to integer seconds. A key with $3599.9\text{s}$ remaining and a key with $3599.1\text{s}$ remaining both return <code>3599</code>.</li>
+          <li><strong>Integer Truncation in Redis <code>TTL</code>:</strong> Redis's standard <code>TTL</code> command returns whole seconds, so the fractional part of the remaining time is lost. Two keys with different sub-second remaining times can return the same integer, and the application cannot tell them apart.</li>
           <li><strong>Network Latency Jitter:</strong> The application server records <code>Time.now</code> either before or after the Redis network round-trip. If a network packet incurs a $5\text{ ms}$ delay that crosses an integer second boundary, the sum jumps by an entire second.</li>
           <li><strong>Distributed Clock Drift:</strong> GitHub routes API traffic across hundreds of application server nodes. Even with Network Time Protocol (NTP) synchronization, server clocks experience minor sub-millisecond drift ($\Delta t \approx 1\text{ms} - 10\text{ms}$). Consecutive requests landing on different application pods evaluate different base times, creating the oscillating "wobble".</li>
         </ul>
@@ -216,14 +216,14 @@ flowchart TD
           This absolute Unix timestamp is <strong>persisted directly inside Redis</strong> alongside the request counter!
         </div>
         <p>
-          Every subsequent request during that window simply reads the pre-stored timestamp. Because the value is immutable and stored in one place, every application server returns the exact same integer timestamp to the millisecond.
+          Every subsequent request during that window simply reads the pre-stored timestamp. Because the value is immutable and stored in one place, every application server returns the exact same integer timestamp, down to the second.
         </p>
       </section>
 
       <section id="lua-atomic-implementation">
         <h2>6. Production Implementation: Atomic Redis Script</h2>
         <p>
-          To ensure that initializing the window, incrementing the counter, and retrieving the reset timestamp occur with zero race conditions, GitHub utilizes an atomic <strong>Redis Lua Script</strong>:
+          To ensure that initializing the window, incrementing the counter, and retrieving the reset timestamp occur without race conditions, GitHub uses an atomic <strong>Redis Lua Script</strong>:
         </p>
 
         <pre><code class="language-lua">-- rate_limiter.lua
@@ -258,6 +258,12 @@ local allowed = count <= limit and 1 or 0
 
 -- Return: [allowed, count, remaining, reset_at]
 return { allowed, count, remaining, reset_at }</code></pre>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: why a Lua script</div>
+          <p>
+            Redis runs a Lua script as one indivisible step, and no other client command runs in the middle of it. The old flow made several separate round-trips (one for the increment, one for the TTL), so another request could slip in between them. Putting the logic in one script makes the read, the update and the reset timestamp consistent with each other. The script's <code>HMGET</code> reads the fields of a Redis hash, <code>HMSET</code> writes them, and <code>HINCRBY</code> adds to one field.
+          </p>
+        </div>
       </section>
 
       <section id="engineering-verdict">

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Why and How Jira Migrated from JSON to Protobuf — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Atlassian Jira's serialization migration from JSON to Protocol Buffers: achieving 55% cost reduction, 75% CPU reduction, 33x deserialization speed, 80% smaller payloads, and zero-downtime shadow verification.">
+  <meta name="description" content="Explains Atlassian Jira's serialization migration from JSON to Protocol Buffers: achieving 55% cost reduction, 75% CPU reduction, 33x deserialization speed, 80% smaller payloads, and zero-downtime shadow verification.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -93,11 +93,20 @@
           Atlassian Jira is the world's most widely adopted enterprise project tracking platform. Inside Jira, an "Issue" is a deeply rich, highly flexible domain entity containing dozens of standard fields (summary, description, status, reporter, assignee, timestamps) and potentially hundreds of custom fields configured by enterprise customers.
         </p>
         <p>
-          To serve millions of concurrent developers viewing boards, filtering backlogs, and triggering automation rules with low latency, Jira relies on a colossal distributed caching tier (primarily <strong>Memcached</strong> and <strong>Redis</strong>). Rather than querying relational databases on every page view, full issue documents are pre-serialized and cached in memory.
+          To serve millions of concurrent developers viewing boards, filtering backlogs, and triggering automation rules with low latency, Jira relies on a large distributed caching tier (primarily <strong>Memcached</strong> and <strong>Redis</strong>). Rather than querying relational databases on every page view, full issue documents are pre-serialized and cached in memory.
         </p>
         <p>
           Historically, Jira serialized all cached entities as <strong>JSON (JavaScript Object Notation)</strong> strings. As Jira scaled into tens of millions of active cloud users, the serialization format itself became the primary system bottleneck.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Memcached and Redis:</strong> in-memory key-value stores. Applications keep frequently read data in them so they do not have to query the database each time.</li>
+            <li><strong>Serialization:</strong> converting an in-memory object into bytes that can be stored in a cache or sent over the network. Deserialization is the reverse.</li>
+            <li><strong>RPC (remote procedure call):</strong> a call from one service to another over the network, made to look like a local function call.</li>
+            <li><strong>JVM and garbage collection (GC):</strong> the Java Virtual Machine runs the Jira code. GC periodically frees memory that is no longer used. Creating many short-lived objects makes GC run more often.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="json-overhead-tax">
@@ -110,10 +119,10 @@
           <pre class="mermaid">
 flowchart TD
     subgraph "The Four Taxes of JSON at Scale"
-        T1["1. String Footprint Tax: Repeated keys ('issue_id', 'created_at') duplicated in every row"]
-        T2["2. Parsing CPU Tax: Scanning every character, escaping quotes, ASCII-to-integer conversion"]
-        T3["3. Memory Allocation Tax: Spawning millions of transient String objects, triggering JVM GC churn"]
-        T4["4. Cache Eviction Tax: Bloated payload sizes exhaust Memcached RAM, driving cache miss rates"]
+        T1["1. String Footprint Tax: Repeated keys<br/>('issue_id', 'created_at') duplicated in every row"]
+        T2["2. Parsing CPU Tax: Scanning every character,<br/>escaping quotes, ASCII-to-integer conversion"]
+        T3["3. Memory Allocation Tax: Spawning millions of transient<br/>String objects, triggering JVM GC churn"]
+        T4["4. Cache Eviction Tax: Bloated payload sizes exhaust<br/>Memcached RAM, driving cache miss rates"]
     end
           </pre>
         </div>
@@ -128,17 +137,17 @@ flowchart TD
   "status_category": "IN_PROGRESS",
   "created_at": "2026-10-25T14:30:00Z"
 }</code></pre>
-          In a 100-field Jira issue, <strong>over 60% of the byte payload consists solely of repetitive JSON key strings and punctuation</strong> (<code>""</code>, <code>:</code>, <code>,</code>, <code>{}</code>), rather than the actual business values!
+          In a 100-field Jira issue, <strong>over 60% of the byte payload consists solely of repetitive JSON key strings and punctuation</strong> (<code>""</code>, <code>:</code>, <code>,</code>, <code>{}</code>), rather than the actual business values.
         </div>
       </section>
 
       <section id="protobuf-mechanics">
         <h2>3. Anatomy of Protocol Buffers (Protobuf)</h2>
         <p>
-          Google's <strong>Protocol Buffers (Protobuf)</strong> is a language-neutral, platform-neutral binary serialization format designed specifically for compact storage and ultra-fast serialization.
+          Google's <strong>Protocol Buffers (Protobuf)</strong> is a language-neutral, platform-neutral binary serialization format designed specifically for compact storage and very fast serialization.
         </p>
         <p>
-          Unlike JSON, Protobuf relies on a strictly typed, ahead-of-time compiled schema:
+          Unlike JSON, Protobuf relies on a typed schema that is compiled ahead of time. The schema lists every field, its type and a number that identifies it:
         </p>
         <pre><code class="language-protobuf">syntax = "proto3";
 
@@ -159,7 +168,7 @@ message CustomFieldEntry {
   int64 numeric_value = 3;
 }</code></pre>
         <p>
-          Notice the integer field numbers (<code>= 1;</code>, <code>= 2;</code>). During serialization, Protobuf completely discards the field name strings (<code>"issue_id"</code>, <code>"project_key"</code>) and replaces them with compact 1-byte integer tags!
+          Notice the integer field numbers (<code>= 1;</code>, <code>= 2;</code>). During serialization, Protobuf discards the field name strings (<code>"issue_id"</code>, <code>"project_key"</code>) and replaces them with compact 1-byte integer tags. A tag is a number that identifies the field, and it takes 1 byte for field numbers up to 15.
         </p>
       </section>
 
@@ -189,12 +198,12 @@ message CustomFieldEntry {
         <div class="mermaid-box">
           <pre class="mermaid">
 graph LR
-    subgraph "JSON Serialization: 135 Bytes"
+    subgraph "JSON for these three fields: 51 bytes"
         J_RAW["'issue_id': 1098234, 'status': 3, 'project': 'PROJ'"]
     end
 
-    subgraph "Protobuf Binary Stream: 18 Bytes (87% Smaller!)"
-        P1["Tag: 0x08 | Varint: 0xBA 0x8F 0x43"]
+    subgraph "Protobuf binary for the same fields: 12 bytes (about 76% smaller)"
+        P1["Tag: 0x08 | Varint: 0xFA 0x83 0x43"]
         P2["Tag: 0x10 | Varint: 0x03"]
         P3["Tag: 0x1A | Len: 0x04 | ASCII: 'PROJ'"]
         P1 --> P2 --> P3
@@ -206,7 +215,7 @@ graph LR
       <section id="migration-strategy">
         <h2>5. Zero-Downtime Rollout: The 3-State Shadow Pattern</h2>
         <p>
-          Jira's caching tier processes hundreds of thousands of operations per second across enterprise customers. A single corrupted field during deserialization would render issue boards blank. Atlassian designed a rigorous <strong>Three-State Feature Flag Rollout</strong>:
+          Jira's caching tier processes hundreds of thousands of operations per second across enterprise customers. A single corrupted field during deserialization would render issue boards blank. Atlassian designed a careful <strong>three-state feature flag rollout</strong>. A feature flag is a runtime switch that changes which code path runs without a new deployment. The three states are:
         </p>
 
         <div class="mermaid-box">
@@ -235,7 +244,10 @@ sequenceDiagram
         </div>
 
         <p>
-          During <strong>Phase 2 (DUAL_WRITE_CHECK)</strong>, the shadow verification pipeline ran millions of comparisons over several weeks. Any subtle serialization bug (e.g., timezone precision differences in ISO timestamps or floating-point rounding) was caught and fixed with zero customer impact.
+          During <strong>Phase 2 (DUAL_WRITE_CHECK)</strong>, every write stores both formats, and reads still return the JSON value to the user. A background comparator decodes the Protobuf copy and checks that it matches the JSON. Mismatches are logged, not served.
+        </p>
+        <p>
+          In Phase 2, the shadow verification pipeline ran millions of comparisons over several weeks. Any subtle serialization bug (e.g., timezone precision differences in ISO timestamps or floating-point rounding) was caught and fixed with zero customer impact.
         </p>
       </section>
 
@@ -292,7 +304,7 @@ sequenceDiagram
       <section id="schema-evolution">
         <h2>7. Schema Evolution &amp; Backward Compatibility</h2>
         <p>
-          One of the biggest risks of binary serialization is breaking existing consumers when schemas change. Protobuf handles schema evolution with strict mathematical rules:
+          One of the biggest risks of binary serialization is breaking existing consumers when schemas change. Protobuf handles schema evolution with a few firm rules:
         </p>
         <ul>
           <li><strong>Never Change Field Numbers:</strong> Field tags ($1, 2, 3$) are permanent identities. You can rename a field in code, but the field number must never change.</li>

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Synchronous vs. Asynchronous Communication in Microservices — System Design Notes</title>
-  <meta name="description" content="Deep dive into synchronous RPC vs asynchronous event-driven architectures: temporal coupling, compounding availability loss, message brokers, backpressure, and the transactional outbox pattern.">
+  <meta name="description" content="Compares synchronous RPC with asynchronous event-driven architectures: temporal coupling, compounding availability loss, message brokers, backpressure, and the transactional outbox pattern.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -102,7 +102,7 @@
       <section id="temporal-coupling-math">
         <h2>2. Temporal Coupling &amp; Compounding Availability Loss</h2>
         <p>
-          Synchronous communication enforces <strong>Temporal Coupling</strong>: both Service A and Service B must be simultaneously operational, reachable, and responsive at time $t_0$ for the operation to succeed.
+          Synchronous communication enforces <strong>Temporal Coupling</strong>: both Service A and Service B must be simultaneously operational, reachable, and responsive at time $t_0$ for the operation to succeed. If either one is down at that moment, the whole request fails for the user.
         </p>
 
         <div class="diagram-wrapper">
@@ -138,12 +138,18 @@
 
         <h3>Mathematical Proof: Compounding Availability Decay</h3>
         <p>
-          In a synchronous call chain of $N$ microservices where each service boasts a $99.9\%$ SLA ($A_i = 0.999$), overall system availability decays exponentially:
+          In a synchronous call chain of $N$ microservices where each service has a $99.9\%$ availability target (an SLA, or service level agreement, is a promised uptime level; $A_i = 0.999$ is the same value written as a fraction), overall system availability decays exponentially:
           $$A_{\text{system}} = \prod_{i=1}^{N} A_i = (0.999)^N$$
           For a deep microservice call tree where $N = 10$:
           $$A_{\text{system}} = (0.999)^{10} \approx 99.0\%$$
-          A drop from three nines ($99.9\%$, 8.7 hours downtime/year) to two nines ($99.0\%$, 87.6 hours downtime/year) represents a $10\times$ reliability degradation strictly caused by synchronous temporal coupling.
+          A drop from three nines ($99.9\%$, 8.76 hours downtime/year) to two nines ($99.0\%$, 87.6 hours downtime/year) means ten times more downtime. The notes attribute this loss to synchronous temporal coupling.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading "nines"</div>
+          <p>
+            Availability is the fraction of time a service works. A year has 8,760 hours, so 99.9% availability allows 0.1% of 8,760, about 8.76 hours of downtime per year. Each extra nine cuts the allowed downtime by ten. The formula above multiplies the availabilities because a request only succeeds if every service in the chain succeeds, so the failure chances add up.
+          </p>
+        </div>
       </section>
 
       <section id="when-to-use-sync">
@@ -184,8 +190,8 @@
           Production messaging architectures must implement:
         </p>
         <ul>
-          <li><strong>Backpressure Mechanisms:</strong> Rate-limiting ingestion when broker partitions reach high-water marks.</li>
-          <li><strong>Dead Letter Queues (DLQ):</strong> Poison pills (malformed payloads triggering unhandled exceptions) are routed to a DLQ after $N$ retry attempts to avoid blocking the queue.</li>
+          <li><strong>Backpressure Mechanisms:</strong> Backpressure means telling producers to slow down when consumers cannot keep up. Concretely, ingestion is rate-limited when a broker partition reaches its high-water mark, a fill level chosen in advance above which the partition is considered full.</li>
+          <li><strong>Dead Letter Queues (DLQ):</strong> Poison pills (malformed payloads triggering unhandled exceptions) are routed to a DLQ after $N$ retry attempts to avoid blocking the queue. A DLQ is a separate queue where failed messages are parked so engineers can inspect and replay them later.</li>
         </ul>
       </section>
 
@@ -199,15 +205,28 @@ db.Exec("UPDATE orders SET status = 'PAID' WHERE id = ?", orderID)
 // If process crashes here, DB committed but event NEVER published!
 kafkaProducer.Send("orders", "OrderPaid", payload)</code></pre>
         <p>
-          The <strong>Transactional Outbox Pattern</strong> resolves dual-write anomalies by writing the outbound event to an <code>outbox</code> table in the SAME database transaction as the business entity. A Change Data Capture (CDC) worker (Debezium) reads the transaction log and streams events reliably to Kafka with at-least-once delivery guarantees.
+          The <strong>Transactional Outbox Pattern</strong> resolves dual-write anomalies by writing the outbound event to an <code>outbox</code> table in the SAME database transaction as the business entity. The steps are:
         </p>
+        <ol>
+          <li>In one transaction, update the <code>orders</code> row and insert an <code>OrderPaid</code> row into <code>outbox</code>. Either both are saved or neither is.</li>
+          <li>A Change Data Capture (CDC) worker, such as Debezium, reads the database's transaction log and sees the new outbox row.</li>
+          <li>The worker publishes that event to Kafka. Because a crash can happen after publishing but before the worker records its progress, an event may be sent more than once. This is called at-least-once delivery.</li>
+        </ol>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used above</div>
+          <ul>
+            <li><strong>Dual write:</strong> writing to two systems (here, a database and Kafka) without a shared transaction, so one can succeed while the other fails.</li>
+            <li><strong>Transaction log:</strong> the database's own ordered record of committed changes (for example, MySQL's binlog or PostgreSQL's write-ahead log).</li>
+            <li><strong>Idempotent consumer:</strong> a consumer that can safely receive the same event twice, which is why the checklist below asks for it.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="production-checklist">
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
           <li><strong>Audit Synchronous Call Chains:</strong> Flag any synchronous call tree greater than depth $D > 3$ as a critical latency risk.</li>
-          <li><strong>Enforce Idempotent Consumers:</strong> Every message consumer must be strictly idempotent to safely absorb at-least-once message delivery.</li>
+          <li><strong>Enforce Idempotent Consumers:</strong> Every message consumer must be idempotent, meaning that handling the same message twice has the same effect as handling it once. This is needed to safely absorb at-least-once message delivery.</li>
           <li><strong>Standardize Event Schemas:</strong> Use Apache Avro or Protocol Buffers with Confluent Schema Registry to prevent breaking downstream consumers.</li>
           <li><strong>Monitor Consumer Lag:</strong> Alert when Kafka consumer lag exceeds 5 minutes of processing capacity.</li>
         </ul>

@@ -96,6 +96,18 @@
 
       <section id="online-schema-migrations">
         <h2>2. Why ALTER TABLE is Lethal at Scale: The gh-ost Architecture</h2>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>DDL (data definition language):</strong> statements that change a table's structure, such as <code>ALTER TABLE</code>.</li>
+            <li><strong>DML (data manipulation language):</strong> statements that change rows, such as <code>INSERT</code>, <code>UPDATE</code> and <code>DELETE</code>.</li>
+            <li><strong>Binlog (binary log):</strong> the primary database's ordered record of every change, which replicas read and replay to stay in sync.</li>
+            <li><strong>Replica:</strong> a copy of the database that serves reads. The primary handles writes.</li>
+            <li><strong>Ghost table:</strong> a hidden copy of the table with the new structure. Once it is fully caught up, gh-ost swaps it in for the original.</li>
+            <li><strong>Deadlock:</strong> two transactions each wait for a lock the other holds, so neither can finish. The database must break the tie by rolling one back.</li>
+            <li><strong>Replication lag:</strong> how far a replica is behind the primary, usually measured in seconds.</li>
+          </ul>
+        </div>
         <p>
           In a production relational database, executing a direct DDL statement such as:
         </p>
@@ -133,7 +145,7 @@ ALTER TABLE pull_requests ADD COLUMN reviewer_state VARCHAR(32);</code></pre>
 
             <rect x="560" y="20" width="160" height="170" rx="6" fill="var(--svg-tint-red)" stroke="var(--accent-rose)" stroke-width="1.5"/>
             <text x="640" y="45" font-family="var(--sans)" font-size="12" font-weight="bold" text-anchor="middle" fill="var(--accent-rose)">Read Replicas</text>
-            <text x="640" y="75" font-family="var(--mono)" font-size="8.5" text-anchor="middle" fill="var(--accent-rose)">Applier Deadlock!</text>
+            <text x="640" y="75" font-family="var(--mono)" font-size="8.5" text-anchor="middle" fill="var(--accent-rose)">Applier deadlock</text>
             <text x="640" y="105" font-family="var(--sans)" font-size="8.5" text-anchor="middle" fill="var(--text-muted)">SQL Thread Abort</text>
             <text x="640" y="135" font-family="var(--sans)" font-size="8.5" font-weight="bold" text-anchor="middle" fill="var(--accent-rose)">Crash Recovery State</text>
             <text x="640" y="165" font-family="var(--sans)" font-size="8" text-anchor="middle" fill="var(--text-muted)">Pool Drain &rarr; Domino</text>
@@ -161,7 +173,7 @@ ALTER TABLE pull_requests ADD COLUMN reviewer_state VARCHAR(32);</code></pre>
         <div class="callout danger">
           <div class="callout-title">The Replication Applier Crash Loop</div>
           <p>
-            When a replica's single-threaded SQL applier encounters an unhandled deadlock during multi-statement binlog transaction replay, MySQL marks the replication state corrupt and terminates the mysqld daemon to preserve data integrity. Upon automatic container/daemon restart, InnoDB enters <strong>Crash Recovery Mode</strong>—scanning redo logs and rolling back uncommitted transactions before opening network ports.
+            When a replica's single-threaded SQL applier encounters an unhandled deadlock during multi-statement binlog transaction replay, MySQL marks the replication state corrupt and terminates the mysqld daemon to preserve data integrity. Upon automatic container/daemon restart, InnoDB (MySQL's default storage engine) enters <strong>Crash Recovery Mode</strong>. It scans its redo log, which records changes so they can be replayed after a crash, and rolls back uncommitted transactions before opening network ports.
           </p>
         </div>
       </section>
@@ -169,7 +181,7 @@ ALTER TABLE pull_requests ADD COLUMN reviewer_state VARCHAR(32);</code></pre>
       <section id="cascading-replica-collapse">
         <h2>4. Mathematical Anatomy of Cascading Failure</h2>
         <p>
-          To understand why the entire read tier collapsed, let us analyze the load distribution across a replica pool.
+          To understand why the entire read tier collapsed, we analyze how the load is spread across a replica pool.
         </p>
         <p>
           Suppose an active cluster has $N$ read replicas handling total query ingress $R_{\text{total}}$. Each replica handles a baseline load of:
@@ -259,7 +271,7 @@ ALTER TABLE pull_requests ADD COLUMN reviewer_state VARCHAR(32);</code></pre>
           <div class="card">
             <h3 class="card-title">2. Strict Pool Segregation</h3>
             <p>
-              Production read traffic is strictly isolated from internal batch analytics, reporting services, and database backups. If an internal batch query triggers a crash, production traffic is completely unaffected.
+              Production read traffic is isolated from internal batch analytics, reporting services, and database backups. If an internal batch query triggers a crash, production traffic is unaffected.
             </p>
           </div>
           <div class="card">

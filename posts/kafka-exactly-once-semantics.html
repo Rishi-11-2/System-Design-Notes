@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>How Apache Kafka Actually Achieves Exactly-Once Semantics — System Design Notes</title>
-  <meta name="description" content="Technical deep-dive into Apache Kafka's Exactly-Once Semantics (EOS): delivery vs processing nuances, PID and sequence number deduplication, transactional IDs with zombie fencing, and 2-phase commit multi-partition coordination.">
+  <meta name="description" content="Explains Apache Kafka's Exactly-Once Semantics (EOS): delivery vs processing nuances, PID and sequence number deduplication, transactional IDs with zombie fencing, and 2-phase commit multi-partition coordination.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -134,8 +134,20 @@
     <li>The broker dispatches a network acknowledgment (ACK) back to the Producer.</li>
     <li><strong>Transport Failure:</strong> A transient network partition, router reset, or client timeout drops the ACK packet.</li>
     <li>The Producer, unaware that $B$ was committed, retransmits batch $B$.</li>
-    <li>The broker treats the retry as a brand new write, appending $B$ a second time. <strong>Duplicates now permanently corrupt the log!</strong></li>
+    <li>The broker treats the retry as a brand new write, appending $B$ a second time. <strong>Duplicates are now stored in the log permanently.</strong></li>
   </ol>
+</div>
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: terms used in this article</div>
+  <ul>
+    <li><strong>Acknowledgment (ACK):</strong> the reply a broker sends to say a write was stored. The producer retries if it does not get one in time.</li>
+    <li><strong>In-sync replicas (ISRs):</strong> the copies of a partition that are fully caught up with the leader. A write is acknowledged only after these copies have it.</li>
+    <li><strong>Two Generals' Paradox:</strong> a classic result showing that two parties communicating over an unreliable link can never be fully certain that their last message arrived. This is why retries are needed, and why duplicates must be handled.</li>
+    <li><strong>Idempotent:</strong> an operation whose repeated execution has the same effect as running it once.</li>
+    <li><strong>Monotonic:</strong> a value that only ever increases, such as a sequence counter.</li>
+    <li><strong>Fencing:</strong> blocking an old instance from writing once a newer instance has taken over its role.</li>
+    <li><strong>Stop-the-world garbage collection (GC) pause:</strong> a moment when the Java Virtual Machine (JVM) freezes all application threads to free memory. The process looks alive to others but cannot act during the pause.</li>
+  </ul>
 </div>
 
 <h3 id="solution-hierarchy">The 3-Layer Solution Hierarchy</h3>
@@ -194,22 +206,22 @@ sequenceDiagram
     Note over P,B: Session Initialized: enable.idempotence=true
     P->>B: Produce Batch [Seq: 8]
     Note over B: Persists to Log. Updates PID 9042 cache: last_seq = 8
-    B--xP: ACK dropped by network timeout!
-    
+    B--xP: ACK dropped by network timeout
+
     Note over P: Timeout triggers client retry
     P->>B: Retry Produce Batch [Seq: 8]
-    Note over B: Sequence check: Incoming Seq (8) <= Cached Seq (8)
-    Note over B: DUPLICATE DETECTED! Drop body, do not append to log
+    Note over B: Sequence check: incoming Seq 8 is less than or equal to cached Seq 8
+    Note over B: DUPLICATE DETECTED. Drop body, do not append to log
     B->>P: Return ACK (Success)
   </div>
-  <div class="diagram-caption">Figure 1: Broker-side deduplication pipeline using unique Producer ID (PID) and per-partition sliding sequence validation.</div>
+  <div class="diagram-caption">Figure 1: The broker drops a retried batch when its sequence number has already been seen. The check uses the unique Producer ID (PID) and a per-partition sliding sequence window.</div>
 </div>
 
 <h3 id="idempotence-mechanics">The Mechanics of Producer Idempotence</h3>
 <ul>
   <li><strong>Producer ID (PID):</strong> When a client boots with <code>enable.idempotence=true</code>, the broker assigns it an internal 64-bit integer PID.</li>
   <li><strong>Sequence Numbers:</strong> For every target topic-partition, the producer maintains an internal monotonic counter starting at $0$. Every batch header includes <code>[PID, Sequence_Number]</code>.</li>
-  <li><strong>Broker Sequence Cache:</strong> The partition leader broker keeps an in-memory sliding window tracking the last 5 sequence numbers received from each active PID.</li>
+  <li><strong>Broker Sequence Cache:</strong> The partition leader broker keeps an in-memory sliding window of metadata for the most recent five batches from each active PID. Each batch is checked against that window.</li>
 </ul>
 
 <h3 id="broker-evaluation-rules">Broker Evaluation Rules</h3>
@@ -225,7 +237,7 @@ sequenceDiagram
 
 <div class="callout callout-important">
   <div class="callout-title">🧟 The Zombie Producer Problem</div>
-  <p>Suppose Producer 1 experiences a severe 60-second JVM Stop-The-World garbage collection pause or network blip. The cluster orchestrator assumes Producer 1 is dead and boots Producer 2. Producer 2 registers with the broker and receives a <em>new, random PID</em>. Moments later, Producer 1 wakes up from its GC pause, completely unaware that it was replaced. Both Producer 1 and Producer 2 now concurrently publish conflicting updates to the same partition!</p>
+  <p>Suppose Producer 1 freezes for 60 seconds in a JVM stop-the-world garbage collection pause, or loses its network connection. The cluster orchestrator assumes Producer 1 is dead and starts Producer 2. Producer 2 registers with the broker and receives a <em>new, random PID</em>. Moments later, Producer 1 wakes up from its GC pause, unaware that it was replaced. Both Producer 1 and Producer 2 can now publish conflicting updates to the same partition. Producer 1 is a "zombie": it looks dead to the system, but it is still running.</p>
 </div>
 
 <h3 id="solution-transactional-id">The Solution: Stable Transactional IDs + Monotonic Epochs</h3>
@@ -241,39 +253,38 @@ sequenceDiagram
 </ol>
 
 <h2 id="layer-3-two-phase-commit">5. Layer 3: Atomic Multi-Partition Writes via 2-Phase Commit (2PC)</h2>
-<p>In stream processing pipelines (such as Kafka Streams read-process-write loops), an application reads an event from Input Topic $A$, modifies state, writes an event to Output Topic $B$, and commits consumer offsets to <code>__consumer_offsets</code>. If a crash occurs midway, either the output is duplicated or the input is skipped.</p>
+<p>In stream processing pipelines (such as Kafka Streams read-process-write loops), one step does four things:</p>
+<ol>
+  <li>Read an event from input topic $A$.</li>
+  <li>Update local state.</li>
+  <li>Write a result event to output topic $B$.</li>
+  <li>Commit the consumer's read position (its offset) to <code>__consumer_offsets</code>.</li>
+</ol>
+<p>If a crash happens midway, the output can be written twice, or the input can be marked as read when its output was never written. Both results are wrong, so the four steps must succeed or fail together.</p>
 
 <p>Kafka provides atomic cross-partition consistency through a lightweight <strong>Two-Phase Commit protocol</strong> coordinated by the <strong>Transaction Coordinator</strong>:</p>
 
 <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart TD
-    subgraph Client ["Transactional Producer"]
-        P[Producer Instance]
-    end
-
-    subgraph Coord ["Transaction Coordinator"]
-        TC["Transaction Coordinator<br/>(Hash(TxnId) % 50)"]
-        TS[("__transaction_state<br/>Topic")]
-    end
-
-    subgraph Partitions ["Topic Partitions"]
-        PartA["Partition Leader:<br/>orders-0"]
-        PartB["Partition Leader:<br/>payments-2"]
-        OffsetP["__consumer_offsets-12"]
-    end
+flowchart LR
+    P["Transactional Producer"]
+    TC["Transaction Coordinator<br/>Hash(TxnId) % 50"]
+    TS[("__transaction_state<br/>topic")]
+    PartA["orders-0 leader"]
+    PartB["payments-2 leader"]
+    OffsetP["__consumer_offsets-12"]
 
     P -->|"1. AddPartitionsToTxn"| TC
-    TC -->|"Log Ongoing State"| TS
-    P -->|"2. Produce Messages"| PartA
-    P -->|"2. Produce Messages"| PartB
+    TC -->|"Log ONGOING"| TS
+    P -->|"2. Produce messages"| PartA
+    P -->|"2. Produce messages"| PartB
     P -->|"3. SendOffsetsToTxn"| TC
-    P -->|"4. EndTxn(COMMIT)"| TC
-    TC -->|"5. Log PREPARE_COMMIT"| TS
-    TC -->|"6. Write COMMIT Marker"| PartA
-    TC -->|"6. Write COMMIT Marker"| PartB
-    TC -->|"6. Write COMMIT Marker"| OffsetP
-    TC -->|"7. Log COMMITTED State"| TS
+    P -->|"4. EndTxn COMMIT"| TC
+    TC -->|"5. PREPARE_COMMIT"| TS
+    TC -->|"6. COMMIT marker"| PartA
+    TC -->|"6. COMMIT marker"| PartB
+    TC -->|"6. COMMIT marker"| OffsetP
+    TC -->|"7. Log COMMITTED"| TS
 
   </div>
   <div class="diagram-caption">Figure 2: Kafka's lightweight Two-Phase Commit protocol. The Transaction Coordinator writes PREPARE intent to __transaction_state before distributing COMMIT markers to partition logs.</div>

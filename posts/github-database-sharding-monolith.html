@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>How GitHub Sharded Their Databases Without Downtime and Broke Their Monolith — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into how GitHub partitioned and sharded its monolithic MySQL database cluster without downtime: virtual schema domains, query and transaction linters, ProxySQL routing, and GTID cutovers.">
+  <meta name="description" content="Explains how GitHub partitioned and sharded its monolithic MySQL database cluster without downtime: virtual schema domains, query and transaction linters, ProxySQL routing, and GTID cutovers.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -120,6 +120,17 @@
           </ul>
           If a developer triggered an expensive query on Gists or an automated bot generated millions of notifications, the resulting lock contention, buffer pool churn, and replication lag degraded critical Git push/pull operations and core developer workflows. A single incident in an auxiliary feature degraded the entire platform.
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Noisy neighbor:</strong> one workload that uses so much shared CPU, memory, disk or locks that the other workloads on the same machine slow down.</li>
+            <li><strong>Blast radius:</strong> the set of users and services hurt when one component fails.</li>
+            <li><strong>ProxySQL:</strong> a proxy that sits between the application and MySQL servers. It can pool connections, send reads to replicas and writes to the primary, and change routing rules without an application deploy.</li>
+            <li><strong>GTID (global transaction identifier):</strong> a unique ID MySQL gives each committed transaction. A replica can see which transactions it has already applied, so a new server can catch up from any point without manual log positions.</li>
+            <li><strong>Percona XtraBackup:</strong> an open-source tool that copies a running MySQL database to disk without stopping it.</li>
+            <li><strong>ActiveRecord:</strong> the object-relational mapping library in Ruby on Rails. It turns Ruby method calls into SQL queries.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="schema-domains">
@@ -218,12 +229,12 @@ sequenceDiagram
     participant Replica as mysql1 Replicas
     participant Target as mysql-gists (Target Primary)
 
-    Note over Monolith,Target: Step 1: Clone cluster via Percona XtraBackup & GTID Replication
+    Note over Monolith,Target: Step 1: Clone cluster via Percona XtraBackup and GTID Replication
     Monolith->>Target: Continuous Async MySQL Replication (Binlog / GTID)
     Note over App,Proxy: Step 2: Shadow Reads / Dual Reads (Validate Consistency)
     App->>Proxy: Read Queries
     Proxy->>Target: Mirror Read Traffic (Compare response checksums)
-    Note over Proxy,Target: Step 3: Fast Cutover (< 100ms)
+    Note over Proxy,Target: Step 3: Fast Cutover (under 100 ms)
     App->>Proxy: Enter Brief Write Quiescence (Pause writes)
     Proxy->>Target: Verify Replication Lag == 0
     Proxy->>Proxy: Update Routing Rules (Direct :gists writes to Target)
@@ -277,14 +288,14 @@ sequenceDiagram
             <tr>
               <td><strong>Incident Blast Radius</strong></td>
               <td>Global: Outage in one table affected all services</td>
-              <td><strong>Isolated: Blast radius confined strictly to domain</strong></td>
+              <td><strong>Isolated: Blast radius confined to the domain</strong></td>
               <td>A spike in Gists or Notifications cannot degrade Git push/pull</td>
             </tr>
             <tr>
               <td><strong>Replication Lag</strong></td>
               <td>Frequent replication stalls due to large batch writes</td>
               <td>Sub-millisecond GTID replication across all clusters</td>
-              <td>Completely eliminated read-your-write replication anomalies</td>
+              <td>Eliminated read-your-write replication anomalies</td>
             </tr>
             <tr>
               <td><strong>Maintenance Downtime</strong></td>
@@ -302,7 +313,7 @@ sequenceDiagram
           <li><strong>Virtual Partitioning Must Precede Physical Migration:</strong> Never attempt to move data physically until logical boundaries are enforced in application code. Linters in CI are far more reliable than architectural guidelines.</li>
           <li><strong>Application Joins Beat Distributed SQL:</strong> Deconstructing complex relational joins into targeted point queries hydrated in application memory eliminates cross-database lock contention and enables independent cluster scaling.</li>
           <li><strong>Proxy-Based Dynamic Cutovers:</strong> Layering intelligent connection proxies (ProxySQL, Envoy, Vitess) allows database administrators to pause, buffer, and re-route traffic dynamically with sub-100ms cutovers.</li>
-          <li><strong>Stepwise Sharding Towards Horizontal Scale:</strong> Functional schema domain partitioning is the essential prerequisite that prepares a monolithic codebase for subsequent horizontal horizontal sharding (e.g., using Vitess vindexes).</li>
+          <li><strong>Stepwise Sharding Towards Horizontal Scale:</strong> Functional schema domain partitioning is the essential prerequisite that prepares a monolithic codebase for subsequent horizontal sharding (e.g., using Vitess vindexes).</li>
         </ul>
       </section>
     </article>

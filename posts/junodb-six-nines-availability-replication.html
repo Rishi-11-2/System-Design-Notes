@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Achieving Six 9's Availability: The JunoDB Replication &amp; Fault-Tolerance Architecture — System Design Notes</title>
-  <meta name="description" content="Technical analysis of how PayPal's JunoDB achieves 99.9999% availability (six nines): zero-latency multi-AZ quorums, active-active cross-datacenter replication, anti-entropy self-healing, and gray failure mitigation.">
+  <meta name="description" content="Explains how PayPal's JunoDB achieves 99.9999% availability (six nines): multi-AZ quorums with no leader election, active-active cross-datacenter replication, anti-entropy self-healing, and gray failure mitigation.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -85,21 +85,21 @@
         </p>
         <div class="note-box">
           <p style="text-align: center; font-size: 1.15rem; font-weight: 700; color: #003087; margin: 6px 0;">
-            $$\text{Permissible Downtime} = 365.25 \times 24 \times 3600 \times (1 - 0.999999) = 31.55 \text{ seconds / year}$$
+            $$\text{Permissible Downtime} = 365.25 \times 24 \times 3600 \times (1 - 0.999999) \approx 31.56 \text{ seconds / year}$$
           </p>
           <p>
             This 31.5-second budget includes all unplanned hardware crashes, kernel panics, fiber optic cuts, human operator mistakes, software deployment rollouts, and database schema reconfigurations combined.
           </p>
         </div>
         <p>
-          Achieving this SLA means <strong>traditional leader-election failover mechanisms are completely prohibited</strong>. If a primary database crashes, a Redis Sentinel or Raft election that requires 3 to 10 seconds to elect a new leader exhausts up to one-third of the entire annual downtime budget in a single incident.
+          Achieving this SLA means <strong>traditional leader-election failover mechanisms are effectively ruled out</strong>. If a primary database crashes, a Redis Sentinel or Raft election that requires 3 to 10 seconds to elect a new leader exhausts up to one-third of the entire annual downtime budget in a single incident.
         </p>
       </section>
 
       <section id="multi-az-quorum">
         <h2>2. Zero-Failover Synchronous Multi-AZ Quorums</h2>
         <p>
-          JunoDB eliminates failover latency entirely by dispensing with single-leader master/replica topologies. Every Storage Group utilizes a symmetric <strong>3-node quorum ($N=3, W=2, R=2$)</strong> distributed across three independent Availability Zones (AZs):
+          JunoDB eliminates failover latency entirely by dispensing with single-leader master/replica topologies. Every Storage Group uses a symmetric <strong>3-node quorum ($N=3, W=2, R=2$)</strong> spread across three independent Availability Zones (AZs). An AZ is a separate data center within the same cloud region, with its own power and networking. The letters mean: $N$ is the number of copies, $W$ is how many copies must confirm a write, and $R$ is how many copies a read must consult:
         </p>
         <div class="note-box">
           <div class="code-box">
@@ -116,11 +116,17 @@
                │ ACK                     │ ACK                   │ ACK (Slow / Dropped)
                └───────────────┬─────────┴───────────────────────┘
                                ▼
-        Quorum W=2 Achieved! Client receives 200 OK immediately!</div>
+        Quorum W=2 achieved. Client receives 200 OK immediately.</div>
         </div>
         <p>
           Because $W + R = 2 + 2 = 4 > N = 3$, the Pigeonhole Principle guarantees that any successful read quorum of 2 nodes will overlap with at least one replica that participated in the latest acknowledged write quorum.
         </p>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: why the overlap matters</div>
+          <p>
+            Pick any 2 of the 3 replicas for a write, and any 2 for a read. Both groups together contain 4 slots, but there are only 3 replicas, so at least one replica must appear in both groups. That shared replica holds the newest acknowledged write, so the read can return the latest version. This counting argument is the Pigeonhole Principle.
+          </p>
+        </div>
         <p>
           Crucially, if <code>Storage Node 1</code> crashes or loses power, <strong>no election takes place</strong>. <code>Storage Node 2</code> and <code>Storage Node 3</code> are already fully active peers. Subsequent write and read requests continue satisfying $W=2, R=2$ with <strong>0 milliseconds of failover latency</strong>.
         </p>
@@ -129,7 +135,7 @@
       <section id="zone-outage">
         <h2>3. Surviving Total Availability Zone Blackouts</h2>
         <p>
-          In cloud and colocation environments, catastrophic infrastructure failures—such as a transformer explosion, cooling tower failure, or localized fiber severance—can instantaneously knock an entire datacenter offline.
+          In cloud and colocation environments, severe infrastructure failures—such as a transformer explosion, cooling tower failure, or localized fiber severance—can instantaneously knock an entire datacenter offline.
         </p>
         <p>
           Because JunoDB's 2D Storage Grid maps the columns of the matrix to distinct physical Availability Zones:
@@ -148,7 +154,7 @@
       <section id="cross-dc-pipeline">
         <h2>4. Active-Active Cross-Datacenter Replication</h2>
         <p>
-          While synchronous quorum writes guarantee zero data loss across availability zones within a metropolitan area (&lt;2ms round-trip latency), extending synchronous quorums across continental datacenters (e.g., California to Virginia, ~70ms RTT) would introduce unacceptable payment latency.
+          While synchronous quorum writes guarantee zero data loss across availability zones within a metropolitan area (under 2 ms round-trip time, the time for a message to travel to a server and back), extending synchronous quorums across continental datacenters (e.g., California to Virginia, about 70 ms RTT) would add that much delay to every payment.
         </p>
         <p>
           JunoDB bridges multiple regions using an <strong>Asynchronous Cross-DC Replication Pipeline</strong>:
@@ -156,7 +162,7 @@
         <ul>
           <li><strong>Local Synchronous Commit:</strong> Client writes commit to the local region's 3-AZ storage grid with sub-millisecond latency.</li>
           <li><strong>Pipeline Ingestion:</strong> The local storage nodes append the committed mutation to an in-memory replication queue.</li>
-          <li><strong>Batched TLS Stream:</strong> Dedicated cross-region replication worker daemons batch and compress records, streaming them across private fiber backbones to remote regional proxies.</li>
+          <li><strong>Batched TLS Stream:</strong> (TLS, Transport Layer Security, encrypts data as it travels over the network) Dedicated cross-region replication worker daemons batch and compress records, streaming them across private fiber backbones to remote regional proxies.</li>
           <li><strong>Conflict Resolution via Monotonic Clocks:</strong> When remote regions ingest cross-DC writes, conflicts are resolved via 64-bit hybrid timestamps and monotonic version tags ($V_{new} > V_{old}$ wins).</li>
         </ul>
       </section>
@@ -173,7 +179,7 @@
           </p>
           <h4>2. Anti-Entropy Hash Tree Auditing</h4>
           <p>
-            For cold records that are rarely read, background audit daemons compute Merkle tree hashes across partition shards every hour. If replica trees diverge, the anti-entropy reconciler streams the specific missing keys, bringing all three replicas into bit-level synchronization.
+            For cold records that are rarely read, background audit daemons compute Merkle tree hashes across partition shards every hour. A Merkle tree is a tree of hashes where each parent hash summarises its children, so two replicas can find the differing part of their data by comparing only a few hashes instead of every record. If replica trees diverge, the anti-entropy reconciler streams the specific missing keys, bringing all three replicas into bit-level synchronization.
           </p>
         </div>
       </section>
@@ -190,12 +196,18 @@
           <li><strong>Hedged Speculative Requests:</strong> On read operations, the proxy queries 2 replicas. If a replica fails to return within the p95 latency window (e.g., 1.5ms), the proxy immediately dispatches a speculative hedged read to the 3rd replica. The first 2 successful responses satisfy the quorum, truncating the long tail.</li>
           <li><strong>Adaptive Outlier Ejection:</strong> The proxy tracks moving-window latency averages per storage host. Nodes whose p99 latency exceeds 3 standard deviations from peer averages are temporarily throttled or marked degraded, preventing slow nodes from dragging down global throughput.</li>
         </ul>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: percentile latencies</div>
+          <p>
+            A latency percentile is a response time that a given share of requests beat. p95 is the time within which 95% of requests finish, and p99.9 is the time for 99.9%. Averages hide slow outliers, so systems like this track the tail (the slowest 1% to 5%). If the p95 is 1.5 ms, then one request in twenty takes longer than 1.5 ms, and hedging sends a second copy of that request to another replica.
+          </p>
+        </div>
       </section>
 
       <section id="chaos-testing">
         <h2>7. Continuous Chaos Engineering &amp; Drill Testing</h2>
         <p>
-          Six nines cannot be validated on paper; it must be continuously proven under production-like duress. PayPal runs automated chaos injection engines ("Chaos Monkey" style) that systematically:
+          Six nines cannot be validated on paper; it must be continuously proven under production-like duress. PayPal runs automated chaos injection engines (tools in the style of Netflix's Chaos Monkey, which break parts of a system on purpose to test how it copes) that systematically:
         </p>
         <ul>
           <li>Sever network connectivity between arbitrary availability zones during peak traffic.</li>
@@ -212,7 +224,7 @@
         <div class="note-box">
           <ul>
             <li><strong>Leaderless Quorums Eliminate Failover Downtime:</strong> Traditional primary-replica failovers take 3–15 seconds—blowing through an entire year's availability budget. Symmetric quorum architectures ($N=3, W=2, R=2$) eliminate leader election delays entirely.</li>
-            <li><strong>Orthogonal Zone Topologies Neutralize Datacenter Disasters:</strong> Arranging storage nodes such that every shard spans distinct availability zones guarantees seamless survival of complete facility outages.</li>
+            <li><strong>Orthogonal Zone Topologies Neutralize Datacenter Disasters:</strong> Arranging storage nodes such that every shard spans distinct availability zones guarantees survival of complete facility outages.</li>
             <li><strong>Tail Latency Defines Perceived Availability:</strong> A request that times out after 2000ms is equivalent to downtime for a checkout user. Speculative hedged requests insulate callers from transient node hiccups.</li>
             <li><strong>Layer Synchronous Local Quorums with Asynchronous Global Sync:</strong> Intra-metro synchronous quorums guarantee zero data loss, while inter-region asynchronous pipelines preserve ultra-low latency.</li>
           </ul>
