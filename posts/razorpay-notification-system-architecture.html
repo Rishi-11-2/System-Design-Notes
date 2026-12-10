@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Razorpay Notification System Architecture: Multi-Channel Delivery, Dynamic Gateway Routing &amp; OTP Prioritization — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into Razorpay's notification engine: multi-channel dispatch (SMS, WhatsApp, Email, Webhooks), sub-3s OTP priority queues, dynamic telecom vendor failover, and zero dropped alerts at fintech scale.">
+  <meta name="description" content="Explains Razorpay's notification engine: multi-channel dispatch (SMS, WhatsApp, Email, Webhooks), sub-3s OTP priority queues, dynamic telecom vendor failover, and reliable alert delivery at fintech scale.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -74,14 +74,14 @@
         </div>
         <h1>Razorpay Notification System Architecture: Multi-Channel Delivery, Dynamic Gateway Routing &amp; OTP Prioritization</h1>
         <p class="lead-text">
-          In financial payments, a delayed One-Time Password (OTP) or dropped transaction alert directly destroys conversion rates and merchant trust. Discover how Razorpay engineered its notification platform—processing hundreds of millions of daily messages across SMS, WhatsApp, Email, and Webhooks with sub-3-second OTP priority queues, dynamic telecom vendor failover, and zero duplicate alerts.
+          In financial payments, a delayed One-Time Password (OTP) or a dropped transaction alert lowers checkout conversion and damages merchant trust. This article explains how Razorpay built its notification platform. The platform handles hundreds of millions of messages a day across SMS, WhatsApp, Email and Webhooks. It uses sub-3-second OTP priority queues, dynamic telecom vendor failover, and idempotency checks that prevent duplicate alerts.
         </p>
       </header>
 
       <section id="notification-scale">
         <h2>1. The Scale of Payment Notifications</h2>
         <p>
-          As India's leading full-stack financial payments infrastructure, Razorpay powers transactions for millions of businesses, from global e-commerce portals to local merchants. In this ecosystem, notifications are not secondary marketing tools—they are <strong>mission-critical payment infrastructure</strong>:
+          As India's leading full-stack financial payments infrastructure, Razorpay powers transactions for millions of businesses, from global e-commerce portals to local merchants. In this setting, notifications are not secondary marketing tools. They are <strong>critical payment infrastructure</strong>:
         </p>
         <div class="note-box">
           <ul>
@@ -91,6 +91,19 @@
           </ul>
         </div>
       </section>
+
+      <div class="callout callout-tip">
+        <div class="callout-title">Added context: terms used in this article</div>
+        <ul>
+          <li><strong>Kafka topic:</strong> a named, durable queue of messages. Each topic is split into partitions that workers read in parallel.</li>
+          <li><strong>Head-of-line blocking:</strong> urgent items wait behind slow items that are ahead of them in the same queue.</li>
+          <li><strong>Circuit breaker:</strong> a switch that stops sending traffic to a failing dependency for a while, so it can recover.</li>
+          <li><strong>Multi-armed bandit:</strong> a method that sends most traffic to the option that performs best so far, while still testing the others a little.</li>
+          <li><strong>p95 latency:</strong> the time that 95% of requests finish within. The slowest 5% take longer.</li>
+          <li><strong>Idempotency:</strong> a property where sending the same request twice has the same effect as sending it once.</li>
+          <li><strong>Delivery receipt (DLR):</strong> a message from the telecom network reporting whether an SMS was delivered, rejected or expired.</li>
+        </ul>
+      </div>
 
       <section id="channel-sprawl">
         <h2>2. The Multi-Channel Notification Platform</h2>
@@ -125,19 +138,29 @@
 └──────┬──────────────────────┬──────────────────────┬───────────────────┘
        ▼                      ▼                      ▼                   ▼
 [ Telecom Vendor A ]   [ Telecom Vendor B ]   [ WhatsApp API ]    [ SendGrid / SES ]</div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: reading the flow</div>
+          <ol>
+            <li>A payment service sends a notification request to the notification service.</li>
+            <li>The service fills in the message template, checks for duplicates and picks a channel.</li>
+            <li>It publishes the message to one of three Kafka topics, depending on how urgent it is.</li>
+            <li>Stream workers read from the topics and hand each message to the routing engine.</li>
+            <li>The routing engine picks a healthy vendor for the message's channel.</li>
+          </ol>
+        </div>
       </section>
 
       <section id="priority-queues">
         <h2>3. Multi-Tier Priority Queues: Eliminating Head-of-Line Blocking</h2>
         <p>
-          A common architectural failure in notification engines is a single shared queue. If a merchant triggers a batch marketing campaign sending 500,000 promotional emails, high-priority OTP messages queued behind the batch get delayed by minutes.
+          A common architectural failure in notification engines is a single shared queue. If a merchant triggers a batch marketing campaign sending 500,000 promotional emails, high-priority OTP messages queued behind the batch get delayed by minutes. This is head-of-line blocking: urgent messages wait behind earlier, slower ones.
         </p>
         <div class="note-box">
           <p>
-            Razorpay strictly segregates workloads into <strong>Three Priority Tiers</strong>:
+            Razorpay separates workloads into <strong>three priority tiers</strong>:
           </p>
           <ul>
-            <li><strong>P0 (Critical Real-Time):</strong> Authentication OTPs, two-factor challenges, and fraud block alerts. Allocated dedicated, unthrottled Kafka partitions and worker pools. Target latency: <strong>&lt; 3 seconds</strong>.</li>
+            <li><strong>P0 (Critical Real-Time):</strong> Authentication OTPs, two-factor challenges, and fraud block alerts. Allocated dedicated Kafka partitions and worker pools, with no rate limit (unthrottled). Target latency: <strong>&lt; 3 seconds</strong>.</li>
             <li><strong>P1 (Transactional Operational):</strong> Payment successful receipts, refund confirmations, and webhook callbacks. Target latency: <strong>&lt; 30 seconds</strong>.</li>
             <li><strong>P2 (Asynchronous Batch):</strong> Weekly merchant settlements, tax invoices, and promotional announcements. Throttled during peak daytime hours to protect telecom capacity.</li>
           </ul>
@@ -153,16 +176,16 @@
           To maintain 99.99% delivery reliability, Razorpay implements <strong>Real-Time Dynamic Routing</strong>:
         </p>
         <ul>
-          <li><strong>Moving-Window Delivery Health:</strong> Workers track Delivery Receipts (DLRs) per telecom vendor over a rolling 60-second sliding window.</li>
-          <li><strong>Automated Circuit Breaker:</strong> If Vendor A's delivery success rate drops below 92% or average latency exceeds 4,000ms, the routing engine automatically trips a circuit breaker and reroutes 100% of P0 traffic to Vendor B in under 5 seconds.</li>
-          <li><strong>Traffic Shading &amp; Probing:</strong> A small canary stream (1% of traffic) continues probing degraded vendors until health metrics recover.</li>
+          <li><strong>Moving-Window Delivery Health:</strong> Workers track Delivery Receipts (DLRs) per telecom vendor over a rolling 60-second sliding window. Only the most recent 60 seconds count toward the health score.</li>
+          <li><strong>Automated Circuit Breaker:</strong> If Vendor A's delivery success rate drops below 92% or average latency exceeds 4,000ms, the routing engine automatically trips a circuit breaker. The breaker stops traffic to that vendor, and the engine reroutes 100% of P0 traffic to Vendor B in under 5 seconds.</li>
+          <li><strong>Traffic Shading &amp; Probing:</strong> A small test stream (a canary, 1% of traffic) keeps sending messages to degraded vendors. This shows when their health has recovered.</li>
         </ul>
       </section>
 
       <section id="idempotency-engine">
         <h2>5. Distributed Idempotency &amp; Rate Limiting</h2>
         <p>
-          Sending duplicate payment alerts or multiple debit SMS messages causes consumer panic and flooded support lines. Razorpay enforces strict idempotency:
+          Sending duplicate payment alerts or multiple debit SMS messages causes consumer panic and flooded support lines. Razorpay uses idempotency keys for this. Each notification carries a unique ID. Before processing, the service writes a Redis key with SETNX (set if not exists). SETNX succeeds only when the key is absent, so a repeated request finds the key already there and is dropped. The key expires after 24 hours.
         </p>
         <pre><code class="language-go">// Distributed Idempotency Guard in Go
 func (s *NotificationService) Dispatch(ctx context.Context, req NotificationReq) error {
@@ -210,12 +233,12 @@ func (s *NotificationService) Dispatch(ctx context.Context, req NotificationReq)
             <tr>
               <td><strong>Vendor Management</strong></td>
               <td>Single provider (Twilio or SendGrid)</td>
-              <td><strong>Multi-vendor Anycast with dynamic failover</strong></td>
+              <td><strong>Multi-vendor routing with dynamic failover</strong></td>
             </tr>
             <tr>
               <td><strong>OTP Delivery SLA</strong></td>
               <td>Best effort (10s – 60s)</td>
-              <td><strong>Sub-3 seconds p95 guaranteed</strong></td>
+              <td><strong>Sub-3 seconds p95 target</strong></td>
             </tr>
             <tr>
               <td><strong>Idempotency</strong></td>
@@ -232,7 +255,7 @@ func (s *NotificationService) Dispatch(ctx context.Context, req NotificationReq)
           <ul>
             <li><strong>Separate Critical OTPs from Batch Traffic:</strong> Never share a single queue between time-sensitive authentication tokens and marketing campaigns. Head-of-line blocking destroys checkout conversion rates.</li>
             <li><strong>Implement Dynamic Multi-Vendor Routing:</strong> Telecom providers suffer localized outages regularly. Continuously track real-time DLR latencies and automatically steer traffic to healthy carriers.</li>
-            <li><strong>Distributed Idempotency Prevents Customer Panic:</strong> Enforce atomic Redis locks on unique transaction IDs to guarantee consumers are never sent duplicate debit alerts.</li>
+            <li><strong>Distributed Idempotency Prevents Customer Panic:</strong> Use atomic Redis writes (SETNX) keyed on unique transaction IDs, so that consumers are not sent duplicate debit alerts.</li>
             <li><strong>Leverage Smart Cross-Channel Fallbacks:</strong> If cellular SMS channels fail to deliver within 10 seconds, automatically re-route the alert via secondary channels like WhatsApp Business.</li>
           </ul>
         </div>

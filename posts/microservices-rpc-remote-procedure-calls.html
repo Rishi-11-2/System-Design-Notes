@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Introduction to RPC: Remote Procedure Calls, Protocols, and Stubs — System Design Notes</title>
-  <meta name="description" content="Deep dive into Remote Procedure Call (RPC) architecture: the local procedure illusion, fallacies of distributed computing, client stubs, IDL compilation, binary serialization, and gRPC over HTTP/2.">
+  <meta name="description" content="Explains Remote Procedure Call (RPC) architecture: the local procedure illusion, fallacies of distributed computing, client stubs, IDL compilation, binary serialization, and gRPC over HTTP/2.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700&display=swap" rel="stylesheet">
@@ -93,7 +93,7 @@
         <div class="callout warning">
           <div class="callout-title">The Leaky Abstraction</div>
           <p>
-            While syntactically identical to a local call, an RPC is physically subject to network partitions, packet drops, serialization overhead, DNS resolutions, and unbounded latency. Pretending a network hop is an in-memory pointer dereference is the root cause of countless distributed system outages.
+            While syntactically identical to a local call, an RPC is physically subject to network partitions, packet drops, serialization overhead, DNS resolutions, and unbounded latency. Pretending a network hop is an in-memory pointer dereference (following a memory address to read data) is a root cause of many distributed system outages.
           </p>
         </div>
       </section>
@@ -106,7 +106,7 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-title">1. The Network is Reliable</div>
-            <p>Routers flap, switches drop frames, and cables get severed. RPC clients must implement retries, timeouts, and circuit breakers.</p>
+            <p>Routers flap (repeatedly drop and recover), switches drop frames, and cables get severed. RPC clients must implement retries, timeouts, and circuit breakers.</p>
           </div>
           <div class="card">
             <div class="card-title">2. Latency is Zero</div>
@@ -120,6 +120,15 @@
             <div class="card-title">4. Topology Doesn't Change</div>
             <p>Cloud containers spin up, crash, and migrate dynamically. Service discovery and client-side load balancing are mandatory.</p>
           </div>
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the other four fallacies</div>
+          <ul>
+            <li><strong>5. The network is secure:</strong> traffic inside a data center can still be read or altered, so it needs encryption and authentication.</li>
+            <li><strong>6. There is one administrator:</strong> large systems are run by several teams with different rules and schedules, so changes need coordination.</li>
+            <li><strong>7. Transport cost is zero:</strong> serializing, sending and parsing data uses CPU, memory and network capacity.</li>
+            <li><strong>8. The network is homogeneous:</strong> machines, network cards and software versions differ, so one setting rarely fits all.</li>
+          </ul>
         </div>
       </section>
 
@@ -164,10 +173,18 @@
 
         <ol>
           <li><strong>Client Invocation:</strong> Client code calls the generated local stub method.</li>
-          <li><strong>Marshaling (Serialization):</strong> The client stub serializes the in-memory object into a binary format (e.g., Protobuf) and attaches metadata headers (Tracing IDs, Auth tokens, Deadlines).</li>
+          <li><strong>Marshaling (Serialization):</strong> The client stub serializes the in-memory object into a binary format (e.g., Protocol Buffers, or Protobuf) and attaches metadata headers (Tracing IDs, Auth tokens, Deadlines).</li>
           <li><strong>Network Transport:</strong> The framed binary buffer is transmitted across a persistent TCP connection (HTTP/2 stream).</li>
           <li><strong>Unmarshaling (Deserialization):</strong> The server-side skeleton reads the bytes, decodes them into language-native structs, and invokes the concrete service handler.</li>
         </ol>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: stubs, skeletons and marshaling</div>
+          <ul>
+            <li><strong>Stub:</strong> generated client-side code with the same method names as the remote service. Calling it looks like a local call.</li>
+            <li><strong>Skeleton:</strong> generated server-side code that receives the request, decodes it and calls the real implementation.</li>
+            <li><strong>Marshaling (or encoding):</strong> converting in-memory objects into bytes for the network. Unmarshaling (or decoding) is the reverse.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="serialization-formats">
@@ -212,11 +229,11 @@
       <section id="grpc-and-http2">
         <h2>5. gRPC over HTTP/2: Multiplexing &amp; Streaming</h2>
         <p>
-          Traditional HTTP/1.1 requires opening separate TCP connections for concurrent requests or suffers head-of-line blocking. gRPC leverages <strong>HTTP/2</strong> primitives:
+          Traditional HTTP/1.1 needs separate TCP connections for concurrent requests, or it suffers head-of-line blocking (a slow response holds up the requests queued behind it). gRPC uses <strong>HTTP/2</strong> features:
         </p>
         <ul>
           <li><strong>Single Persistent TCP Connection:</strong> All RPC requests to a server instance are multiplexed over a single TCP socket via binary streams.</li>
-          <li><strong>HPACK Header Compression:</strong> Repetitive headers (User-Agent, Auth tokens) are compressed into shared connection lookup tables.</li>
+          <li><strong>HPACK Header Compression:</strong> HTTP/2's method for compressing headers. Repeated headers (User-Agent, Auth tokens) are replaced by references into lookup tables shared across the connection.</li>
           <li><strong>Four Streaming Modes:</strong>
             <ol>
               <li><em>Unary RPC:</em> Single request &rarr; Single response.</li>
@@ -234,7 +251,7 @@
           gRPC replaces ambiguous HTTP status codes with 16 canonical error codes (<code>OK</code>, <code>CANCELLED</code>, <code>DEADLINE_EXCEEDED</code>, <code>UNAVAILABLE</code>, <code>RESOURCE_EXHAUSTED</code>).
         </p>
         <p>
-          Crucially, gRPC supports <strong>Active Request Cancellation</strong>: when an edge client cancels a search request, the <code>RST_STREAM</code> frame propagates downstream through all intermediate microservices, allowing them to stop heavy database queries immediately and save compute resources.
+gRPC also supports <strong>active request cancellation</strong>. When an edge client cancels a search request, gRPC sends an <code>RST_STREAM</code> frame (an HTTP/2 message that ends one stream) to the next service, which passes it on downstream. Each service can then stop its heavy database queries and free compute resources.
         </p>
       </section>
 
@@ -242,7 +259,7 @@
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
           <li><strong>Strict Field Tag Immutability:</strong> Never renumber or reuse a deleted Protobuf field tag number.</li>
-          <li><strong>Client-Side Load Balancing:</strong> Use Envoy sidecars or gRPC lookaside load balancing (xDS) to prevent traffic concentration on single pods over long-lived HTTP/2 TCP connections.</li>
+          <li><strong>Client-Side Load Balancing:</strong> Use Envoy sidecars or gRPC lookaside load balancing (xDS, the APIs that push endpoint updates to clients) to prevent traffic concentration on single pods over long-lived HTTP/2 TCP connections.</li>
           <li><strong>Mandatory Deadlines:</strong> Every gRPC stub invocation must pass a context with an explicit timeout.</li>
           <li><strong>Structured Error Details:</strong> Attach Google <code>status.proto</code> rich error details (ErrorInfo, RetryInfo, BadRequest) rather than generic strings.</li>
         </ul>

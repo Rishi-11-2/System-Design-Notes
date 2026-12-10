@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DragonflyDB Architecture Overview: Hitting 6.43M QPS with Fibers, Shared-Nothing Sharding &amp; Forkless Snapshots — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into DragonflyDB's core architecture: how Roman Gershman achieved 6.43 million ops/sec using Helio fibers, shared-nothing thread-per-core sharding, DashTables, B+ Trees, and forkless point-in-time snapshotting.">
+  <meta name="description" content="Explains DragonflyDB's core architecture: how Roman Gershman achieved 6.43 million ops/sec using Helio fibers, shared-nothing thread-per-core sharding, DashTables, B+ Trees, and forkless point-in-time snapshotting.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -93,24 +93,28 @@
           In modern database engineering, the scaling debate has historically favored horizontal clustering over vertical scaling. However, modern cloud instances now feature 64 to 128 physical CPU cores, gigabytes of CPU cache, and terabytes of physical memory on a single motherboard.
         </p>
         <p>
-          <strong>DragonflyDB</strong>, co-founded by Roman Gershman, shattered conventional in-memory throughput records by clocking <strong>6.43 million operations per second (QPS)</strong> on a single AWS <code>c7gn.16xlarge</code> instance equipped with 64 AWS Graviton3 ARM Neoverse-V1 cores, while maintaining sub-millisecond P99 tail latency.
+          <strong>DragonflyDB</strong>, co-founded by Roman Gershman, reached <strong>6.43 million operations per second (QPS)</strong> on a single AWS <code>c7gn.16xlarge</code> instance equipped with 64 AWS Graviton3 ARM Neoverse-V1 cores, while keeping P99 latency under one millisecond. P99 is the latency that 99% of requests finish within, so the slowest 1% take longer.
         </p>
         <div class="note-box alert alert-success">
-          <strong>The Scale Factor:</strong> A single DragonflyDB process delivers up to <strong>25x the throughput of standalone Redis</strong> and <strong>4x the throughput of multi-threaded KeyDB</strong>, while using $30\% - 40\%$ less physical memory and completely eliminating Copy-On-Write memory spikes.
+          <strong>The Scale Factor:</strong> A single DragonflyDB process delivers up to <strong>25x the throughput of standalone Redis</strong> (in an earlier benchmark on <code>c6gn.16xlarge</code> instances) and <strong>4x the throughput of multi-threaded KeyDB</strong>, while using $30\% - 40\%$ less physical memory and avoiding Copy-On-Write memory spikes.
+        </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: how the benchmark was run</div>
+          <p>Dragonfly's own blog post on the 6.43 million result (<a href="https://www.dragonflydb.io/blog/2024-new-year-new-number" target="_blank" rel="noopener">2024 New Year, New Number</a>) ran the server on a <code>c7gn.16xlarge</code> instance with 64 Dragonfly threads. A second <code>c7gn.16xlarge</code> instance generated the load with memtier_benchmark. These are vendor-run benchmarks, so results on other workloads may differ.</p>
         </div>
       </section>
 
       <section id="redis-limits">
         <h2>2. Why Redis Hits a Wall on Modern Multicore Hardware</h2>
         <p>
-          Redis was architected in 2009 around a fundamental assumption: in-memory data access is so fast that network I/O and locking overhead would dominate CPU time. Salvatore Sanfilippo chose a single-threaded event loop utilizing <code>epoll</code> or <code>kqueue</code>.
+          Redis was architected in 2009 around a fundamental assumption: in-memory data access is so fast that network I/O and locking overhead would dominate CPU time. Salvatore Sanfilippo chose a single-threaded event loop that uses <code>epoll</code> or <code>kqueue</code>. These are operating-system APIs that watch many network sockets at once, so one thread can serve many clients.
         </p>
         <p>
-          On modern 64-core systems, this design reveals severe architectural ceilings:
+          On modern 64-core systems, this design has clear limits:
         </p>
         <ul>
           <li><strong>CPU Core Starvation:</strong> 63 out of 64 CPU cores sit completely idle while a single core maxes out at $100\%$ utilization around $120\text{k} - 150\text{k}\text{ QPS}$.</li>
-          <li><strong>Operational Cluster Complexity:</strong> To utilize 64 cores with Redis, infrastructure teams must deploy and manage a 64-node Redis Cluster, introducing cluster bus gossiping, slot migration headaches, client routing indirection, and <code>CROSSSLOT</code> command failures.</li>
+          <li><strong>Operational Cluster Complexity:</strong> To utilize 64 cores with Redis, infrastructure teams must deploy and manage a 64-node Redis Cluster, introducing cluster bus gossiping (nodes exchanging status messages), slot migration headaches, client routing indirection, and <code>CROSSSLOT</code> errors (a multi-key command whose keys live on different nodes).</li>
           <li><strong>Copy-on-Write (COW) Memory Doubling:</strong> When persisting data via RDB snapshots, Redis invokes the Linux <code>fork()</code> system call. Under heavy write traffic, page fault overhead and Copy-on-Write can double memory consumption ($100\text{ GB} \to 200\text{ GB}$), frequently triggering the Linux Out-Of-Memory (OOM) killer.</li>
         </ul>
       </section>
@@ -136,27 +140,27 @@ graph TD
 
         <h3>Cooperative Green Threads vs OS Threads</h3>
         <p>
-          Helio introduces <strong>fibers</strong> (user-space green threads) with tiny, segmented stacks ($\approx 16\text{ KB}$ vs. Linux thread defaults of $2\text{ MB} - 8\text{ MB}$).
+          Helio introduces <strong>fibers</strong> (green threads: lightweight threads scheduled by the program rather than the OS) with tiny, segmented stacks ($\approx 16\text{ KB}$ vs. Linux thread defaults of $2\text{ MB} - 8\text{ MB}$).
         </p>
         <ul>
-          <li><strong>Microsecond Context Switches:</strong> Switching between fibers occurs entirely in user space by swapping CPU registers ($< 50\text{ nanoseconds}$), bypassing the Linux kernel context switcher entirely.</li>
+          <li><strong>Fast Context Switches:</strong> Switching between fibers occurs entirely in user space by swapping CPU registers ($< 50\text{ nanoseconds}$), bypassing the Linux kernel context switcher entirely.</li>
           <li><strong>Non-Blocking Cooperative Scheduling:</strong> When a fiber waits for socket I/O, lock confirmation, or cross-shard messaging, it yields control back to the Helio scheduler. The underlying CPU core remains $100\%$ saturated servicing other ready client fibers.</li>
-          <li><strong>Advanced Asynchronous I/O:</strong> Helio natively leverages Linux <code>io_uring</code> (or <code>epoll</code> on older kernels) to batch socket reads and writes, minimizing kernel system call transitions.</li>
+          <li><strong>Advanced Asynchronous I/O:</strong> Helio natively leverages Linux <code>io_uring</code> (or <code>epoll</code> on older kernels) to batch socket reads and writes. <code>io_uring</code> is an interface that submits many I/O requests in one batch, which reduces the number of transitions into the kernel (system calls).</li>
         </ul>
       </section>
 
       <section id="shared-nothing-sharding">
         <h2>4. Shared-Nothing Thread-per-Core Sharding</h2>
         <p>
-          Multi-threaded databases often suffer from lock contention on a shared global dictionary. KeyDB, for example, adopted multi-threading by placing spinlocks around Redis's global hash table, which causes severe CPU cache-line bouncing and lock convoying under heavy concurrent mutations.
+          Multi-threaded databases often suffer from lock contention on a shared global dictionary. KeyDB, a multi-threaded fork of Redis, added spinlocks (busy-wait locks) around Redis's global hash table. Under heavy concurrent writes, this causes cache-line bouncing (CPU cores repeatedly moving the same block of memory between their caches) and lock convoying (threads queueing behind one lock).
         </p>
         <p>
-          DragonflyDB avoids this entirely via <strong>shared-nothing, thread-per-core partitioning</strong>:
+          DragonflyDB avoids this by using <strong>shared-nothing, thread-per-core partitioning</strong>. Each thread owns its own slice of the data, so threads never touch the same data:
         </p>
         <ul>
           <li><strong>Shard Isolation:</strong> The total keyspace is divided into $N$ shards, where $N$ matches the number of CPU cores. Thread $T_i$ exclusively owns Shard $S_i$.</li>
           <li><strong>Zero Data Path Locks:</strong> Single-key queries (representing $\gt 95\%$ of production traffic) execute on the owning shard thread with zero locks, zero atomic instructions, and zero cache contention.</li>
-          <li><strong>Lock-Free Inter-Thread Message Passing:</strong> When threads need to coordinate, they communicate through lock-free ring buffers (SPSC queues) rather than mutating shared memory structures.</li>
+          <li><strong>Lock-Free Inter-Thread Message Passing:</strong> When threads need to coordinate, they communicate through lock-free ring buffers (single-producer, single-consumer queues, or SPSC queues) rather than changing shared memory structures.</li>
         </ul>
       </section>
 
@@ -168,12 +172,12 @@ graph TD
 
         <h3>1. DashTable for Key-Value Dictionaries</h3>
         <p>
-          As detailed in our DashTable deep dive, Dragonfly replaces Redis's linked-list separate chaining (<code>dictEntry</code>) with segmented open-addressing buckets aligned to 64-byte cache lines. Using 1-byte fingerprints, SIMD probing, dual-bucket routing, and stash overflow, DashTable cuts memory overhead by $30\% - 40\%$ and eliminates global rehashing stalls.
+          As detailed in our DashTable deep dive, Dragonfly replaces Redis's linked-list separate chaining (<code>dictEntry</code>) with segmented open-addressing buckets aligned to 64-byte cache lines. It uses 1-byte fingerprints (a short hash of each key, so most comparisons are skipped), SIMD probing (checking several slots with one CPU instruction), dual-bucket routing (choosing between two candidate buckets) and stash overflow (a small side area for entries that do not fit). Together these cut memory overhead by $30\% - 40\%$ and remove global rehashing stalls, which occur when the whole table is rebuilt at once.
         </p>
 
         <h3>2. B+ Trees for Sorted Sets</h3>
         <p>
-          Redis implements Sorted Sets (<code>ZSET</code>) using a combination of a hash table and a SkipList. While SkipLists are simple to implement, they suffer from terrible cache locality: every node is an individually allocated heap struct connected by probabilistic forward pointers.
+          Redis implements Sorted Sets (<code>ZSET</code>) using a combination of a hash table and a SkipList. A SkipList is a sorted linked structure with extra shortcut pointers chosen at random. It is simple to implement, but it has poor cache locality (data that is used together is scattered in memory): every node is a separately allocated heap object connected by these random pointers.
         </p>
         <p>
           DragonflyDB implements Sorted Sets using compact, cache-friendly <strong>B+ Trees</strong>. Each B+ Tree node packs multiple keys and scores into contiguous memory blocks, reducing pointer overhead by $60\%$ and maximizing L1/L2 cache prefetching during range scans (<code>ZRANGEBYSCORE</code>).
@@ -183,45 +187,39 @@ graph TD
       <section id="forkless-snapshotting">
         <h2>6. Forkless Snapshotting: Ending the Copy-on-Write Tax</h2>
         <p>
-          Point-in-time snapshotting (RDB backups) in Redis has long been an operational nightmare:
+          Point-in-time snapshotting (saving the full dataset as of one moment, in Redis's RDB file format) has long been hard to run safely in Redis:
         </p>
         <div class="note-box alert alert-warning">
-          <strong>The Redis fork() Trap:</strong> Redis calls <code>fork()</code>, spawning a child process that shares memory via Copy-On-Write (COW). If an application mutates keys during the backup, the Linux kernel duplicates the modified $4\text{ KB}$ physical pages. Under heavy write traffic, this can double RAM consumption, spike disk page-fault latencies, and cause fatal OOM crashes.
+          <strong>The Redis fork() Trap:</strong> Redis calls <code>fork()</code>, which creates a child process that initially shares the parent's memory. Copy-On-Write (COW) means the OS copies a memory page only when one of the two processes changes it. If an application mutates keys during the backup, the Linux kernel duplicates the modified $4\text{ KB}$ physical pages. Under heavy write traffic, this can double RAM consumption, spike disk page-fault latencies, and cause fatal OOM crashes.
         </div>
 
         <p>
-          DragonflyDB introduces a revolutionary <strong>Forkless Snapshotting Engine</strong>:
+          DragonflyDB introduces a <strong>Forkless Snapshotting Engine</strong>. It does not call <code>fork()</code>. Snapshots start from a command such as BGSAVE (Redis's command for a background save):
         </p>
 
         <div class="mermaid">
 sequenceDiagram
     autonumber
-    actor Admin as Backup Trigger (BGSAVE)
-    participant Coord as Snapshot Coordinator
-    participant S1 as Shard 1 Fiber
-    participant S2 as Shard 2 Fiber
-    participant Disk as Streaming Disk Writer (O_DIRECT)
+    actor Admin
+    participant Coord as Coordinator
+    participant S1 as Shards
+    participant Disk as Disk
 
-    Admin->>Coord: Trigger Forkless Snapshot
-    Coord->>S1: Register Bucket-Level Snapshot State
-    Coord->>S2: Register Bucket-Level Snapshot State
+    Admin->>Coord: Start snapshot
+    Coord->>S1: Register state
 
-    par Shard-Local Serialization
-        S1->>S1: Serialize Buckets Incrementally
-        S2->>S2: Serialize Buckets Incrementally
-    end
+    S1->>S1: Serialize buckets
 
-    Note over S1,S2: Writes during snapshot serialize target bucket BEFORE mutating (Bucket COW in user space)
+    Note over S1: Writes save old bucket
 
-    S1->>Disk: Stream serialized blocks (via O_DIRECT)
-    S2->>Disk: Stream serialized blocks (via O_DIRECT)
-    Disk-->>Admin: Point-in-time Snapshot Completed (0% Memory Duplication)
+    S1->>Disk: Write blocks
+    Disk-->>Admin: Snapshot complete (0% duplication)
         </div>
 
         <ul>
           <li><strong>Bucket-Level User-Space Isolation:</strong> Rather than relying on coarse $4\text{ KB}$ OS page duplication, Dragonfly tracks snapshot state at the fine-grained <strong>bucket level</strong>.</li>
           <li><strong>On-the-Fly User-Space Serialization:</strong> When a write modifies a bucket that has not yet been snapshotted, the shard thread serializes the bucket's pre-mutation state into a temporary memory sink, writes the update, and continues without blocking.</li>
-          <li><strong>Direct I/O Streaming (<code>O_DIRECT</code>):</strong> A dedicated background <code>SaveBody</code> fiber streams serialized chunks directly to disk using <code>O_DIRECT</code>, completely bypassing the Linux page cache and preventing OS memory buffer bloat.</li>
+          <li><strong>Direct I/O Streaming (<code>O_DIRECT</code>):</strong> A dedicated background <code>SaveBody</code> fiber streams serialized chunks directly to disk using <code>O_DIRECT</code>, bypassing the Linux page cache (the OS memory that holds recently read file data) and preventing OS memory buffer bloat.</li>
         </ul>
       </section>
 
@@ -280,9 +278,9 @@ sequenceDiagram
       <section id="production-tradeoffs">
         <h2>8. Production Trade-Offs &amp; Architectural Verdict</h2>
         <ul>
-          <li><strong>Vertical Scaling vs Horizontal Blast Radius:</strong> Scaling to 6.43M QPS on a single instance simplifies infrastructure by replacing dozens of clustered nodes with one box. However, teams must evaluate physical server failure domains; high availability still requires cross-instance replication.</li>
+          <li><strong>Vertical Scaling vs Horizontal Blast Radius:</strong> Scaling to 6.43M QPS on a single instance simplifies infrastructure by replacing dozens of clustered nodes with one box. Blast radius means how much fails together when one machine fails. Teams must evaluate that single physical server as a failure domain, and high availability still requires replication to other instances.</li>
           <li><strong>Hardware Co-Design:</strong> DragonflyDB's extreme performance stems from tailoring software directly to CPU cache lines, SIMD instruction sets, and non-blocking fiber scheduling. Modern software efficiency requires understanding hardware boundaries.</li>
-          <li><strong>The Death of Copy-On-Write:</strong> By replacing coarse OS kernel primitives (<code>fork()</code>) with fine-grained application-level bucket serialization, in-memory databases can maintain stable memory footprints even under grueling write churn.</li>
+          <li><strong>Avoiding Copy-On-Write:</strong> By replacing coarse OS kernel primitives (<code>fork()</code>) with fine-grained application-level bucket serialization, in-memory databases can keep stable memory footprints even under heavy write churn.</li>
         </ul>
       </section>
     </article>

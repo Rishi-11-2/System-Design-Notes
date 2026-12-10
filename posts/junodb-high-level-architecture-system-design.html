@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>High-Level Architecture and System Design of JunoDB: The 2D Storage Grid — System Design Notes</title>
-  <meta name="description" content="Technical deep dive into JunoDB's high-level system design: stateless Go proxies, the 2D Storage Grid topology, synchronous quorum consensus, and eliminating single points of failure across financial data centers.">
+  <meta name="description" content="Explains JunoDB's high-level system design: stateless Go proxies, the 2D Storage Grid topology, synchronous quorum consensus, and eliminating single points of failure across financial data centers.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -96,12 +96,12 @@
 
       <section id="architectural-mandate">
         <h2>1. The FinTech Reliability Mandate</h2>
-        <p>In payment networks, a storage outage translates directly to stranded consumer transactions and severe regulatory sanctions. PayPal engineered JunoDB to guarantee <strong>six nines of availability (99.9999%)</strong> while sustaining hundreds of thousands of operations per second with sub-5ms latency.</p>
+        <p>In payment networks, a storage outage translates directly to stranded consumer transactions and severe regulatory sanctions. PayPal designed JunoDB to reach <strong>six nines of availability (99.9999%)</strong> while sustaining hundreds of thousands of operations per second with sub-5ms latency.</p>
 
         <p>Traditional key-value architectures fail to satisfy these constraints:</p>
         <ul>
           <li><strong>Master-Replica Architectures (e.g., Redis Sentinel/Cluster):</strong> When a master crashes, failover detection and election require 3–15 seconds of downtime. Worse, in-flight asynchronous replication writes are permanently lost.</li>
-          <li><strong>Unstructured Token Rings (e.g., standard Dynamo models):</strong> Placing replicas pseudo-randomly around a hash ring risks co-locating multiple replicas within the same top-of-rack (ToR) switch or physical power strip, causing correlated multi-replica failure during data center hardware incidents.</li>
+          <li><strong>Unstructured Token Rings (e.g., standard Dynamo models, the design Amazon described for its key-value store):</strong> Placing replicas pseudo-randomly around a hash ring can put several replicas behind the same top-of-rack (ToR) switch, the network switch in one server rack, or on the same power strip. A single hardware fault then removes several replicas at once.</li>
         </ul>
       </section>
 
@@ -112,9 +112,7 @@
         <div class="mermaid">
 flowchart TD
   subgraph ClientApps ["Application Fleet<br/>(Thousands of Pods)"]
-    App1["Checkout Service"]
-    App2["Identity &amp;<br/>Auth Service"]
-    App3["Risk Decision Engine"]
+    App1["Checkout<br/>Identity and Auth<br/>Risk Decision"]
   end
 
   subgraph L4Tier ["Network Ingress Tier"]
@@ -122,10 +120,10 @@ flowchart TD
   end
   ClientApps --> LB
 
-  subgraph ProxyTier ["Juno Proxy Tier<br/>(Stateless Routing &amp; Coordination)"]
-    P1["Juno Proxy Node 1 (Go)"]
-    P2["Juno Proxy Node 2 (Go)"]
-    P3["Juno Proxy Node 3 (Go)"]
+  subgraph ProxyTier ["Juno Proxy Tier<br/>(Stateless Routing and Coordination)"]
+    P1["Proxy 1 (Go)"]
+    P2["Proxy 2 (Go)"]
+    P3["Proxy 3 (Go)"]
   end
   LB --> P1
   LB --> P2
@@ -151,6 +149,16 @@ flowchart TD
   P2 -->|Quorum Read/Write| N22
   P2 -->|Quorum Read/Write| N23
         </div>
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: the terms in this diagram</div>
+          <ul>
+            <li><strong>ECMP (equal-cost multipath):</strong> a network technique that spreads traffic across several equal network paths. Layer-4 (L4) load balancers route on transport-level details such as IP address and port, without reading the request.</li>
+            <li><strong>Stateless proxy:</strong> a proxy that stores no data of its own, so any proxy can handle any request.</li>
+            <li><strong>Shard:</strong> a slice of the key space. Each storage group owns a fixed range of shards.</li>
+            <li><strong>Quorum:</strong> the minimum number of replicas that must confirm a read or write before the operation counts as successful.</li>
+            <li><strong>Availability zone (AZ):</strong> a separate data center or building inside one cloud region, with its own power and network.</li>
+          </ul>
+        </div>
       </section>
 
       <section id="stateless-proxy-tier">
@@ -161,7 +169,7 @@ flowchart TD
           <strong>The Benefits of Stateless Proxies:</strong>
           <ul>
             <li><strong>Elastic Autoscaling:</strong> If traffic surges during Black Friday, new proxy instances can be launched in seconds behind the L4 load balancers without moving a single byte of storage data.</li>
-            <li><strong>Connection Multiplexing:</strong> 100,000+ client application connections are terminated at the proxy tier, multiplexed down to small, persistent connection pools toward the backend storage nodes.</li>
+            <li><strong>Connection Multiplexing:</strong> 100,000+ client application connections end at the proxy tier. The proxies share them over small, persistent connection pools to the backend storage nodes, so the storage nodes do not need one connection per client.</li>
             <li><strong>Zero-Disruption Failover:</strong> If a proxy instance crashes, the L4 load balancer immediately re-routes client requests to adjacent peer proxies with zero application session loss.</li>
           </ul>
         </div>
@@ -198,7 +206,7 @@ flowchart TD
         <h3>Fault Tolerance Mathematical Guarantee</h3>
         <p>Let $R$ denote the replication factor (typically $R = 3$ or $R = 5$). In a 2D grid with 3 Availability Zones (AZ-A, AZ-B, AZ-C):</p>
         $$\text{StorageNode}(i, j) \in \text{Row } i \times \text{Column } j$$
-        <p>If an entire Availability Zone (Column $j$) suffers a complete power grid collapse, <strong>every single Storage Group maintains $R-1$ surviving replicas</strong> in Columns $k \ne j$. Since quorum writes require only $W = \lfloor R/2 \rfloor + 1 = 2$ acknowledgments, the cluster continues operating at full write availability with <strong>zero downtime</strong>.</p>
+        <p>If an entire Availability Zone (Column $j$) suffers a complete power grid collapse, <strong>every single Storage Group maintains $R-1$ surviving replicas</strong> in Columns $k \ne j$. A quorum write needs only $W = \lfloor R/2 \rfloor + 1 = 2$ acknowledgments ($W$ is the write quorum size). The cluster can therefore keep accepting writes with <strong>zero downtime</strong>.</p>
       </section>
 
       <section id="synchronous-quorum-protocol">
@@ -207,12 +215,12 @@ flowchart TD
 
         <div class="callout">
           <code>Quorum Rule: Q_read + Q_write > R</code><br>
-          <span style="font-size: 7.4pt; color: #57606a;">For R = 3: Q_write = 2, Q_read = 2. Guarantees that every successful write intersects with at least one replica in any subsequent read quorum.</span>
+          <span style="font-size: 7.4pt; color: #57606a;">R is the number of replicas per key. Q_write and Q_read are how many replicas a write or read must contact. For R = 3: Q_write = 2, Q_read = 2. Guarantees that every successful write intersects with at least one replica in any subsequent read quorum.</span>
         </div>
 
         <h3>Two-Phase Quorum Write Protocol</h3>
         <ol>
-          <li><strong>Dispatch:</strong> The Proxy computes the key's shard via consistent hashing and fans out parallel write requests to all 3 nodes in the assigned Storage Group.</li>
+          <li><strong>Dispatch:</strong> The Proxy computes the key's shard via consistent hashing (a method that maps keys to shards so that adding or removing a node moves few keys), then fans out parallel write requests to all 3 nodes in the assigned Storage Group.</li>
           <li><strong>Prepare &amp; Version Check:</strong> Each storage node checks the record version. Every write carries an incrementing 64-bit version token and microsecond timestamp:
             $$\text{Version}_{\text{new}} > \text{Version}_{\text{current}}$$
           </li>
@@ -225,8 +233,8 @@ flowchart TD
         <p>Each JunoDB storage node is implemented in Go, featuring a pluggable dual-engine backend:</p>
 
         <ul>
-          <li><strong>Memory-Only Engine:</strong> Backed by Go memory pools and concurrent hash maps. Optimized for ephemeral OAuth sessions and high-churn temporary cart data, achieving sub-millisecond latencies.</li>
-          <li><strong>Persistent Engine (RocksDB):</strong> Embedded Log-Structured Merge-tree (LSM) engine running over local PCIe NVMe SSDs. Incoming mutations append to in-memory <code>MemTables</code> and Write-Ahead Logs (WAL) before flushing to immutable SSTables, delivering high-throughput write performance for financial idempotency keys.</li>
+          <li><strong>Memory-Only Engine:</strong> Backed by Go memory pools and concurrent hash maps. Optimized for short-lived OAuth sessions (login tokens that expire) and high-churn temporary cart data, achieving sub-millisecond latencies.</li>
+          <li><strong>Persistent Engine (RocksDB):</strong> Embedded Log-Structured Merge-tree (LSM) engine running over local PCIe NVMe SSDs (fast solid-state drives). Incoming changes are written to in-memory <code>MemTables</code> (sorted buffers) and to a write-ahead log (WAL, a disk log of changes written before they are applied). The MemTables are later flushed to immutable, sorted files called SSTables. This gives high write throughput for financial idempotency keys.</li>
         </ul>
       </section>
 
@@ -258,8 +266,8 @@ flowchart TD
                 <td><strong>Zero downtime;</strong> full read/write availability maintained.</td>
               </tr>
               <tr>
-                <td><strong>Network Partition (Split-Brain)</strong></td>
-                <td>Minority partition cannot satisfy $Q \ge 2$; rejects writes cleanly to preserve consistency.</td>
+                <td><strong>Network Partition (Split-Brain)</strong><br>The network splits the cluster into groups that cannot reach each other.</td>
+                <td>Minority partition cannot satisfy $Q \ge 2$, so it rejects writes to preserve consistency.</td>
                 <td>Consistency preserved; zero data corruption.</td>
               </tr>
             </tbody>
@@ -272,7 +280,7 @@ flowchart TD
         <div class="note-box">
           <ul>
             <li><strong>Decouple Compute from Storage:</strong> Stateless proxies isolate client connection churn and routing logic from stateful storage engines.</li>
-            <li><strong>The 2D Grid Eliminates Correlated Outages:</strong> Organizing storage into rows (shards) and columns (fault zones) mathematically guarantees surviving replicas during datacenter disasters.</li>
+            <li><strong>The 2D Grid Eliminates Correlated Outages:</strong> Organizing storage into rows (shards) and columns (fault zones) means that, with three zones, each row keeps two replicas when one zone fails.</li>
             <li><strong>Synchronous Quorums Prevent Double Charges:</strong> Financial idempotency requires synchronous quorums; asynchronous replication introduces unacceptable data loss risks during failovers.</li>
             <li><strong>Hybrid Storage Engines Match Workload Realities:</strong> Supporting both pure in-memory and NVMe-backed RocksDB engines allows JunoDB to serve both transient cache and permanent transaction logs within a unified platform.</li>
           </ul>

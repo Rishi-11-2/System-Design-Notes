@@ -85,15 +85,15 @@
       <section id="engineering-vs-business-roi">
         <h2>1. Architecture vs. Business ROI: The Pragmatic Lens</h2>
         <p>
-          Microservices are frequently adopted for the wrong reasons. Engineers often champion microservices because they are fashionable, exciting to build, or represent an opportunity to master modern cloud-native tools like Kubernetes, Kafka, and Envoy.
+          Microservices are frequently adopted for the wrong reasons. Engineers often champion microservices because they are fashionable, exciting to build, or represent an opportunity to master modern cloud-native tools such as Kubernetes (a container orchestrator), Kafka (an event streaming platform) and Envoy (a network proxy).
         </p>
         <p>
-          However, <strong>software architecture does not exist to satisfy engineering curiosity; it exists to deliver business value</strong>. An architecture that increases operational downtime, inflates cloud infrastructure bills, and slows down feature delivery is a failed architecture, regardless of how elegantly its microservices are decoupled.
+          However, <strong>software architecture does not exist to satisfy engineering curiosity; it exists to deliver business value</strong>. An architecture that increases operational downtime, inflates cloud infrastructure bills, and slows down feature delivery is a failed architecture, regardless of how elegantly its microservices are decoupled. Return on investment (ROI) is the value a change gives back compared with what it costs.
         </p>
         <div class="callout warning">
           <div class="callout-title">The Fundamental Question</div>
           <p>
-            Does breaking this capability into an out-of-process network service increase the organization's business velocity, or does it merely introduce distributed latency, eventual consistency headaches, and multi-repository maintenance overhead?
+            Does breaking this capability into a separate process reached over the network increase the organization's business velocity, or does it merely introduce distributed latency, eventual consistency headaches, and multi-repository maintenance overhead?
           </p>
         </div>
       </section>
@@ -105,7 +105,7 @@
         </p>
         <div class="callout note">
           <p>
-            When an engineer leaves the company, who maintains the 4 obscure services they built in a niche framework? The organization suffers orphaned services, abandoned dependency updates, and recurring production brownouts.
+            When an engineer leaves the company, who maintains the 4 obscure services they built in a niche framework? The organization ends up with orphaned services (no owner), abandoned dependency updates, and recurring production brownouts (partial slowdowns or failures that are not full outages).
           </p>
         </div>
       </section>
@@ -116,8 +116,8 @@
           In a monolithic architecture, disagreements over code organization and database schema design manifest as pull request debates. In microservices, team conflicts manifest as <strong>API boundary friction</strong>:
         </p>
         <ul>
-          <li><strong>Passing the Blame:</strong> When an edge request fails, Service A blames Service B's latency, while Service B blames Service C's database locks. Distributed tracing (OpenTelemetry) is required to establish indisputable root cause telemetry.</li>
-          <li><strong>The Consumer-Supplier Dynamic:</strong> Upstream services must treat downstream internal squads as paying customers. Breaking changes must never be deployed unilaterally; upstream teams must support semantic versioning and backward compatibility.</li>
+          <li><strong>Passing the Blame:</strong> When an edge request fails, Service A blames Service B's latency, while Service B blames Service C's database locks. Distributed tracing (OpenTelemetry) is needed to show which service is actually the root cause.</li>
+          <li><strong>The Consumer-Supplier Dynamic:</strong> Upstream services must treat downstream internal squads as paying customers. Breaking changes must never be deployed unilaterally; upstream teams must support semantic versioning (version numbers such as 2.4.0, where a change to the first number signals a breaking change) and backward compatibility (old callers keep working).</li>
         </ul>
       </section>
 
@@ -151,21 +151,24 @@
             <text x="600" y="142" font-family="var(--mono)" font-size="7.5" text-anchor="middle" fill="var(--primary)">Production runtime panics</text>
           </svg>
         </div>
+        <p>
+          The three categories build on one another. A <strong>zombie service</strong> has no owner, so nobody patches its security flaws or cuts its cost. A <strong>cyclic dependency</strong> makes services wait on each other, so one slow call can block the whole loop. <strong>Schema drift</strong> happens when two services disagree about the shape of the data they exchange. A field that one side silently drops during serialization (converting data into a format that can be sent over the network) can cause failures later in production.
+        </p>
       </section>
 
       <section id="service-templates-and-chassis">
         <h2>5. The Strategic Value of Service Templates</h2>
         <p>
-          High-velocity engineering organizations prevent architectural sprawl by enforcing <strong>Service Templates</strong> (Cookiecutter, Backstage software templates):
+          High-velocity engineering organizations prevent architectural sprawl by enforcing <strong>Service Templates</strong>, which are starter projects that every new service is created from. Tools for this include Cookiecutter (a project-template generator) and Backstage (an open-source developer portal with software templates):
         </p>
         <div class="grid-2">
           <div class="card">
             <div class="card-title">Turnkey Infrastructure Scaffolding</div>
-            <p>A single CLI command provisions a Git repo, Dockerfile, Kubernetes Helm charts, OpenTelemetry tracing, Prometheus alerts, and Vault secret access.</p>
+            <p>A single command-line (CLI) call creates a Git repository, a Dockerfile (the recipe for building the container), Kubernetes Helm charts (packaged deployment settings), OpenTelemetry tracing, Prometheus alerts, and access to secrets in Vault.</p>
           </div>
           <div class="card">
             <div class="card-title">Enforced Organizational Invariants</div>
-            <p>Guarantees that every new service conforms to enterprise security, error schemas, and linter policies without manual DevOps audits.</p>
+            <p>Makes sure every new service follows the company's security rules, error formats and linter policies (automatic code-style and rule checks), without manual DevOps reviews.</p>
           </div>
         </div>
       </section>
@@ -176,9 +179,9 @@
           <li><strong>Model Around Business Concepts, Not Technology:</strong> Group services by domain capabilities (Orders, Shipping), never by tech layers (Postgres service, Redis service).</li>
           <li><strong>Hide Internal Implementation Details:</strong> Never expose database IDs or storage models directly in public API contracts.</li>
           <li><strong>Decentralize All The Things:</strong> Decentralize governance and data; avoid centralized orchestrator bottlenecks where possible.</li>
-          <li><strong>Deploy Independently:</strong> If Service A cannot be deployed without simultaneously deploying Service B, they are a distributed monolith. Merge them.</li>
-          <li><strong>Isolate Failure Domains:</strong> Design every network hop with timeouts, bulkheads, and circuit breakers.</li>
-          <li><strong>Observe Everything:</strong> A service without metrics, health probes, and distributed tracing is unfit for production.</li>
+          <li><strong>Deploy Independently:</strong> If Service A cannot be deployed without simultaneously deploying Service B, they are a distributed monolith: one application split across the network that still has to move as a unit. Merge them.</li>
+          <li><strong>Isolate Failure Domains:</strong> Design every network call with timeouts, bulkheads (separate resource pools, so one failing dependency cannot use up all of a service's threads) and circuit breakers (switches that stop calls to a failing dependency).</li>
+          <li><strong>Observe Everything:</strong> A service without metrics, health probes, and distributed tracing is not ready for production.</li>
           <li><strong>Culture of Automation:</strong> Microservices at scale require automated testing, automated CI/CD, and infrastructure as code.</li>
         </ol>
       </section>
@@ -187,8 +190,8 @@
         <h2>7. Production Engineering Checklist</h2>
         <ul class="checklist">
           <li><strong>Service Catalog &amp; Ownership:</strong> Maintain a live catalog (e.g. Backstage) documenting the owning on-call team for every microservice.</li>
-          <li><strong>Deprecation Protocols:</strong> Establish clear SLAs for retiring legacy API versions (minimum 6 months deprecation notice).</li>
-          <li><strong>Deadlock Linting:</strong> Map inter-service dependency graphs and flag any bidirectional or cyclic dependencies.</li>
+          <li><strong>Deprecation Protocols:</strong> Set clear timelines for retiring legacy API versions, with at least 6 months of deprecation notice (advance warning before a version is switched off).</li>
+          <li><strong>Deadlock Linting:</strong> Map inter-service dependency graphs and flag any bidirectional or cyclic dependencies. A cycle can deadlock: each service waits for the other to respond, and neither can continue.</li>
           <li><strong>Business Case Sign-Off:</strong> Require architecture review approval demonstrating measurable business ROI before creating a new service.</li>
         </ul>
       </section>

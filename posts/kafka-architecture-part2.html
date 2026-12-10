@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Apache Kafka Architecture Part 2 — Consumer Groups, Offsets &amp; HA Replication — System Design Notes</title>
-  <meta name="description" content="Deep-dive technical breakdown of Apache Kafka Architecture Part 2: Consumer group scaling invariants, offset tracking in __consumer_offsets, auto vs manual commit failure modes, cluster HA, and Leader-Follower ISR replication.">
+  <meta name="description" content="Explains Apache Kafka Architecture Part 2: Consumer group scaling invariants, offset tracking in __consumer_offsets, auto vs manual commit failure modes, cluster HA, and Leader-Follower ISR replication.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&display=swap" rel="stylesheet">
@@ -121,9 +121,19 @@
 <h3 id="consumer-group-definition">The Consumer Group Concept</h3>
 <p>A Consumer Group is an elastic, logical collection of one or more consumer application instances that collaborate to consume events from a set of subscribed topics. Each group identifies itself using a unique string, the <code>group.id</code> (e.g., <code>"notification-workers"</code>, <code>"fraud-detection-engine"</code>, <code>"data-warehouse-syncer"</code>).</p>
 
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: the terms used in this part</div>
+  <ul>
+    <li><strong>Topic:</strong> a named stream of events, such as <code>Orders</code>.</li>
+    <li><strong>Partition:</strong> one ordered, append-only log inside a topic. Each record gets a sequence number called an offset.</li>
+    <li><strong>Broker:</strong> one Kafka server. A cluster is a group of brokers.</li>
+    <li><strong>Consumer:</strong> an application that reads records. It calls <code>poll()</code> to fetch a batch of records.</li>
+  </ul>
+</div>
+
 <div class="diagram-wrapper">
   <div class="mermaid">
-flowchart TD
+flowchart LR
   subgraph Topic["Topic: Orders<br/>(4 Partitions)"]
     P0["Partition 0"]
     P1["Partition 1"]
@@ -131,16 +141,16 @@ flowchart TD
     P3["Partition 3"]
   end
 
-  subgraph GroupA["Consumer Group A: 'Notification-Service'<br/>(2 Instances)"]
-    C_A1["Consumer Instance A1<br/>(Assigned P0 + P1)"]
-    C_A2["Consumer Instance A2<br/>(Assigned P2 + P3)"]
+  subgraph GroupA["Group A: Notification-Service<br/>(2 Instances)"]
+    C_A1["Instance A1<br/>(P0 + P1)"]
+    C_A2["Instance A2<br/>(P2 + P3)"]
   end
 
-  subgraph GroupB["Consumer Group B: 'Analytics-Engine'<br/>(4 Instances)"]
-    C_B1["Consumer B1 (P0)"]
-    C_B2["Consumer B2 (P1)"]
-    C_B3["Consumer B3 (P2)"]
-    C_B4["Consumer B4 (P3)"]
+  subgraph GroupB["Group B: Analytics-Engine<br/>(4 Instances)"]
+    C_B1["Instance B1 (P0)"]
+    C_B2["Instance B2 (P1)"]
+    C_B3["Instance B3 (P2)"]
+    C_B4["Instance B4 (P3)"]
   end
 
   P0 --> C_A1
@@ -164,7 +174,7 @@ flowchart TD
   <p><strong>Different consumers in the same consumer group can only read from different partitions. Multiple consumers in the exact same group can NEVER read from the same partition simultaneously.</strong></p>
 </div>
 
-<p>Why is this invariant mandatory? If two consumer threads in the same group read concurrently from Partition 0, they would receive interleaved messages. If Consumer 1 processes Offset 10 while Consumer 2 processes Offset 11, Consumer 2 could complete and commit before Consumer 1, completely breaking the partition's strict sequential order guarantee. By enforcing that <strong>exactly one consumer instance within a group is assigned to any given partition</strong>, Kafka guarantees race-free sequential processing within that partition.</p>
+<p>Why is this invariant mandatory? If two consumer threads in the same group read concurrently from Partition 0, they would receive interleaved messages. If Consumer 1 processes Offset 10 while Consumer 2 processes Offset 11, Consumer 2 could finish and commit first, breaking the partition's sequential order. By enforcing that <strong>exactly one consumer instance within a group is assigned to any given partition</strong>, Kafka guarantees race-free sequential processing within that partition.</p>
 
 <div class="callout callout-tip">
   <div class="callout-title">Invariant 2: Independence Across Groups (Pub/Sub Broadcast Rule)</div>
@@ -174,7 +184,7 @@ flowchart TD
 <p>Each consumer group maintains its own independent reading cursor. A record published to Partition 0 is delivered to Consumer A1 (in Group A) and also delivered to Consumer B1 (in Group B). Neither group impacts the consumption rate, latency, or committed offset of the other. Kafka seamlessly provides point-to-point queuing behavior within a group and publish-subscribe broadcasting across groups.</p>
 
 <h3 id="concurrency-ceiling">The Concurrency Ceiling Theorem</h3>
-<p>Because no two consumers in the same group can read from the same partition, the maximum degree of read parallelism for any consumer group is strictly bounded by the number of partitions in the topic:</p>
+<p>Because no two consumers in the same group can read from the same partition, the maximum degree of read parallelism for any consumer group is bounded by the number of partitions in the topic:</p>
 
 $$\text{Max Active Consumers per Group} = \text{Total Partitions in Subscribed Topic}$$
 
@@ -294,6 +304,11 @@ flowchart TB
 <h2 id="commit-strategies">3. Offset Commit Strategies: Auto vs Manual Commit &amp; Failure Modes</h2>
 <p>When a consumer client fetches a batch of records from a broker via <code>poll()</code>, when and how should it inform Kafka that the records have been processed? This decision dictates the system's fault-tolerance semantics.</p>
 
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: what a commit stores</div>
+  <p>A commit saves the <em>next</em> offset the group should read, not the last offset it processed. If the committed value is 1,500, a restarted consumer begins at offset 1,500. This is why an early commit can skip records and a late commit can repeat them.</p>
+</div>
+
 <h3 id="auto-commit">1. Auto-Commit Strategy (<code>enable.auto.commit = true</code>)</h3>
 <p>By default, Kafka consumer clients enable auto-commit. At every periodic interval defined by <code>auto.commit.interval.ms</code> (default: 5,000 ms / 5 seconds), the consumer's background thread automatically commits the highest offset returned by the previous <code>poll()</code> call.</p>
 
@@ -306,7 +321,7 @@ flowchart TB
 </div>
 
 <div class="callout callout-warning">
-  <div class="callout-title">⚠️ Failure Mode 2: Massive Duplicate Processing (At-Least-Once Delivery)</div>
+  <div class="callout-title">⚠️ Failure Mode 2: Duplicate Processing (At-Least-Once Delivery)</div>
   <p>Suppose the consumer polls 500 records (offsets 1,000 to 1,499). The worker thread successfully processes all 500 records and writes side-effects to an external database. However, before the 5-second timer fires, the consumer pod suffers a network partition or hardware failure.</p>
   <p>Because the offset was never committed, the replacement consumer boots up, reads the stale committed offset (1,000), and re-executes all 500 records from scratch. If downstream operations (e.g., charging credit cards, sending SMS alerts) are not strictly idempotent, duplicate real-world actions occur.</p>
 </div>
@@ -377,7 +392,7 @@ try {
 }</code></pre>
 
 <h2 id="cluster-ha">4. Cluster Architecture &amp; High Availability Invariants</h2>
-<p>A Kafka cluster is a decentralized collection of brokers operating cooperatively. The cluster guarantees that the failure of any individual broker, rack, or availability zone will not cause data loss or cluster downtime.</p>
+<p>A Kafka cluster is a decentralized collection of brokers that work together. The cluster is designed so that one broker, rack or availability zone can fail without losing data or making the cluster unavailable. This holds only when the replication settings described below are in place.</p>
 
 <h3 id="replication-factor">The Replication Factor Invariant</h3>
 <p>High availability is governed by the <strong>Replication Factor ($R$)</strong> configured per topic:</p>
@@ -417,7 +432,7 @@ flowchart TD
   Prod -->|"1. ProduceBatch"| L0
   F1 -->|"2. FetchRequest (Replication)"| L0
   F2 -->|"2. FetchRequest (Replication)"| L0
-  L0 -.->|"3. Replicated to all ISRs"| Prod
+  L0 -.->|"3. Ack after ISR copies (acks = all)"| Prod
   </div>
   <div class="diagram-caption">Figure 3: Leader-Follower replication loop: clients interact exclusively with the Leader while Followers fetch in the background.</div>
 </div>
@@ -442,7 +457,7 @@ flowchart TD
       <tr>
         <td><strong>Follower</strong></td>
         <td><strong>Never serves external clients</strong> (acts purely as a passive backup replica in standard Kafka architectures).</td>
-        <td>Continuously sends internal <code>FetchRequest</code> RPCs to the Leader (acting identical to a consumer), appends received record bytes to its local disk log, and reports its latest offset to the Leader.</td>
+        <td>Continuously sends internal <code>FetchRequest</code> calls (remote procedure calls, or RPCs) to the Leader (acting identical to a consumer), appends received record bytes to its local disk log, and reports its latest offset to the Leader.</td>
       </tr>
     </tbody>
   </table>
@@ -505,7 +520,7 @@ flowchart TD
 <h3 id="leader-failover">Automatic Leader Election &amp; Failover</h3>
 <p>When Broker 101 (hosting the Leader of Partition 0) crashes:</p>
 <ol>
-  <li>The Kafka cluster controller (KRaft / ZooKeeper) detects heartbeat timeout.</li>
+  <li>The cluster controller, the component that tracks cluster metadata, detects the missed heartbeat. It runs on KRaft (Kafka's built-in consensus mode) or on ZooKeeper in older clusters.</li>
   <li>The controller selects an active member from the partition's <strong>ISR set</strong> (e.g., Broker 102) and promotes it to become the new Leader.</li>
   <li>The controller broadcasts updated cluster metadata to all brokers and connected clients.</li>
   <li>Producers and consumers instantly reconnect their sockets to Broker 102 and resume I/O with <strong>zero data loss</strong> because Broker 102 was fully caught up to the High Watermark.</li>
@@ -518,26 +533,36 @@ flowchart TD
   <div class="mermaid">
 sequenceDiagram
   autonumber
-  participant C1 as Consumer 1 (Group Leader)
+  participant C1 as Consumer 1<br/>(Group Leader)
   participant C2 as Consumer 2
-  participant GC as Group Coordinator (Broker)
+  participant GC as Group Coordinator<br/>(Broker)
 
   Note over C1,C2: Steady State Consumption
   C2->>GC: Heartbeat (every 3s)
   Note over C2: C2 crashes or network disconnects
-  Note over GC: session.timeout.ms (45s) expires!
+  Note over GC: session.timeout.ms (45s) expires
 
   GC-->>C1: Trigger Rebalance via next Heartbeat response
   C1->>GC: JoinGroupRequest
   Note over GC: Elects C1 as Group Leader
   GC-->>C1: JoinGroupResponse (List of active members)
   
-  Note over C1: Runs PartitionAssignor Algorithm (e.g. CooperativeSticky)
-  C1->>GC: SyncGroupRequest (Submits partition assignments)
-  GC-->>C1: SyncGroupResponse (Assigned Partitions: P0, P1, P2, P3)
-  Note over C1: Resumes consumption of all partitions!
+  Note over C1: Runs partition assignor
+  C1->>GC: SyncGroupRequest (assignments)
+  GC-->>C1: SyncGroupResponse (P0 to P3)
+  Note over C1: Resumes consumption of all partitions
   </div>
   <div class="diagram-caption">Figure 4: Consumer group rebalance protocol execution between worker instances and the Group Coordinator broker.</div>
+</div>
+
+<div class="callout callout-tip">
+  <div class="callout-title">Added context: the steps in the rebalance diagram</div>
+  <ul>
+    <li><strong>JoinGroup:</strong> each member tells the coordinator it wants to be in the group.</li>
+    <li><strong>Group leader:</strong> the coordinator picks one member to decide the split. This is a consumer role, not a broker role.</li>
+    <li><strong>Partition assignor:</strong> the rule that maps partitions to members, such as range, round robin or cooperative sticky.</li>
+    <li><strong>SyncGroup:</strong> the group leader sends the result back, and the coordinator gives each member its partitions.</li>
+  </ul>
 </div>
 
 <h3 id="rebalance-triggers">Rebalance Trigger Conditions</h3>
@@ -586,7 +611,7 @@ sequenceDiagram
       <tr>
         <td><strong>Replication HA</strong></td>
         <td>Leader handles client traffic; Followers fetch passively.</td>
-        <td>Set <code>replication.factor = 3</code> and <code>min.insync.replicas = 2</code> with producer <code>acks = all</code> for zero-loss durability.</td>
+        <td>Set <code>replication.factor = 3</code> and <code>min.insync.replicas = 2</code> with producer <code>acks = all</code>. The leader then waits for the in-sync replicas before acknowledging a write, which avoids losing acknowledged records.</td>
       </tr>
       <tr>
         <td><strong>High Watermark</strong></td>
