@@ -269,7 +269,7 @@ function initSearchAndFilter() {
         <h3 class="card-title">${escapeHtml(article.title)}</h3>
         <p class="card-excerpt">${escapeHtml(article.excerpt)}</p>
         <div class="card-tags">
-          ${article.tags.map(tag => `<span class="card-tag">#${escapeHtml(tag)}</span>`).join('')}
+          ${article.tags.map(tag => `<span class="card-tag">${escapeHtml(tag)}</span>`).join('')}
         </div>
         <div class="card-footer">
           <span class="read-btn">Read Notes →</span>
