@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voyager: A Minecraft Agent That Learns Skills as Code — System Design Notes</title>
+  <meta name="description" content="Paper notes on Voyager (Wang et al. 2023): an LLM-powered lifelong learning agent in Minecraft with an automatic curriculum, an embedding-indexed skill library of executable code, iterative prompting with environment feedback, execution errors and self-verification, results, ablations and limitations.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Voyager</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Research Paper · Agents</span>
+      <h1 class="article-header-title">Voyager: A Minecraft Agent That Learns Skills as Code</h1>
+      <p class="article-subtitle">Paper notes: an automatic curriculum, a growing library of verified code skills and iterative prompting let GPT-4 keep learning in Minecraft without training.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>Voyager</strong> (Wang et al. 2023, NVIDIA, Caltech and others) is a Minecraft agent that keeps learning new skills without any model training. GPT-4 is used only through API calls. Three parts make it work: an <strong>automatic curriculum</strong> that proposes the next task, a <strong>skill library</strong> of verified code that grows over time, and an <strong>iterative prompting loop</strong> that fixes code using game feedback, error messages and a self-check. Compared with earlier LLM agents, it found 3.3× more unique items, travelled 2.3× farther, reached tech-tree milestones up to 15.3× faster, and was the only one to reach diamond tools.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Lifelong (open-ended) learning:</strong> an agent keeps acquiring new abilities with no fixed end goal, reusing what it learned earlier.</li>
+            <li><strong>Embodied agent:</strong> an agent that acts inside an environment (here, a Minecraft world) rather than only producing text.</li>
+            <li><strong>Mineflayer:</strong> a JavaScript library for controlling a Minecraft bot. Voyager's "actions" are JavaScript programs that call it.</li>
+            <li><strong>Tech tree:</strong> Minecraft's progression of tools: wooden, then stone, iron and diamond. Each tier needs materials from the one before.</li>
+          </ul>
+        </div>
+
+        <h2 id="idea">1. The idea: skills as code</h2>
+        <p>Earlier agents chose from a small set of low-level actions and forgot what they had learned once the context was gone. Voyager writes <strong>code as its action space</strong>. A skill such as "craft a stone pickaxe" is a JavaScript function. Once a skill works, it is saved and can be called by later skills, so abilities build on each other, and the agent does not repeat old mistakes.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  C["1. Automatic curriculum:<br/>GPT-4 proposes<br/>the next task"] --> R["Retrieve the top 5<br/>relevant skills"]
+  R --> W["2. GPT-4 writes code<br/>for the task"]
+  W --> X["Run it in Minecraft"]
+  X --> F["Feedback: game messages,<br/>errors, self-check"]
+  F -- "fails (up to 4 rounds)" --> W
+  F -- "succeeds" --> S[("3. Skill library:<br/>save verified code")]
+  S --> C
+          </div>
+          <div class="diagram-caption">Voyager's loop. Every verified program joins the library and becomes a building block for harder tasks.</div>
+        </div>
+
+        <h2 id="components">2. The three components</h2>
+        <h3 id="curriculum">Automatic curriculum</h3>
+        <p>GPT-4 proposes the next task from the agent's current state: inventory, equipment, nearby blocks and creatures, biome, time, health and hunger, plus lists of tasks already completed and failed. The instruction is to "discover as many diverse things as possible", so tasks get harder at a pace that matches the agent's skills. Proposals use a low temperature (0.1). The paper calls this in-context novelty search.</p>
+
+        <h3 id="skill-library">Skill library</h3>
+        <ul>
+          <li>Each verified program is stored with a short description written by GPT-3.5.</li>
+          <li>The description's <strong>embedding</strong> is the key in a vector database; the code is the value.</li>
+          <li>For a new task, Voyager embeds the task plan together with the current environment feedback, and retrieves the <strong>top 5</strong> most similar skills to include in the prompt.</li>
+          <li>Complex skills are composed from simpler ones, which keeps the library growing in ability and reduces catastrophic forgetting.</li>
+        </ul>
+
+        <h3 id="prompting">Iterative prompting with three kinds of feedback</h3>
+        <ul>
+          <li><strong>Environment feedback:</strong> what happened in the game, for example "I cannot make an iron chestplate because I need 7 more iron ingots".</li>
+          <li><strong>Execution errors:</strong> messages from the JavaScript interpreter, such as calling a function that does not exist.</li>
+          <li><strong>Self-verification:</strong> a second GPT-4 instance acts as a critic. It looks at the agent's state and the task, decides whether the task succeeded, and if not, suggests what to change.</li>
+        </ul>
+        <p>Code is refined for up to four rounds. If it still fails, the curriculum moves on and may return to the task later.</p>
+
+        <h2 id="results">3. Results</h2>
+        <p>Voyager was compared with ReAct, Reflexion and AutoGPT, adapted to Minecraft:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Measure</th><th>Voyager's result</th></tr></thead>
+            <tbody>
+              <tr><td>Unique items discovered</td><td>63 items in 160 prompting iterations, 3.3× more than the baselines</td></tr>
+              <tr><td>Distance explored</td><td>2.3× longer, across more terrain types</td></tr>
+              <tr><td>Tech tree speed-up</td><td>Wooden tools 15.3× faster, stone 8.5×, iron 6.4×</td></tr>
+              <tr><td>Diamond tools</td><td>Only Voyager reached them (in 1 of 3 runs, after 102 iterations)</td></tr>
+              <tr><td>New world, unseen tasks</td><td>Solved all 4 (diamond pickaxe, golden sword, lava bucket, compass) in 3 of 3 runs, in about 18–21 iterations; baselines without a skill library solved none within 50</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="ablations">What each part contributes</h3>
+        <ul>
+          <li><strong>Curriculum:</strong> a random task order found 93% fewer items. Tasks must arrive in an order the agent can handle.</li>
+          <li><strong>Self-verification:</strong> removing it cut items found by 73%, the largest drop among the feedback types. Without a critic, the agent cannot tell when to move on or retry.</li>
+          <li><strong>Skill library:</strong> without it, progress stalls in later stages, because the agent cannot build on earlier work.</li>
+          <li><strong>Model quality:</strong> writing code with GPT-4 instead of GPT-3.5 found 5.7× more unique items.</li>
+          <li>Adding the skill library to AutoGPT also helped it, so the library is a general-purpose technique.</li>
+        </ul>
+
+        <h2 id="limits">4. Limitations</h2>
+        <ul>
+          <li><strong>Cost:</strong> GPT-4 API calls are about 15× more expensive than GPT-3.5, and GPT-3.5 could not write good enough code.</li>
+          <li><strong>Inaccuracies:</strong> the agent sometimes gets stuck, and the critic occasionally misjudges success.</li>
+          <li><strong>Hallucinations:</strong> the curriculum can propose impossible tasks, such as crafting a "copper sword", which does not exist in the game, and code can use invalid fuel or nonexistent functions.</li>
+          <li><strong>Text only:</strong> the GPT-4 used had no vision input, so Voyager could not build things that depend on seeing them.</li>
+        </ul>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: where the idea went next</div>
+          <p>"Skills as stored, retrievable code" carried over into practical agents. Coding agents today keep reusable scripts, and many harnesses support packaged skills that an agent loads when a task needs them. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> for how such libraries now evolve automatically, and the <a href="llm-powered-autonomous-agents.html">LLM agents note</a> for the planning, memory and tool-use background.</p>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Voyager learns for life without updating any weights. A curriculum proposes tasks at the edge of its ability, GPT-4 writes code for each task, and three feedback signals (game state, errors and a GPT-4 critic) refine it for up to four rounds. Verified programs enter a skill library keyed by embeddings of their descriptions, and the top five relevant skills are retrieved for each new task, so skills compound. Every component matters: a random curriculum loses 93% of discoveries and dropping self-verification loses 73%. The result was 3.3× more items, 2.3× more distance, up to 15.3× faster progress, diamond tools, and zero-shot success on new tasks in a new world.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#idea">1. Skills as code</a></li>
+          <li><a href="#components">2. Three components</a></li>
+          <li class="toc-sub"><a href="#curriculum">Curriculum</a></li>
+          <li class="toc-sub"><a href="#skill-library">Skill library</a></li>
+          <li class="toc-sub"><a href="#prompting">Iterative prompting</a></li>
+          <li><a href="#results">3. Results</a></li>
+          <li class="toc-sub"><a href="#ablations">Ablations</a></li>
+          <li><a href="#limits">4. Limitations</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+          <li><a href="generative-agents-interactive-simulacra.html">Generative Agents</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering for Self-Improving Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

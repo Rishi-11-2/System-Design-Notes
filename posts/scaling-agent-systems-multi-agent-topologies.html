@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scaling Agent Systems: When More Agents Help and When They Hurt — System Design Notes</title>
+  <meta name="description" content="Paper notes on Towards a Science of Scaling Agent Systems (Kim et al. 2025, Google Research, Google DeepMind and MIT): single-agent, independent, decentralised, centralised and hybrid topologies compared at matched token budgets on four benchmarks, with the tool-coordination trade-off, the 45% capability saturation point, error amplification by topology and a predictive model for choosing an architecture.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Scaling Agent Systems</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Research Paper · Multi-Agent</span>
+      <h1 class="article-header-title">Scaling Agent Systems: When More Agents Help and When They Hurt</h1>
+      <p class="article-subtitle">Paper notes: 180 controlled configurations across five multi-agent topologies show that coordination helps parallel tasks, hurts sequential ones, and amplifies errors unless someone checks.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>"Towards a Science of Scaling Agent Systems"</strong> (Kim et al. 2025, Google Research, Google DeepMind and MIT) tests whether "more agents" actually helps. Across 180 controlled configurations, five architectures, three model families and four agentic benchmarks, with the token budget held equal, the answer is: <strong>it depends on the task</strong>. Multi-agent coordination gave up to +80.8% on parallel, decomposable work such as financial analysis, but degraded performance by 39–70% on sequential planning. Coordination pays off less once a single agent already succeeds about 45% of the time, tool-heavy tasks suffer from coordination overhead, and agents working independently amplify errors 17.2× while a central orchestrator holds it to 4.4×. A simple model predicts the best architecture for 87% of held-out configurations.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Topology:</strong> who talks to whom in a multi-agent system.</li>
+            <li><strong>Orchestrator:</strong> a coordinating agent that splits work, hands it to sub-agents and combines their results.</li>
+            <li><strong>Error amplification:</strong> how much more often a mistake reaches the final answer in a multi-agent system than in a single agent, because errors pass from agent to agent unchecked.</li>
+            <li><strong>Matched token budget:</strong> every configuration gets the same total number of tokens, so a multi-agent system cannot win simply by spending more.</li>
+          </ul>
+        </div>
+
+        <h2 id="question">1. The question</h2>
+        <p>Many papers and products claim that a team of agents beats one agent. Most comparisons, however, give the multi-agent system more compute, use one benchmark, or vary several things at once. This study holds prompts, tools and token budgets fixed and varies only the coordination structure, to find out when adding agents helps, when it hurts and why.</p>
+
+        <h2 id="architectures">2. Five architectures</h2>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  subgraph IND["Independent"]
+    direction TB
+    i1["Agent"] --> iA["Aggregator:<br/>concatenate"]
+    i2["Agent"] --> iA
+    i3["Agent"] --> iA
+  end
+  subgraph CEN["Centralised"]
+    direction TB
+    c0["Orchestrator"] <--> c1["Agent"]
+    c0 <--> c2["Agent"]
+    c0 <--> c3["Agent"]
+  end
+  subgraph DEC["Decentralised"]
+    direction TB
+    d1["Agent"] <--> d2["Agent"]
+    d2 <--> d3["Agent"]
+    d3 <--> d1
+  end
+  IND ~~~ CEN
+  CEN ~~~ DEC
+          </div>
+          <div class="diagram-caption">Three of the multi-agent topologies. Hybrid combines an orchestrator with limited peer-to-peer messages; the single-agent baseline is one loop.</div>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Architecture</th><th>How agents coordinate</th></tr></thead>
+            <tbody>
+              <tr><td>Single agent (SAS)</td><td>One LLM runs a sequential reason-act loop. The baseline.</td></tr>
+              <tr><td>Independent</td><td>Agents work in isolation; an aggregator concatenates their outputs with no cross-checking.</td></tr>
+              <tr><td>Decentralised</td><td>Every agent talks to every other, debating towards a consensus.</td></tr>
+              <tr><td>Centralised</td><td>An orchestrator talks to each sub-agent; sub-agents do not talk to each other.</td></tr>
+              <tr><td>Hybrid</td><td>An orchestrator hierarchy plus limited peer-to-peer communication.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>Benchmarks:</strong> Finance-Agent (financial reasoning), BrowseComp-Plus (web navigation), PlanCraft (sequential planning in a crafting game) and Workbench (workplace tool use). <strong>Models:</strong> OpenAI GPT-5 nano, mini and full; Google Gemini 2.0 Flash, 2.5 Flash and 2.5 Pro; Anthropic Claude Sonnet 3.7, 4 and 4.5.</p>
+
+        <h2 id="findings">3. Findings</h2>
+        <h3 id="task-fit">The task's structure decides</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Task type</th><th>Effect of coordination</th></tr></thead>
+            <tbody>
+              <tr><td>Parallel, decomposable (financial analysis)</td><td>Centralised: <strong>+80.8%</strong> over a single agent</td></tr>
+              <tr><td>Dynamic web navigation</td><td>Decentralised: +9.2%; centralised: +0.2%</td></tr>
+              <tr><td>Sequential planning (PlanCraft)</td><td>Every multi-agent variant <strong>degraded by 39–70%</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>When subtasks are independent, agents can work in parallel and the orchestrator merges clean pieces. When each step depends on the previous one, splitting the work fragments the reasoning, and the communication overhead uses up the token budget a single agent would have spent thinking.</p>
+
+        <h3 id="tools">Tool-coordination trade-off</h3>
+        <p>Under a fixed budget, tasks that need many tools suffer more from multi-agent overhead (regression coefficient β = −0.267, p &lt; 0.001). Each agent needs its own context about the tools and the state, and coordination messages crowd out tool use.</p>
+
+        <h3 id="saturation">Capability saturation</h3>
+        <p>Coordination helps less, and can hurt, once the single-agent baseline exceeds about <strong>45%</strong> success (β = −0.404, p &lt; 0.001). A strong single agent has less to gain from teammates and more to lose from coordination noise.</p>
+
+        <h3 id="errors">Error amplification by topology</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Topology</th><th>Error amplification</th></tr></thead>
+            <tbody>
+              <tr><td>Single agent</td><td>1.0× (baseline)</td></tr>
+              <tr><td>Centralised</td><td>4.4×</td></tr>
+              <tr><td>Hybrid</td><td>5.1×</td></tr>
+              <tr><td>Decentralised</td><td>7.8×</td></tr>
+              <tr><td>Independent</td><td>17.2×</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>With no one checking anyone else, independent agents pass their mistakes straight into the result. An orchestrator acts as a validation bottleneck that catches many errors before they spread.</p>
+
+        <h3 id="prediction">Predicting the right architecture</h3>
+        <p>A regression model built from measured properties of the task, the model and the coordination, such as the single-agent baseline, the number of tools and the measured error amplification, explained about half of the variation in performance (cross-validated R² = 0.524). It picked the best coordination strategy for <strong>87%</strong> of held-out configurations. Architecture choice can therefore be made from measurements rather than intuition.</p>
+
+        <h2 id="guidance">4. Practical guidance</h2>
+        <ul>
+          <li><strong>Start with one agent.</strong> Measure its success rate first. If it is already above about 45%, extra agents are unlikely to help.</li>
+          <li><strong>Use multiple agents for parallel work.</strong> Independent research threads, per-document analysis and broad search split well.</li>
+          <li><strong>Keep sequential reasoning in one context.</strong> Step-by-step plans and long tool chains degrade when split.</li>
+          <li><strong>Prefer an orchestrator to a free-for-all.</strong> Centralised designs contained errors best; uncoordinated independent agents were worst.</li>
+          <li><strong>Compare at equal budgets.</strong> A multi-agent system that wins only by spending more tokens has not shown that coordination helps.</li>
+        </ul>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: related notes</div>
+          <p>AutoGen and MetaGPT are two early multi-agent frameworks whose designs map onto these topologies: AutoGen's group chat manager is a centralised orchestrator, and MetaGPT's role pipeline is a hybrid with a shared message pool. See the <a href="autogen-multi-agent-conversation.html">AutoGen note</a> and the <a href="metagpt-sop-multi-agent-framework.html">MetaGPT note</a>.</p>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Across 180 configurations with matched token budgets, five architectures (single, independent, decentralised, centralised, hybrid), nine models from three families and four benchmarks, multi-agent coordination is not a free win. It helps on parallel tasks (+80.8% centralised on financial reasoning), barely helps on web navigation (+9.2% at best) and hurts on sequential planning (−39% to −70%). Gains shrink above a 45% single-agent baseline and on tool-heavy tasks. Error amplification ranges from 4.4× with an orchestrator to 17.2× for independent agents. A model built from task and model properties picks the best architecture 87% of the time, so the choice can be engineered.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#question">1. The question</a></li>
+          <li><a href="#architectures">2. Five architectures</a></li>
+          <li><a href="#findings">3. Findings</a></li>
+          <li class="toc-sub"><a href="#task-fit">Task structure</a></li>
+          <li class="toc-sub"><a href="#tools">Tool overhead</a></li>
+          <li class="toc-sub"><a href="#saturation">Saturation at 45%</a></li>
+          <li class="toc-sub"><a href="#errors">Error amplification</a></li>
+          <li class="toc-sub"><a href="#prediction">Predicting the best</a></li>
+          <li><a href="#guidance">4. Practical guidance</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="autogen-multi-agent-conversation.html">AutoGen</a></li>
+          <li><a href="metagpt-sop-multi-agent-framework.html">MetaGPT</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

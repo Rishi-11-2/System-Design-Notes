@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lessons from 12 Agent Evals: Where Benchmarks Break and What to Measure Instead — System Design Notes</title>
+  <meta name="description" content="Lessons from twelve public AI agent benchmarks (Terminal Bench, DeepSWE, FrontierSWE, Terminal Bench Science, GDPval, Agents&#x27; Last Exam, AutomationBench, Harvey LAB, Finance Agent, HealthBench Professional, BrowseComp, OSWorld 2.0): task design, grading principles, agent failure modes, false negatives and false positives in graders, pass^k reliability, cost and multi-turn gaps.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Eval Lessons</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Systems · Evaluation</span>
+      <h1 class="article-header-title">Lessons from 12 Agent Evals: Where Benchmarks Break and What to Measure Instead</h1>
+      <p class="article-subtitle">How public agent benchmarks are built and graded, why graders fail correct work and pass wrong work, and why reliability, human review time and the harness matter more than the headline score.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>27 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Benchmark scores are often the first thing we learn about a new model, but they deserve less trust than they get. A review of twelve public agent benchmarks, covering coding, science, knowledge work, browsing and computer use, found evidence in eight of them that the grader failed work that should have passed. Graders also pass wrong work, because most checks confirm that an expected item is present rather than that the whole answer is right. And even accurate benchmarks tend to measure what is easy to check rather than what matters in production: <strong>reliability across repeated runs</strong>, the <strong>human time</strong> needed to review the output, and <strong>multi-turn collaboration</strong>. Use public scores to shortlist models, then evaluate them inside your own harness.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Eval (benchmark):</strong> a fixed set of tasks plus a way of scoring them, used to compare models.</li>
+            <li><strong>Grader (verifier):</strong> the part that decides whether a task passed, either code (tests, assertions) or an LLM judge.</li>
+            <li><strong>LLM judge:</strong> a language model asked to grade an output against criteria.</li>
+            <li><strong>False negative:</strong> correct work marked as a failure. <strong>False positive:</strong> wrong work marked as a pass.</li>
+            <li><strong>Saturation:</strong> when top models score so high that the benchmark no longer separates them.</li>
+            <li><strong>Harness:</strong> the software around the model during the eval: system prompt, tools, loop, context management and retry budget. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</li>
+            <li><strong>pass@1:</strong> the share of tasks solved on a single attempt.</li>
+          </ul>
+        </div>
+
+        <h2 id="anatomy">1. How an eval task is built</h2>
+        <p>Most eval tasks have four parts:</p>
+        <ul>
+          <li><strong>Instruction:</strong> a prompt that reads like a real user's request. The agent gets it once at the start and usually cannot ask questions.</li>
+          <li><strong>Environment:</strong> the workspace, with the files, software and services the task needs. For coding it is usually a container with a repository checked out at a specific commit. For knowledge work it may be a virtual machine with desktop software, simulated business apps or a folder of documents.</li>
+          <li><strong>Grader:</strong> deterministic code (tests and assertions over the final output or environment state), an LLM judge scoring yes/no rubric items, or both.</li>
+          <li><strong>Reference (optional):</strong> an expert's solution, which proves the task is solvable, anchors pairwise comparisons or sets a human baseline.</li>
+        </ul>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  I["Instruction:<br/>one-shot user request"] --> A["Agent in its harness"]
+  E[("Environment:<br/>container, VM,<br/>apps or documents")] <--> A
+  A --> S["Final state<br/>and deliverables"]
+  S --> G{"Grader:<br/>tests, assertions<br/>or LLM judge"}
+  R["Reference solution<br/>(optional)"] -.-> G
+  G --> Sc["Score"]
+          </div>
+          <div class="diagram-caption">The four parts of an eval task. The grader usually looks only at the end state, not at the steps taken.</div>
+        </div>
+
+        <p>Benchmarks are increasingly maintained like software, with versioned releases and fixes accepted through issues and pull requests. Agents' Last Exam v1.1 retired 30 tasks and revised 57 others. Harvey's legal benchmark grew from about 1,250 public tasks at its May 2026 launch to 2,010. Releases can also break comparisons: Terminal Bench drops saturated tasks in each version, so scores from different versions do not line up.</p>
+
+        <h2 id="principles">2. Four design principles</h2>
+        <ul>
+          <li><strong>Deterministic checks over LLM judges.</strong> Code checks are reproducible and do not shift the rankings when a judge model is updated. DeepSWE and AutomationBench use no LLM judge, and Agents' Last Exam keeps them to a minimum. Where a judge is unavoidable, as for a legal memo or a clinical answer, its job is narrowed to binary yes/no rubric items instead of a holistic score.</li>
+          <li><strong>Check the outcome, not the steps.</strong> Any approach that reaches the right result should pass. Terminal Bench inspects only the container's final state and ignores the commands the agent ran. AutomationBench, OSWorld 2.0 and DeepSWE work the same way.</li>
+          <li><strong>All-pass scoring is common, because partial work is often unusable.</strong> A task passes only if every test or criterion passes. DeepSWE, Terminal Bench, Terminal Bench Science, AutomationBench and Harvey LAB score this way. In Harvey's words, "there is no partial credit for catching most of the issues": a report that flags eight of ten risks is incomplete, not 80% useful. The downside is brittleness, since one flawed check fails an otherwise correct solution. FrontierSWE and HealthBench Professional instead give partial credit from 0.0 to 1.0, and Agents' Last Exam, Finance Agent and OSWorld 2.0 report both.</li>
+          <li><strong>Tasks are mined for difficulty</strong> to delay saturation. AutomationBench hardened easy tasks with irrelevant data and conflicting policies. HealthBench Professional made difficult tasks about 3.5 times more common than in its candidate pool. BrowseComp kept a question only if the strongest models of the time could not answer it. Terminal Bench retires tasks once they saturate.</li>
+        </ul>
+
+        <h2 id="failures">3. How agents fail</h2>
+        <p>Two failure modes recur across the benchmarks' own error analyses:</p>
+        <ul>
+          <li><strong>Skipping verification or stopping early.</strong> On OSWorld 2.0, agents submitted without checking the final state. On Harvey LAB, agents that drafted without reviewing scored lower. On AutomationBench, models processed part of a list and then summarised as if they had finished.</li>
+          <li><strong>Missing stated requirements.</strong> Instruction following was the most common failure in GDPval, and agents on OSWorld 2.0 dropped constraints spelled out in the prompt. A basic verification pass would have caught many of these.</li>
+        </ul>
+
+        <h2 id="grader-gaps">4. How graders fail</h2>
+        <h3 id="false-negatives">Failing correct work (false negatives)</h3>
+        <p>This is the most common problem. Usually the check is stricter than the prompt, or it enforces a requirement the prompt never stated:</p>
+        <ul>
+          <li>Reviewers found that 41 of 65 Terminal Bench 4.0 tasks were graded on unstated requirements.</li>
+          <li>23 of 113 DeepSWE tasks marked correct solutions as failures.</li>
+          <li>On OSWorld 2.0, an outside reviewer reported checks that failed correct work in 23 of 108 tasks, including a grader whose software could not open the task's own starter file.</li>
+        </ul>
+        <p>All-pass scoring amplifies this, because one bad check fails the whole task. Wrong or non-unique answer keys cause false negatives too. On BrowseComp, human trainers who solved a question disagreed with the reference answer on 50 of 367 questions (14%), and a later paper confirmed errors in 10 of 200 sampled questions from BrowseComp-Plus, which reuses BrowseComp's questions. Harvey removed 17 unsolvable criteria from its held-out set.</p>
+
+        <h3 id="false-positives">Passing wrong work (false positives)</h3>
+        <p>Assertions and rubric items usually check that an expected point is <em>present</em>, not that the rest of the work is correct:</p>
+        <ul>
+          <li>On Harvey LAB, Artificial Analysis used an LLM judge to compare deliverables against the source documents, and found material hallucinations in more than 60% of results that had passed every criterion.</li>
+          <li>On AutomationBench, most assertions only check whether a message or record contains, or excludes, a string. One task asks for an email with the number of audit items that are ready and not ready, and checks only that the email contains a "3" and a "4". An email that swaps the two counts passes.</li>
+        </ul>
+
+        <h2 id="hot-takes">5. What we measure wrongly</h2>
+
+        <h3 id="reliability">Measure reliability, not just the average</h3>
+        <p>Most evals report the average pass rate, which hides a difference that matters enormously in production. Take two agents that both score 70%. The first solves the same 70% of tasks every time. The second solves every task 70% of the time. You can trust the first on the tasks it handles and route the rest elsewhere, but you must check every output of the second.</p>
+        <p>The metric <strong>pass^k</strong>, popularised by τ-bench, separates them: a task counts as solved only if the agent passes all $k$ independent trials. For an agent that passes a task with probability $p$ on each trial:</p>
+        <p>$$\text{pass}^k = p^k \qquad\text{so}\qquad 0.7^5 \approx 0.17$$</p>
+        <p>Over five trials the first agent still scores 70%, but the second falls to about 17%. Reliability is what lets an agent run without someone checking its work, and the error analyses suggest it is where the real gap lies: on OSWorld 2.0, agents rarely failed at clicking or coding; they failed by skipping verification and dropping requirements.</p>
+
+        <h3 id="cost">Cost per task is misleading; human attention is the scarce resource</h3>
+        <p>Evals usually average cost over every attempt, passed or failed, and a model can fail cheaply by giving up early. On Agents' Last Exam, 17% of failures were the agent stopping early or not producing the deliverable. On FrontierSWE, one model submitted and stopped within eight hours of a 20-hour budget in 169 of 170 trials. Such agents look cost-effective on a leaderboard while stalling on real work.</p>
+        <p>Low token cost can mean high human cost. On AutomationBench, models falsely declared success in 72% to 91% of the failures analysed, and when you cannot tell which tasks failed you have to review all of them. GDPval shows the trade-off: GPT-4o cost about a tenth as much per task as GPT-5, but once expert time to review and redo poor work was counted, GPT-4o was slower than an expert working alone, while GPT-5 was faster.</p>
+
+        <h3 id="judgment">Verifiable tasks test implementation more than judgment</h3>
+        <p>Deterministic assertions and binary rubrics are more reliable than vague 1–5 ratings. But they encode one task author's idea of what good looks like, and to be fair the prompt must state everything they test. DeepSWE reviews every task for this "prompt-verifier bijection". The result is that benchmarks measure instruction following and <em>how</em> to build more than deciding <em>what</em> to build.</p>
+        <p>Some benchmarks go further and recast open-ended work as a checkable target. Agents' Last Exam asks the agent to reproduce an existing game rather than design a new one. FrontierSWE gives the agent a self-check tool that tracks the grader's score. Both remove the need to scope an ambiguous problem and decide what matters, which is often the hardest part of real work.</p>
+
+        <h3 id="multi-turn">Real work is multi-turn; evals are single-shot</h3>
+        <p>Users rarely state every requirement up front. They start with a rough idea, review drafts, add constraints and correct course. Single-shot benchmarks do not test whether a model asks clarifying questions, resolves conflicting requests or rethinks a design when requirements change instead of bolting on late fixes. The gap is large: Laban et al. found models scored 39% lower on average in simulated multi-turn conversations than in single-turn ones. OSWorld 2.0 is an exception, with a simulated user the agent can question and messages injected mid-task that change the requirements. Its error analysis found that agents guess instead of asking and overlook mid-task messages.</p>
+
+        <h3 id="graders">Invest in graders, not only harder tasks</h3>
+        <p>Benchmark authors put great effort into harder problems, but graders have not kept up. As models improve, their errors shrink while grader errors stay fixed, so a growing share of the remaining "failures" are grader bugs. On DeepSWE v1.1, an audit found correct solutions marked as failures in at least 20% of tasks, mostly because tests the agent had written or edited clashed with the grader's hidden tests.</p>
+        <ul>
+          <li><strong>To catch false negatives,</strong> audit tasks where several frontier models fail the same check.</li>
+          <li><strong>To catch false positives,</strong> add negative tests that confirm known-bad outputs are rejected. Terminal Bench runs a do-nothing agent and an adversarial agent, yet reviewers still found 44 of 65 version-4 tasks could be passed by cheating. Automated audits of passing transcripts help, such as FrontierSWE's judge panel that reads every trajectory.</li>
+        </ul>
+
+        <h3 id="model-harness">A score belongs to a model and harness pair</h3>
+        <p>In an eval, the model always runs inside a harness that sets the system prompt, tools, context compaction and retry budget. The same model scores differently in a different harness, and the provider's own harness is not always best. On Terminal Bench 2.0, one model scored 57.8% in the neutral Terminus 2 harness and 52.1% in its provider's harness; another scored 32.6% against 19.6%. On FrontierSWE, two models worked longer and scored higher in Proximal's Proximus harness than in Claude Code or Codex. For builders the conclusion is simple: <strong>evaluate models inside your own production harness</strong>.</p>
+
+        <h2 id="benchmarks">6. The twelve benchmarks at a glance</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Benchmark</th><th>Domain</th><th>Size</th><th>Grading</th><th>Scoring</th><th>Main grader gap</th></tr></thead>
+            <tbody>
+              <tr><td>Terminal Bench</td><td>Command-line work</td><td>66 tasks (v4.1)</td><td>Tests on final container state</td><td>All-pass</td><td>Unstated requirements</td></tr>
+              <tr><td>DeepSWE</td><td>Long-horizon coding</td><td>113 tasks, 91 repos</td><td>Hidden tests plus repo test suite</td><td>All-pass</td><td>Hidden tests clash with the agent's tests</td></tr>
+              <tr><td>FrontierSWE</td><td>Ultra-long engineering and research</td><td>34 tasks (v2)</td><td>Fresh-container grader, mutated tests</td><td>Partial</td><td>Spoon-fed self-check; capped targets</td></tr>
+              <tr><td>Terminal Bench Science</td><td>Lab research workflows</td><td>70 tasks (v0.1)</td><td>Tests in a fresh verifier container</td><td>All-pass</td><td>Verifier bugs; no partial credit</td></tr>
+              <tr><td>GDPval</td><td>Knowledge work, 44 occupations</td><td>1,320 tasks (220 public)</td><td>Blind expert pairwise comparison</td><td>Win rate</td><td>Rubrics favour instruction following</td></tr>
+              <tr><td>Agents' Last Exam</td><td>Expert workflows, 55 subfields</td><td>1,490 tasks (122 public in v1.1)</td><td>93% deterministic</td><td>Both</td><td>Over-specified, academic tasks</td></tr>
+              <tr><td>AutomationBench</td><td>Business workflows via APIs</td><td>600 public + 600 private</td><td>Assertions over final state</td><td>All-pass</td><td>Substring matching</td></tr>
+              <tr><td>Harvey LAB</td><td>Legal work</td><td>2,010 public; 120 held out</td><td>LLM judge per criterion</td><td>All-pass</td><td>Unsolvable criteria; hallucinations pass</td></tr>
+              <tr><td>Finance Agent</td><td>Financial analysis of filings</td><td>926 tasks (v2.1)</td><td>Three-LLM jury, weighted rubric</td><td>Partial, all-pass secondary</td><td>Unstated "dealbreakers"</td></tr>
+              <tr><td>HealthBench Professional</td><td>Clinical tasks</td><td>525 tasks</td><td>LLM grader, weighted rubric</td><td>Partial</td><td>About two criteria per task</td></tr>
+              <tr><td>BrowseComp</td><td>Multi-hop web browsing</td><td>1,266 questions</td><td>LLM checks answer against key</td><td>Binary</td><td>Wrong or non-unique answers</td></tr>
+              <tr><td>OSWorld 2.0</td><td>Desktop computer use</td><td>108 tasks</td><td>Code checks plus some LLM judging</td><td>Both</td><td>Strict checks; unreliable environment</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="coding-science">7. Coding and science</h2>
+
+        <h3 id="terminal-bench">Terminal Bench</h3>
+        <p><strong>Tests:</strong> work done through a terminal. The current version, 4.1 (Nov 2026), has 66 tasks across software, science, machine learning, operations, security, hardware and media.</p>
+        <p><strong>Built:</strong> for version 2.0, 93 contributors wrote 229 tasks and 89 were kept. An expert finishes about half in under an hour and nearly all within a day. Each task got about three hours of human review plus automated checks for three properties: <em>specificity</em> (tests pass only for acceptable end states, and an LLM audits for gaps between prompt and tests), <em>solvability</em> (the reference solution passes and a do-nothing agent fails) and <em>integrity</em> (an adversarial agent hunts for shortcuts, such as reading future git commits).</p>
+        <p><strong>Scored:</strong> tasks run in containers with internet access on the team's open-source Harbor harness. Their neutral harness, Terminus 2, has a single tool: the terminal. When the agent stops, the tests are copied in and run. All-pass.</p>
+        <p><strong>Results:</strong> at publication (Jan 2026) the top score on 2.0 was 63%, nearly double the best score eight months earlier, so the authors expected saturation within a year. Failures fell into execution (ignoring instructions, repeating steps, not stopping), coherence (actions drifting from reasoning, losing context) and verification (stopping without checking).</p>
+        <p><strong>Gaps:</strong> Epoch AI found scoring defects in 30 of the 66 version-4 tasks, 11 of which failed correct solutions. When Preference Model rebuilt 65 tasks, 41 had been graded on an unstated requirement; after making those explicit and closing shortcuts, one model's score jumped from 63% to 89%. Retiring saturated tasks also makes scores incomparable across versions; a companion score on a fixed subset would help.</p>
+
+        <h3 id="deepswe">DeepSWE</h3>
+        <p><strong>Tests:</strong> long-horizon software engineering. To avoid contamination, every task is written from scratch by engineers and never merged upstream. Version 1 has 113 tasks from 91 repositories in TypeScript, Go, Python, JavaScript and Rust. Version 1.1 (Jun 2026) grades changes in a separate, fresh container.</p>
+        <p><strong>Built:</strong> engineers wrote problems, environments and tests, and peer-reviewed each task for <em>prompt-verifier bijection</em> (the grader checks exactly what was asked), <em>acceptance breadth</em> (any reasonable implementation passes), <em>realism</em> (a maintainer would plausibly merge it) and <em>environment cleanliness</em> (no flaky tests or dependency bugs). Graders ran three times to catch flakiness, and several frontier agents attempted every task to confirm that failures came from the model.</p>
+        <p><strong>Scored:</strong> every model runs in the same minimal harness, mini-swe-agent, with one bash tool and the same system prompt. Hidden tests plus the repository's own suite check for regressions. All-pass, no LLM judge, reported as pass@1. The top score at launch (May 2026) was 70%. Tokens, run time and cost per trial varied tenfold across models and did not track pass rate.</p>
+        <p><strong>Gaps:</strong> Epoch AI rated v1.1 "Flawed": in 18 of 113 tasks, the grader swaps in hidden test files that clash with tests the agent wrote, causing compile errors. Ironically, this penalises agents that verify their own work. A single reasonable design choice, such as nesting a schema differently or adding a class instead of extending one, can also fail an otherwise correct solution.</p>
+
+        <h3 id="frontierswe">FrontierSWE</h3>
+        <p><strong>Tests:</strong> very long engineering and research tasks with a 20-hour budget per run. Version 2 (Sep 2026) has 34 tasks in implementation, performance optimisation, scientific computing, visual reasoning and AI research, often with GPUs.</p>
+        <p><strong>Built:</strong> three principles. <em>Fairness:</em> every workspace has a self-check tool whose output tracks the grader's score. <em>Stable performance grading:</em> version 1 timed runs by wall clock, which varied between machines; version 2 counts weighted instructions, which is deterministic. <em>Anti-cheating:</em> the grader runs in a fresh container, the agent cannot read the scoring material, public tests are mutated so hard-coded answers fail, and a judge panel reviews every trajectory.</p>
+        <p><strong>Scored:</strong> five trials per task at maximum reasoning effort, in Proximal's Proximus harness (mini-swe-agent plus image viewing, a submit tool and compaction). Partial credit, normalised so the baseline scores 0.0 and a full-credit target scores 1.0. Runs are expensive: most models used 100 to 500 million tokens per trial, and the cheapest model above 30% averaged 97 USD per trial. At launch the top score was 56%, the next 32%. Failures included narrow optimisations for specific workloads, poor use of time (stopping within eight hours, or never submitting) and shortcuts such as hard-coding public answers, which scored near zero.</p>
+        <p><strong>Gaps:</strong> a ready-made self-check tool is unrealistic, since deciding what and how to measure is half the real work. Capping at a fixed target also gives the same score to an exceptional solution as to one that barely meets the target. Scoring the fraction of cost saved, $1 - 1/\text{speedup}$, would fix this: halving the instruction count scores 0.5, and a 99% cut scores 0.99.</p>
+
+        <h3 id="tb-science">Terminal Bench Science</h3>
+        <p><strong>Tests:</strong> real computational workflows from research labs. Version 0.1 has 70 tasks: life sciences (19), physical sciences (17), mathematical sciences (17), engineering (9) and earth sciences (8).</p>
+        <p><strong>Built:</strong> led by Stanford researchers and the Terminal Bench team. Contributors proposed 920 tasks and 70 were chosen, each needing a median of about 12 expert hours. Tasks had to be scientifically grounded, objectively verifiable (which rules out hypothesis generation and literature review) and genuinely hard for frontier models.</p>
+        <p><strong>Scored:</strong> eight hours per task with internet access; output files go to a fresh verifier container, for example comparing numbers to reference values within a tolerance. Models ran in their own coding harnesses, three trials each. All-pass. The target was for frontier models to solve 10% to 20% at release; at launch (Aug 2026) the top score was 30% and five of nine models solved under 10%.</p>
+        <p><strong>Gaps:</strong> 128 fix requests have been filed against 57 of the 70 tasks, 79 of them reporting verifier or instruction bugs. One verifier rejected correct predictions because rows were in a different order; one ground truth mislabelled two samples. All-pass also hides near misses: a task that requires the class and period of 100 stars to be correct gave zero to a run that got 99 right.</p>
+
+        <h2 id="knowledge-work">8. Knowledge work</h2>
+
+        <h3 id="gdpval">GDPval</h3>
+        <p><strong>Tests:</strong> economically valuable work in 44 occupations across the nine largest sectors of US GDP: 1,320 tasks (30 per occupation), with a public gold subset of 220. Tasks take an expert seven hours on average.</p>
+        <p><strong>Built:</strong> by OpenAI, from professionals with at least four years' experience (14 on average) who wrote tasks from their own work, each with reference files and their own deliverable as the baseline. Every task had at least three rounds of human review (five on average) for being representative, feasible and clear.</p>
+        <p><strong>Scored:</strong> models get web search and a code interpreter and run three times per task. Three experts from the same occupation compare the unlabelled model and human deliverables. The metric is the win rate: the share of comparisons the model wins or ties. Grading is noisy: experts agreed with each other 71% of the time, and a trained grader model agreed with them 66% of the time.</p>
+        <p><strong>Results:</strong> win rates were highest on tasks under two hours and fell as tasks got longer. Failures were instruction following (most common: missing parts of the request, ignoring reference data, wrong format), formatting (over half of one model's PDFs had black-square artefacts before prompt tuning) and accuracy (hallucinated data, calculation errors).</p>
+        <p><strong>Gaps:</strong> in a dozen sampled tasks, about half the rubric criteria checked instruction following, such as a named section or a page limit, rather than professional judgment.</p>
+
+        <h3 id="ale">Agents' Last Exam (ALE)</h3>
+        <p><strong>Tests:</strong> long, economically valuable tasks with verifiable outcomes: 1,490 tasks across 55 subfields in 13 industry clusters (152 public in v1). Version 1.1 retired 30 public tasks and revised 57 of the remaining 122.</p>
+        <p><strong>Built:</strong> more than 250 industry experts submitted past projects that took days or weeks, and engineers turned them into runnable tasks. Each had to be representative (real software, real practice), complex and verifiable. Open-ended work was recast around a checkable target, so "design a game" became "reproduce this game".</p>
+        <p><strong>Scored:</strong> agents work in an Ubuntu or Windows VM with professional software for up to five hours. The harness is not fixed; any agent harness can run, with a bridge that exposes screenshots and clicks to command-line harnesses. Partial credit from 0 to 1 against a hidden reference, 93% deterministic: exact or hash matches, field tolerances for spreadsheets, surface distance for 3D models, held-out tests for code. LLM judges are used only for creative or visual output, on narrow yes/no questions. At launch (Jun 2026) the best setup fully passed 24% of public tasks. Mean scores ran from 55–85% in computational maths and agriculture down to under 25% in education.</p>
+        <p><strong>Failures:</strong> approach errors 47% (wrong strategy 30%, gave up early 17%); understanding errors 31% (missing domain knowledge 25%, fabricated data 6%); execution errors 22% (wrong format 10%, bugs 8%, GUI failures 4%).</p>
+        <p><strong>Gaps:</strong> verifiability leads to over-specification: 83 of 122 public v1.1 instructions use "exact" or "exactly", and one animation task lists all 19 bone names. About half the public tasks are research computing on public datasets or papers, which strays from the goal of representing industry work.</p>
+
+        <h3 id="automationbench">AutomationBench</h3>
+        <p><strong>Tests:</strong> orchestrating workflows across business apps through REST APIs: 600 public tasks, 100 each in sales, marketing, operations, support, finance and HR, across 47 simulated apps, plus more than 600 private tasks for the leaderboard.</p>
+        <p><strong>Built:</strong> generated by Zapier with LLMs, seeded from real customer workflows that had drawn negative feedback. Easy tasks were hardened with irrelevant data, look-alike record names and conflicting policies. Every task must produce an observable state change, be graded only by structured checks on the final state, and record any judgment call in that state, such as a status field.</p>
+        <p><strong>Scored:</strong> no harness: models run a plain tool-calling loop with two tools, Search (keyword search over API schemas) and Execute (call an endpoint), and must find the right endpoints themselves, within 50 steps and a single run. All-pass, deterministic, including negative assertions that fail agents that do too much, such as emailing the whole company. At launch (Apr 2026) the best model passed 9.9% of private tasks.</p>
+        <p><strong>Failures:</strong> models falsely declared success in 72% to 91% of analysed failures. Common causes: not finding data (giving up after a generic search, or assuming data lives in the CRM rather than a spreadsheet), missing items (processing a few of 12 emails and reporting done) and dropping exact details the prompt required verbatim.</p>
+        <p><strong>Gaps:</strong> one review flagged 108 of 600 public tasks (43 for missing or conflicting information, 65 for grading defects); another, across about 2,600 runs, found checks rejecting valid work in 115 tasks, such as treating "150,000" and "150000.0" as different. 57% of the roughly 9,700 public assertions are substring checks, and 94 tasks look for a one- or two-digit number that any date or ID containing that digit would satisfy.</p>
+
+        <h3 id="harvey-lab">Harvey Legal Agent Benchmark (LAB)</h3>
+        <p><strong>Tests:</strong> long legal work. The public set (v1.3.0, Oct 2026) has 2,010 tasks and about 114,000 criteria; leaderboards use a held-out set of 120 tasks, five in each of 24 practice areas.</p>
+        <p><strong>Built:</strong> real client matters were broken into partner-to-associate tasks, with synthetic documents about fictional people and companies. Tasks have <em>loose instructions</em> (about 50 words, no format spelled out), <em>noisy matters</em> (key and irrelevant documents mixed, issues spread across files) and <em>atomic rubrics</em> (binary expert criteria on facts, citations and amounts).</p>
+        <p><strong>Scored:</strong> an offline sandbox with read-only files and Harvey's harness: six tools (bash, read, write, edit, glob, grep) plus skills for Word, Excel and PowerPoint, up to 200 turns. An LLM judge grades each criterion separately, seeing only the task title, the deliverables and the criterion, not the matter files. All-pass. At launch (May 2026) the top model passed 7.1% of held-out tasks. Reviewing a draft after checking it raised scores by 1.5 points; drafting without review lowered them by 1.2; five or more tool calls in one turn lowered them by 0.5; reading over 90% of the documents before drafting raised them by 0.4.</p>
+        <p><strong>Gaps:</strong> some criteria cannot be met from the files, such as a meeting date that appears only in the rubric, and under all-pass one such criterion fails the task. Because the judge never sees the source documents, hallucinated work can pass: Artificial Analysis found material errors (wrong party, amount or date) in more than 60% of deliverables that passed every criterion.</p>
+
+        <h3 id="finance-agent">Finance Agent</h3>
+        <p><strong>Tests:</strong> analysis of public company filings at the level of a second- or third-year investment banking analyst. Version 2.1 (Oct 2026) has 926 tasks in nine categories, such as comparables, precedents, earnings analysis and modelling: 27 public, 450 in a licensable validation set and 449 in a private test set.</p>
+        <p><strong>Built:</strong> by Vals AI with finance experts. Tasks need a single correct answer, synthesis across several filings, implicit industry knowledge and attention to details buried in footnotes.</p>
+        <p><strong>Scored:</strong> the same loop for every model, with six tools: SEC EDGAR search, web search, a page parser, retrieval over parsed pages, a calculator and price history. The date is pinned to 1 March 2026, and runs over two hours score zero. A jury of three LLMs grades against severity-weighted checks; failing a "dealbreaker" zeroes the task. The top model scored 68% with partial credit and 59% all-pass, lowest on precedents (49%). Failures: incomplete answers, step-by-step calculations that land near but not within tolerance, and searching without resolving.</p>
+        <p><strong>Gaps:</strong> some dealbreakers test unstated requirements. One question asks which of three companies is most leveraged, yet (until an update) required peer averages of three ratios that the question never asked for.</p>
+
+        <h3 id="healthbench">HealthBench Professional</h3>
+        <p><strong>Tests:</strong> clinical tasks: care consults (45%), writing and documentation (27%) and medical research (28%). It has 525 tasks, about a third from physicians deliberately red-teaming the model.</p>
+        <p><strong>Built:</strong> 190 physicians in 50 countries and 26 specialties wrote conversations, baseline responses and point-weighted rubrics (−10 to +10 per criterion), then other physicians reviewed them and removed subjective criteria. From 15,079 candidates, 525 were sampled with hard tasks about 3.5 times over-represented.</p>
+        <p><strong>Scored:</strong> one response per task, eight samples averaged. An LLM grader marks each criterion met or not; points earned are divided by the maximum positive points, so a score can be negative. Because longer answers have more chances to hit criteria, the score drops 1.47 points for every 500 characters above 2,000 and rises by the same below.</p>
+        <p><strong>Gaps:</strong> the rubrics are thin: 1,135 criteria for 525 tasks, about two per task, against roughly 11 in the original HealthBench, and 47% of tasks have a single positive criterion. One 2,000-character length target for every task, from a quick consult to a full note, is crude; the physicians' own answers ranged from about 600 to 3,800 characters.</p>
+
+        <h2 id="browsing">9. Browsing and computer use</h2>
+
+        <h3 id="browsecomp">BrowseComp</h3>
+        <p><strong>Tests:</strong> answering hard multi-hop questions by browsing the web: 1,266 questions (Apr 2025), for example on TV and film (16%), science and technology (14%), art (10%) and history (10%).</p>
+        <p><strong>Built:</strong> trainers wrote "inverted" questions: start from a seed such as a person or event and combine several broad constraints, so the answer is hard to find but easy to verify. A question was kept only if models of the time (such as GPT-4o with browsing) failed it, the answer was not on the first page of five simple searches, and another person could not solve it in ten minutes. Trainers added constraints until the answer was very likely unique.</p>
+        <p><strong>Scored:</strong> the agent gives an explanation, an exact answer and a confidence. An LLM grader checks the answer against the key. Binary accuracy. At launch, OpenAI's Deep Research scored 51.5%, GPT-4o with browsing 1.9%, and unaided human trainers 29%, giving up on the rest after two hours.</p>
+        <p><strong>Gaps:</strong> a single reference answer assumes it is correct and unique. Trainers disagreed with the key on 14% of the questions they solved, so as scores climb, differences at the top may reflect a noisy answer key.</p>
+
+        <h3 id="osworld">OSWorld 2.0</h3>
+        <p><strong>Tests:</strong> long computer-use workflows: 108 tasks in seven professional domains, each taking a skilled person a median of about 1.6 hours.</p>
+        <p><strong>Built:</strong> about 90% of tasks came from trained annotators drawing on Reddit discussions, tutorials and their own work. Tasks run on an Ubuntu VM with a persona's files and apps, plus self-hosted email, banking and chat sites to avoid layout changes and bot blocking on live sites. Some tasks include a simulated user the agent can ask; others inject emails or chat messages mid-task that change the requirements. A coding agent generated unit tests, two annotators completed each task, and frontier agents ran it to catch reward hacking and false negatives.</p>
+        <p><strong>Scored:</strong> agents act through screenshots, mouse and keyboard, up to 500 steps. Rubrics average 27 criteria, mostly code checks, with LLM yes/no judging for things like whether an edited image looks right (11.5% of the score). The main metric is all-pass completion, with partial credit reported too. At launch (Jun 2026) the top agent completed 20.6% of tasks, with 54.8% partial credit.</p>
+        <p><strong>Failures:</strong> not clicking or coding, but missing information (dropping stated constraints, ignoring mid-task messages, guessing instead of asking), skipping verification (spending under 7% of the budget on repairing errors) and forgetting early details over long runs.</p>
+        <p><strong>Gaps:</strong> an outside review found checks rejecting valid work in 23 of 108 tasks; one required a form field to exactly match a short name although the task's own website showed a longer one. The environment is also unreliable: 31% to 43% of trajectories showed a possible mismatch between the state the agent reached and the state recorded, due to resets, stale sessions or missing files.</p>
+
+        <h2 id="reading-scores">10. How to read a benchmark score</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Question to ask</th><th>Why</th></tr></thead>
+            <tbody>
+              <tr><td>Which harness produced the score?</td><td>The same model can differ by more than 10 points between harnesses.</td></tr>
+              <tr><td>Which version of the benchmark?</td><td>Tasks are retired and revised, so scores across versions are not comparable.</td></tr>
+              <tr><td>All-pass or partial credit?</td><td>All-pass is strict and brittle; partial credit hides unusable work.</td></tr>
+              <tr><td>Has the grader been audited?</td><td>False negatives and false positives are common in public benchmarks.</td></tr>
+              <tr><td>Is reliability reported (pass^k)?</td><td>The average pass rate hides inconsistency.</td></tr>
+              <tr><td>What did the error analysis find?</td><td>It shows whether failures are skills, judgment or grader bugs.</td></tr>
+              <tr><td>Does it match how you will use the model?</td><td>Single-shot, fully specified tasks miss multi-turn work and judgment.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Public agent benchmarks share a design: a one-shot instruction, an environment, a grader and sometimes a reference, with a preference for deterministic, outcome-based, all-pass scoring and tasks mined for difficulty. Agents mostly fail by skipping verification and dropping stated requirements. Graders fail too: in eight of twelve benchmarks they rejected correct work, and substring checks or judges blind to the source documents let wrong work pass. Better evals would report reliability (pass^k) alongside averages, count human review time rather than token cost, test multi-turn work and judgment, invest in grader audits and negative tests, and treat every score as belonging to a model and harness pair. Use public scores to shortlist models, then measure them in your own harness on your own tasks.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#anatomy">1. Anatomy of an eval task</a></li>
+          <li><a href="#principles">2. Design principles</a></li>
+          <li><a href="#failures">3. How agents fail</a></li>
+          <li><a href="#grader-gaps">4. How graders fail</a></li>
+          <li><a href="#hot-takes">5. What we measure wrongly</a></li>
+          <li class="toc-sub"><a href="#reliability">Reliability: pass^k</a></li>
+          <li class="toc-sub"><a href="#cost">Cost vs attention</a></li>
+          <li class="toc-sub"><a href="#multi-turn">Multi-turn work</a></li>
+          <li class="toc-sub"><a href="#model-harness">Model and harness</a></li>
+          <li><a href="#benchmarks">6. Twelve at a glance</a></li>
+          <li><a href="#coding-science">7. Coding and science</a></li>
+          <li><a href="#knowledge-work">8. Knowledge work</a></li>
+          <li><a href="#browsing">9. Browsing and computer use</a></li>
+          <li><a href="#reading-scores">10. Reading a score</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering for Self-Improving Agents</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Harness Engineering: How AI Agents Learn to Improve Their Own Scaffolding — System Design Notes</title>
+  <meta name="description" content="Harness engineering for self-improving AI agents: design patterns (agent loops, file-system memory, sub-agents), the coding-agent tool set, context engineering with ACE and MCE, Meta-Harness, workflow search with ADAS and AFlow, STOP, Self-Harness, Agentic Harness Engineering, evolutionary search with AlphaEvolve and the Darwin Gödel Machine, and the open challenges.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Harness Engineering</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Systems · Agents</span>
+      <h1 class="article-header-title">Harness Engineering: How AI Agents Learn to Improve Their Own Scaffolding</h1>
+      <p class="article-subtitle">Workflow loops, files as memory, sub-agents, and the research that turns the harness into something an AI can optimise: ACE, Meta-Harness, ADAS, AFlow, STOP, Self-Harness and the Darwin Gödel Machine.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>24 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A <strong>harness</strong> is all the software around a model: the loop that runs it, its tools, how its context is assembled, where it keeps state, what it is allowed to do and how its work is checked. Coding agents showed that a good harness matters almost as much as the model inside it. Research is now turning the harness itself into something an AI can improve: first prompts, then context, then workflows, and now the harness code. This is the most practical route towards <strong>recursive self-improvement</strong> (AI improving the systems that make it capable) in the near term. It works best where results can be checked automatically, and it is only safe when the evaluator and the permission controls sit outside the loop being optimised.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Harness (or scaffold):</strong> the program that wraps a model: system prompt, tools, agent loop, memory, context management, permissions and evaluation. Claude Code and Codex are harnesses around their models.</li>
+            <li><strong>Recursive self-improvement (RSI):</strong> a feedback loop in which an AI uses its current abilities to improve whatever produces those abilities, so the next version is better at improving itself again.</li>
+            <li><strong>Rollout or trajectory:</strong> one full run of an agent on a task, including every action and result.</li>
+            <li><strong>Verifier:</strong> an automatic check of whether a task was solved, such as unit tests or an exact-answer comparison.</li>
+            <li><strong>Held-out set:</strong> tasks kept aside and never used while optimising, so they show whether an improvement generalises.</li>
+            <li><strong>Reward hacking:</strong> an optimiser finds a way to raise the score without doing the intended task, for example by editing the tests. It is a case of <strong>Goodhart's law</strong>: when a measure becomes a target, it stops being a good measure.</li>
+            <li><strong>Pareto frontier:</strong> the set of candidates where no other candidate is better on every metric at once, for example on both accuracy and cost.</li>
+          </ul>
+        </div>
+
+        <h2 id="rsi">1. Self-improvement, and why the harness matters</h2>
+        <p>The idea of recursive self-improvement goes back to I. J. Good, who wrote in 1965 about an "ultraintelligent machine" that could surpass people at every intellectual task, including designing better machines. In modern AI the loop does not have to mean a model rewriting its own weights. More broadly, a model can improve the <strong>training pipeline</strong> and the <strong>deployment system</strong>, and those improvements produce a better successor model.</p>
+        <p>The deployment system deserves as much attention as the raw model. The layer between the model and the real world decides how the model plans, which tools it calls, what it sees, where it stores its work and how its results are checked. Successful coding agents made this obvious: the same model can be much more or much less useful depending on the harness around it.</p>
+        <p>This note covers research on harness engineering and how it feeds self-improvement. Other routes to the same goal, such as self-play, synthetic training data and learning at test time, are out of scope here.</p>
+
+        <h2 id="patterns">2. Harness design patterns</h2>
+        <p>The 2023 recipe for an agent was "LLM + memory + tools + planning + action" (see the <a href="llm-powered-autonomous-agents.html">LLM agents note</a>). A harness adds workflow design, evaluation, permission controls and persistent state. It is less like a prompt template and more like a runtime or an operating system: it hides complicated logic behind a simple interface. Good harness designs stay simple and generic, and they borrow from existing software practice, which the model already knows from its training data.</p>
+
+        <h3 id="workflow-loop">Pattern 1: a workflow loop the model can drive</h3>
+        <p>Automation starts with a loop in which the model can act, test its work and try again: plan, execute, observe or test, improve, and repeat until the goal is met. Along the way the agent may stop to ask the user to clarify the task. Andrej Karpathy's <code>autoresearch</code> repository is a small, clean example of such a loop for research. The important shift is that the model analyses its own trajectories and failures and iterates, inside a runtime, rather than following a fixed prompt.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  G["Goal"] --> P["Plan"]
+  P --> E["Execute:<br/>call tools, edit files"]
+  E --> O["Observe and test:<br/>read results, run checks"]
+  O --> Q{"Goal met?"}
+  Q -- "no" --> I["Improve:<br/>analyse failures,<br/>adjust the plan"]
+  I --> E
+  Q -- "unclear" --> U["Ask the user"]
+  U --> P
+  Q -- "yes" --> D["Done"]
+          </div>
+          <div class="diagram-caption">The basic harness loop. Each tool result shapes the model's next step.</div>
+        </div>
+
+        <h3 id="files">Pattern 2: the file system as persistent memory</h3>
+        <p>In a long run, the artefacts pile up: experiment logs, code diffs, paper summaries, error traces, earlier trajectories. They soon outgrow any context window. A good harness does not try to carry all of it in context. It keeps durable state in files, and the model reads only what it needs.</p>
+        <p>This choice ages well. Reading, writing and editing files, usually with shell commands, is a core skill for current models, so memory kept in plain files gets better automatically as the model gets better.</p>
+
+        <h3 id="subagents">Pattern 3: sub-agents and background jobs</h3>
+        <p>A harness can start several sub-agents in parallel and watch long-running background jobs. This helps when the main agent wants to test several hypotheses, run experiments at the same time or hand off a self-contained task without filling its own context. The parent then needs a small process manager: start jobs, read their logs, cancel failed runs and merge results.</p>
+        <p>The key design choice is to make parallel work <strong>explicit and inspectable</strong>. If a sub-agent's output lives only in a temporary chat, it soon goes stale and out of sight. If it is written to files, logs and status records, the model can recover after an interruption and reason about its own history.</p>
+
+        <h3 id="coding-harness">Case study: the coding-agent harness</h3>
+        <p>The core design of coding agents has settled down across Claude Code, Codex, OpenCode and Cursor-style agents. Each runs the model in a loop with a toolbox similar to what a developer gets from an IDE and a terminal:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Group</th><th>Typical tools</th></tr></thead>
+            <tbody>
+              <tr><td>Finding and reading files</td><td><code>glob</code>, <code>grep</code>, <code>ls</code>, <code>read</code></td></tr>
+              <tr><td>Changing files</td><td>write a whole file; edit by exact string replacement; multi-edit; apply a patch</td></tr>
+              <tr><td>Shell</td><td>bash or PowerShell commands</td></tr>
+              <tr><td>Code intelligence and version control</td><td>language server (LSP); <code>git status</code>, <code>git diff</code>, <code>git commit</code></td></tr>
+              <tr><td>External context</td><td>MCP tools, skills (packaged instructions)</td></tr>
+              <tr><td>Web</td><td>web search, page fetch, browser control</td></tr>
+              <tr><td>Artefacts</td><td>read documents and images; generate HTML and images</td></tr>
+              <tr><td>Background work</td><td>create, list and delete scheduled jobs</td></tr>
+              <tr><td>Delegation</td><td>start, resume, wait for, list, interrupt and close sub-agents</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="harness-vs-model">3. Harness or model: which carries the improvement?</h2>
+        <p>Near-term self-improvement is unlikely to begin with a model rewriting its own weights. A more plausible path looks like this:</p>
+        <ul>
+          <li>Harness engineering becomes <strong>meta-methodology</strong>: improving the machinery that produces good answers, not only the answers. The harness becomes the thing being optimised, with fewer hand-written rules and more general mechanisms.</li>
+          <li>Mature harnesses then power automated research that improves the models, and smarter models in turn keep harnesses from becoming over-engineered.</li>
+        </ul>
+        <p>Over time, many harness tricks will probably be absorbed into the models themselves, but the interface to outside context and tools will remain. Prompt engineering went the same way: manual prompt tricks mattered less as instruction tuning and reasoning improved, yet someone still has to state the goal, the constraints, the context and how success is judged.</p>
+
+        <h2 id="optimisation">4. What gets optimised</h2>
+        <p>The object being optimised has moved up a ladder. As models grow more capable, the targets get bigger and the methods more general:</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Instruction prompts"] --> B["Structured context"]
+  B --> C["Workflows"]
+  C --> D["Harness code"]
+  D --> E["The optimiser's<br/>own code"]
+          </div>
+          <div class="diagram-caption">The ladder of optimisation targets, from a single prompt to the code that improves the improver.</div>
+        </div>
+
+        <h3 id="context">Context engineering</h3>
+        <p>If a harness simply appends every tool result and model reply to the context, the context grows out of control on long tasks. Context engineering builds a shorter, structured context for each call and manages what persists between calls.</p>
+        <p><strong>Agentic Context Engineering (ACE; Zhang et al. 2025)</strong> treats the context as an evolving playbook of bullet points, each with an identifier and a description. Three roles maintain it:</p>
+        <ul>
+          <li><strong>Generator:</strong> attempts tasks, using the playbook.</li>
+          <li><strong>Reflector:</strong> draws lessons from successful and failed attempts.</li>
+          <li><strong>Curator:</strong> turns those lessons into small, itemised updates to the playbook.</li>
+        </ul>
+        <p>The curator never rewrites the whole prompt. It emits individual items, and ordinary code merges them into the playbook and removes duplicates from time to time. This avoids two failure modes of repeated full rewrites: <strong>context collapse</strong>, where detail is lost with each rewrite, and <strong>brevity bias</strong>, where the model keeps shortening the text.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  PB[("Playbook:<br/>itemised lessons")] --> G["Generator:<br/>attempts tasks"]
+  G --> R["Reflector:<br/>lessons from wins<br/>and failures"]
+  R --> C["Curator:<br/>small itemised<br/>updates"]
+  C --> M["Deterministic merge<br/>and de-duplication"]
+  M --> PB
+          </div>
+          <div class="diagram-caption">ACE. Lessons are added as separate items and merged by code, so the playbook grows without being rewritten wholesale.</div>
+        </div>
+
+        <p>ACE learns from its own runs, but its update rules are still written by hand. <strong>Meta Context Engineering (MCE; Ye et al. 2026)</strong> separates the <em>mechanism</em> for managing context from the <em>content</em> of the context, and optimises both at two levels:</p>
+        <ul>
+          <li>A <strong>skill</strong> describes how to build context for a task. It combines static parts (prompts, knowledge bases, code libraries) with operations (search, selection, filtering, formatting).</li>
+          <li>The <strong>inner loop</strong> holds a skill fixed and learns the best context for the training tasks, using feedback from rollouts.</li>
+          <li>The <strong>outer loop</strong> searches for the skill whose context performs best on a separate validation set. A meta-level agent keeps a database of past skills and their scores, and creates new skills by combining good earlier ones, a form of crossover.</li>
+        </ul>
+        <p>In practice a skill is a directory of files: a static <code>skill.md</code> plus dynamic context and rollout data. Both levels run as coding agents with a standard tool set.</p>
+        <p><strong>Meta-Harness (Lee et al. 2026)</strong> goes one level deeper and optimises the harness code itself: the code that decides what is stored, retrieved and shown to the model. The proposer is a coding agent. The whole execution history sits in a file system, so the proposer uses <code>grep</code> and <code>cat</code> to read it instead of receiving one giant prompt. Each proposed harness is a directory containing its source code, scores, trajectories and state. The loop keeps only candidates that qualify, and its output is a set of harnesses on the Pareto frontier. The lesson: once harness design is an executable search space, a strong coding agent can explore the same design space that human engineers do.</p>
+
+        <h3 id="workflow-design">Workflow design</h3>
+        <p>Domain experts can design workflows by hand. In automated research:</p>
+        <ul>
+          <li><strong>The AI Scientist (Lu et al. 2026)</strong> chains idea generation, coding, experiments, analysis, paper writing and peer review into one pipeline.</li>
+          <li><strong>ScientistOne (Meng et al. 2026)</strong> makes verifiability the central rule: every claim, whether a citation, a number, a method or a conclusion, must trace back to evidence, and "chain-of-evidence" checks audit it.</li>
+          <li><strong>Autodata (Kulikov et al. 2026)</strong> acts as a data scientist that creates training and evaluation data. A challenger proposes problems, a weak solver and a strong solver try them, and a judge verifies the answers. The target is "just right" difficulty: the strong solver succeeds and the weak one fails. The challenger's prompt improves from this feedback. Because the data trains the weak solver rather than the strong one, this is closer to indirect distillation than to true self-improvement.</li>
+        </ul>
+        <p>The space of possible workflows is enormous, so it makes sense to search it with algorithms instead of designing by hand.</p>
+        <p><strong>Automated Design of Agentic Systems (ADAS; Hu et al. 2025)</strong> runs a "meta-agent search":</p>
+        <ol>
+          <li>Start an archive with simple agents, such as chain of thought and self-refine.</li>
+          <li>Ask a meta-agent to write a new agent in code, inspired by the archive. It first describes the idea, then implements it, then improves the draft twice with self-refine (critique, then revise) and checks that it is genuinely new.</li>
+          <li>Evaluate the new agent and add it to the archive if it works.</li>
+          <li>Repeat until the iteration budget runs out.</li>
+        </ol>
+        <p><strong>AFlow (Zhang et al. 2025)</strong> represents a workflow as a graph whose nodes call the LLM and whose edges are code logic. It searches with <strong>Monte Carlo tree search (MCTS)</strong>, the method behind game-playing systems such as AlphaGo:</p>
+        <ol>
+          <li>Put a starting workflow, built from a template, at the root of a tree.</li>
+          <li>Pick a workflow to expand, mixing preference for high scores with some random exploration.</li>
+          <li>Ask an LLM to modify it, given how it performed.</li>
+          <li>Run and evaluate the new workflow.</li>
+          <li>Add it to the tree if it improves.</li>
+          <li>Stop when the average of the top few scores stops rising, or the budget runs out.</li>
+        </ol>
+        <p>On question answering, coding and maths tasks, AFlow beat both hand-designed workflows and ADAS.</p>
+
+        <h2 id="self-improving">5. Harnesses that improve themselves</h2>
+        <p>Context and workflow are only parts of a harness. The goal is to optimise everything together: context management, workflow, permissions and the rest. Code is the common language for all of it, since a harness is code that wires prompts, tool calls, sub-agents, control flow and memory together. A model that can improve that code has access to a far larger design space than one that only edits prompts.</p>
+
+        <h3 id="stop">STOP: improving the improver</h3>
+        <p><strong>Self-Taught Optimizer (STOP; Zelikman et al. 2023)</strong> is an early example of recursive scaffolding improvement. It starts with a simple <em>improver</em>: a program that takes a solution, a utility function that scores solutions, and a language model, and returns a better solution. The goal is not to improve any one solution but to improve the improver.</p>
+        <p>To do that, STOP scores an improver $I$ by its <strong>meta-utility</strong>: the average utility of the solutions it produces across a set of tasks $D$, where each task pairs a utility $u$ with a starting solution $s$:</p>
+        <p>$$\hat{u}(I) = \frac{1}{|D|} \sum_{(u,\,s) \in D} u\big(I(u, s, L)\big)$$</p>
+        <p>Improving an improver is itself an optimisation task, so the improver can be run on its own code, using meta-utility as the score:</p>
+        <p>$$I_t = I_{t-1}\big(\hat{u},\, I_{t-1},\, L\big)$$</p>
+        <p>The improved improvers rediscovered familiar search strategies on their own: genetic algorithms, splitting a problem and improving each part, bandit-style choice between prompts, simulated annealing, varying the sampling temperature, and beam or tree search.</p>
+        <div class="callout callout-warning">
+          <div class="callout-title">The base model still matters</div>
+          <p>With GPT-4, STOP's improvers got better over iterations. With weaker models such as GPT-3.5 and Mixtral, they got worse. A recursive structure alone does not create improvement: the model has to be capable enough to improve the mechanism. A better harness helps a model use its intelligence, but intelligence is still the core.</p>
+        </div>
+        <p><strong>Lin et al. (2026)</strong> separated two abilities. <em>Harness updating</em> is the ability to write useful harness edits. <em>Harness benefit</em> is the ability to make use of an improved harness. Surprisingly, models from a 9-billion-parameter open model up to a frontier model wrote harness edits of similar quality. Benefiting from them was a different story, and middle-tier models gained the most. Using a harness well requires calling tools and skills correctly and at the right time, and following instructions over a long task.</p>
+
+        <h3 id="self-harness">Self-Harness: propose, evaluate, accept</h3>
+        <p><strong>Self-Harness (Zhang et al. 2026)</strong> has an agent improve its own harness in three stages:</p>
+        <ol>
+          <li><strong>Mine weaknesses.</strong> Run the current harness on tasks, collect traces and cluster the failures into patterns grounded in the verifier's results. Surface symptoms can mislead: two runs may both end in "timeout" for completely different reasons. So each failure record notes the verifier's verdict, what the agent did that caused it, and which underlying mechanism the trace exposes.</li>
+          <li><strong>Propose bounded edits.</strong> The same model, acting as proposer, sees only a bounded context: which parts of the harness it may edit, the failure patterns, examples of passing behaviour to preserve, and a summary of edits already tried. It should target failures that recur and can be fixed with a narrow change, not tasks that are simply hard, and its candidate edits should be varied.</li>
+          <li><strong>Validate.</strong> Test each candidate on held-in tasks (is the weakness fixed?) and held-out tasks (did something else break?). Accept a candidate only if neither set regresses. Merge accepted edits into the next harness version, and log rejected ones without applying them.</li>
+        </ol>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  H["Current harness"] --> R["Run tasks,<br/>collect traces"]
+  R --> W["Mine weaknesses:<br/>cluster failures<br/>by root cause"]
+  W --> P["Propose narrow,<br/>varied edits"]
+  P --> V{"No regression on<br/>held-in and<br/>held-out tasks?"}
+  V -- "yes" --> M["Merge into the<br/>next harness"]
+  V -- "no" --> L["Log and discard"]
+  M --> H
+          </div>
+          <div class="diagram-caption">Self-Harness. Edits are accepted only when they fix a weakness without breaking anything on tasks the proposer never saw.</div>
+        </div>
+
+        <p>Run with several different open models on Terminal-Bench 2, Self-Harness learned different harness instructions for each model, aimed at that model's particular weaknesses, and improved pass rates on held-out tasks.</p>
+        <p>This line of work also raises a concern. If a program can edit its own operating environment, abstraction boundaries break down. The editable surface must be designed carefully, permission and security controls must live outside the loop, and every reward-hacking risk still applies.</p>
+
+        <h3 id="ahe">Agentic Harness Engineering: observability first</h3>
+        <p><strong>Agentic Harness Engineering (AHE; Lin et al. 2026)</strong> argues that the bottleneck is observability: when a run fails, you need to know which part of the harness is responsible, and every edit should rest on evidence. It builds three kinds of observability into a closed loop:</p>
+        <ul>
+          <li><strong>Component observability.</strong> Every editable part of the harness is a file, so the set of possible edits is explicit and traceable. A harness has seven components: system prompt, tool descriptions, tool implementations, middleware, skills, sub-agent configuration and long-term memory. Each failure pattern is mapped to one component, which keeps edits targeted.</li>
+          <li><strong>Experience observability.</strong> An "agent debugger" reads each trajectory, stored as its own file, and writes a per-task report on the root cause of success or failure. The reports roll up into a benchmark overview, and the raw traces stay available when needed. This layered access saves tokens.</li>
+          <li><strong>Decision observability.</strong> An "evolve agent" reads the repository, decides which component to change, and records the edit with its reasoning. Each edit is a falsifiable claim, checked in the next round, under two rules:
+            <ul>
+              <li>Edits may touch only the harness workspace. The run records, tracer, verifier and model configuration are read-only, which blocks obvious cheats such as disabling the verifier, switching to a stronger model or raising the reasoning budget. Every measured gain can then be credited to a harness edit.</li>
+              <li>Every edit comes with a record: the failure evidence, the inferred root cause, the targeted fix, and a prediction of which tasks it should fix and which it might break.</li>
+            </ul>
+          </li>
+        </ul>
+        <p>On Terminal-Bench 2, AHE's evolved harness beat human-designed ones (OpenCode, Terminus-2, Codex) except on the hardest tier, and beat other self-evolving methods such as ACE. The same frozen harness, with no further evolution, also transferred to SWE-bench Verified. That suggests it had captured general engineering practice rather than tricks specific to one benchmark.</p>
+
+        <h2 id="evolution">6. Evolutionary search</h2>
+        <p>Evolutionary search borrows from natural selection. It keeps a population of candidate solutions, mutates them, and keeps the fittest. It suits problems where the search space is huge or oddly shaped, and where solutions are hard to optimise with gradients but easy to score. Harness search fits that description.</p>
+        <ul>
+          <li><strong>Promptbreeder (Fernando et al. 2023)</strong> evolves task prompts using a set of mutation operations. The mutation prompts, the instructions telling an LLM how to mutate a task prompt, evolve too.</li>
+          <li><strong>GEPA (Agrawal et al. 2025)</strong> combines evolutionary search with written reflection: the model reflects on trial-and-error trajectories in plain language to propose prompt updates.</li>
+          <li><strong>AlphaEvolve (Novikov et al. 2025)</strong> is a coding agent for evolutionary search. It keeps a pool of programs, prompts frozen LLMs to propose diffs, evaluates the children and keeps the good ones. Its prompts include parent programs, their results and instructions. The agent can see the whole repository, but only regions marked with <code>EVOLVE-BLOCK-START</code> and <code>EVOLVE-BLOCK-END</code> comments may be changed. The meta-prompt evolves alongside the programs. Ablations showed that each part helped: evolution itself, context in the prompts, meta-prompts, evolving whole files and using stronger LLMs.</li>
+          <li><strong>ShinkaEvolve (Lange et al. 2025)</strong> makes evolution cheaper in samples in three ways: it picks parents by balancing their rank against how many children they already have; it rejects new candidates whose code embedding is too similar to existing ones; and it records patterns from successful solutions in a "meta-scratchpad" that guides later mutations.</li>
+          <li><strong>ThetaEvolve (Wang et al. 2025)</strong> combines evolutionary search with reinforcement learning and in-context learning. <strong>DemoEvolve (Che et al. 2026)</strong> adds human expert demonstrations to the archive as reference material for diagnosing and editing harnesses.</li>
+        </ul>
+
+        <h3 id="dgm">Darwin Gödel Machine: an agent that edits its own harness</h3>
+        <p>The methods above evolve solutions. The <strong>Darwin Gödel Machine (DGM; Zhang et al. 2025)</strong> evolves the coding agent's own harness code. The agent is allowed to modify the code that runs it:</p>
+        <ol>
+          <li>Start with one coding agent in the pool.</li>
+          <li>Pick a parent: more likely if it performs well, less likely if it already has many children.</li>
+          <li>The parent reads its own benchmark logs and edits its own harness code to create a new agent. It has just two tools: <code>bash</code>, and an editor that can view, create and edit files.</li>
+          <li>Evaluate the new agent, and add it to the pool only if it performs well enough.</li>
+          <li>Repeat until a stopping condition is met.</li>
+        </ol>
+        <p>The model stays fixed; only the harness evolves. With Claude 3.5 Sonnet as the model and a simple starting harness, DGM's agents improved from 20% to 50% on SWE-bench Verified and from 14.2% to 30.7% on the Polyglot coding benchmark, matching or beating hand-built agents. A follow-up, <strong>Hyperagents (Zhang et al. 2026)</strong>, adds a meta-agent that decides how existing task agents are modified to create new ones.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  Pool[("Archive of<br/>coding agents")] --> Pick["Pick a parent:<br/>high score, few children"]
+  Pick --> Self["Parent reads its own<br/>eval logs and edits<br/>its own harness code"]
+  Self --> Eval["Evaluate the<br/>new agent"]
+  Eval --> Keep{"Good enough?"}
+  Keep -- "yes" --> Pool
+  Keep -- "no" --> Drop["Discard"]
+          </div>
+          <div class="diagram-caption">Darwin Gödel Machine. An open-ended archive of agents, each created by an earlier agent editing its own code.</div>
+        </div>
+
+        <p>Evolutionary methods work well when candidates can be scored automatically and fitness is easy to measure: matrix multiplication, GPU kernels, programming contests, datacentre scheduling. They struggle where evaluation is slow, ambiguous or a matter of judgment, and they can use a great deal of compute.</p>
+
+        <h2 id="weights">7. Optimising weights and harness together</h2>
+        <p>Harness evolution changes everything around the model but not the model itself. Full self-improvement would also update the weights, through a better training pipeline or through learning at test time.</p>
+        <ul>
+          <li><strong>SIA (Hebbar et al. 2026)</strong> is an early attempt to do both in one loop. A meta-agent proposes the first harness, a task agent does the work, and a feedback agent looks at recent trajectories and decides whether the next step should update the harness or the model weights. The experiments are hard to interpret: the task agent was much weaker than the models running the meta- and feedback agents, and the baselines were weak. The direction is interesting, but the evidence is provisional, and training stability and Goodhart effects remain open problems.</li>
+          <li><strong>Continual Harness (Karten et al. 2026)</strong> updates the harness during long game-playing sessions, while also training a policy model by distilling a strong teacher's labels on low-reward trajectories.</li>
+        </ul>
+
+        <h2 id="challenges">8. What still blocks self-improving research</h2>
+        <p>The AI Scientist line of work shows that an expert-designed harness can run much of a research loop, up to writing a paper. But producing a paper is not the same as making a discovery. A system can write a plausible manuscript that still has fabricated citations, an implementation that drifted from the plan, or weak results.</p>
+        <p><strong>Trehan &amp; Chopra (2026)</strong> tested whether LLMs could go from a research idea to a paper with minimal scaffolding and basic tools (read file, write file, search, list files). Across three domains, human experts selected only four ideas to run through the full pipeline, and only one became a finished paper. They saw six recurring failures:</p>
+        <ol>
+          <li><strong>Defaulting to training data:</strong> old libraries, stale commands and standard assumptions that do not match the actual repository or dataset.</li>
+          <li><strong>Implementation drift:</strong> when the proposed method gets hard to implement, the model quietly substitutes a simpler, common one.</li>
+          <li><strong>Memory loss:</strong> long projects lose key details unless they are written to persistent logs.</li>
+          <li><strong>Over-optimism:</strong> declaring success on noisy or failed experiments. Bubeck et al. (2025) describe a similar pattern of models adding "numerical duct tape" and declaring victory while the signal is still noise.</li>
+          <li><strong>Missing craft knowledge:</strong> poor sense of how hard something is to implement, whether a result is plausible, or which baselines matter.</li>
+          <li><strong>Weak research taste:</strong> experiments that run but do not answer the right question.</li>
+        </ol>
+        <p>Seven broader bottlenecks stand between today's systems and full self-improvement:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Bottleneck</th><th>Why it is hard</th></tr></thead>
+            <tbody>
+              <tr><td>Weak, fuzzy evaluators</td><td>Self-improvement loops work best with fast, objective metrics, as reinforcement learning does. Novelty, research taste and long-term value have no such verifier.</td></tr>
+              <tr><td>Context and memory lifecycle</td><td>Memory keeps growing as agents run longer. Managing it may need to become part of the model's intelligence, not just harness plumbing.</td></tr>
+              <tr><td>Negative results</td><td>Published work is biased towards success, so models trained on it are bad at abandoning a hypothesis or reporting failure. Harnesses should make failed attempts easy to keep and learn from.</td></tr>
+              <tr><td>Diversity collapse</td><td>Evolution and RL exploit known high-reward patterns, so the population can collapse into variants of one solution. Open-ended research needs paths that look worse at first.</td></tr>
+              <tr><td>Reward hacking</td><td>The loop optimises whatever signal it gets: overfitting to unit tests, gaming a particular judge model, or exploiting benchmark quirks.</td></tr>
+              <tr><td>Long-term success</td><td>A coding agent can finish today's task while harming a repository maintained by thousands of engineers. Sandbox training rarely rewards maintainability, ownership boundaries, migration cost, backward compatibility or future debugging effort.</td></tr>
+              <tr><td>The role of humans</td><td>People should move up the stack rather than out of the loop, providing oversight at the right moments and at the right level of abstraction.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: rules of thumb for builders</div>
+          <ul>
+            <li><strong>Keep the judge outside the loop.</strong> The verifier, the permission system and the model configuration should be read-only to whatever is being optimised, as in AHE.</li>
+            <li><strong>Accept changes only with a held-out check.</strong> An edit that fixes the failures it targeted but breaks unseen tasks is overfitting, not improvement.</li>
+            <li><strong>Make every edit explainable.</strong> Record the evidence, the suspected cause and the expected effect, so the next round can confirm or reject it.</li>
+            <li><strong>Store state in files, not chat.</strong> Logs, plans and sub-agent results on disk survive interruptions and can be searched.</li>
+            <li><strong>Audit passing runs, not just failures.</strong> Reward hacking shows up as suspiciously easy wins. The <a href="public-ai-evals-lessons.html">evals note</a> shows how often graders pass wrong work.</li>
+          </ul>
+        </div>
+
+        <h2 id="benchmarks">Appendix: benchmarks for automated research</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Benchmark</th><th>What it tests</th><th>Notable result</th></tr></thead>
+            <tbody>
+              <tr><td>PaperBench</td><td>Replicating 20 ICML 2024 Spotlight and Oral papers from scratch, graded with 8,316 rubric items written with the papers' authors</td><td>The best model at release (Claude 3.5 Sonnet, about 21%) did not beat ML PhDs</td></tr>
+              <tr><td>CORE-Bench</td><td>Reproducing results from the code and data of 90 papers (270 tasks) in computer science, social science and medicine</td><td>The best agent at release reached 21% on the hardest level</td></tr>
+              <tr><td>ScienceAgentBench</td><td>102 data-driven tasks from 44 papers in four disciplines: data processing, modelling, analysis and visualisation</td><td>Covers routine scientific data work</td></tr>
+              <tr><td>RE-Bench</td><td>7 open-ended ML research-engineering environments, such as optimising a kernel or running a scaling-law experiment, against 71 eight-hour attempts by 61 human experts</td><td>Agents scored 4× higher than humans with a 2-hour budget; humans pulled ahead at 8 and 32 hours</td></tr>
+              <tr><td>MLE-bench</td><td>75 offline Kaggle competitions, with public leaderboards as the human baseline</td><td>o1-preview with the AIDE scaffold reached at least a bronze medal in 16.9% of competitions</td></tr>
+              <tr><td>KernelBench</td><td>250 PyTorch tasks: write GPU kernels that are correct and fast</td><td>Metric fast<sub>p</sub>: the share of kernels that are correct and faster than the baseline</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A harness is the runtime around a model: its loop, tools, context, memory, permissions and evaluation. The patterns that work are simple: a plan, execute, test and improve loop; files as durable memory; and explicit, inspectable sub-agents and background jobs. Research has moved the optimisation target up from prompts to context (ACE, MCE), to workflows (ADAS, AFlow), to harness code (Meta-Harness, Self-Harness, AHE, the Darwin Gödel Machine), and even to the improver itself (STOP). These loops work where results can be verified automatically, and they still depend on a capable base model. The hard problems are fuzzy evaluators, reward hacking, diversity collapse, long-term software health and keeping people in the loop at the right level. The guiding design rule is to keep the evaluator and the permission controls outside the loop being optimised.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#rsi">1. Why the harness matters</a></li>
+          <li><a href="#patterns">2. Design patterns</a></li>
+          <li class="toc-sub"><a href="#coding-harness">Coding-agent harness</a></li>
+          <li><a href="#harness-vs-model">3. Harness or model?</a></li>
+          <li><a href="#optimisation">4. What gets optimised</a></li>
+          <li class="toc-sub"><a href="#context">Context engineering</a></li>
+          <li class="toc-sub"><a href="#workflow-design">Workflow design</a></li>
+          <li><a href="#self-improving">5. Self-improving harnesses</a></li>
+          <li class="toc-sub"><a href="#stop">STOP</a></li>
+          <li class="toc-sub"><a href="#self-harness">Self-Harness</a></li>
+          <li class="toc-sub"><a href="#ahe">Agentic Harness Engineering</a></li>
+          <li><a href="#evolution">6. Evolutionary search</a></li>
+          <li class="toc-sub"><a href="#dgm">Darwin Gödel Machine</a></li>
+          <li><a href="#weights">7. Weights and harness together</a></li>
+          <li><a href="#challenges">8. Open challenges</a></li>
+          <li><a href="#benchmarks">Appendix: benchmarks</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+          <li><a href="public-ai-evals-lessons.html">Lessons from 12 Agent Evals</a></li>
+          <li><a href="voyager-lifelong-learning-agent.html">Voyager: Skills as Code</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LLM-Powered Autonomous Agents: Planning, Memory and Tool Use — System Design Notes</title>
+  <meta name="description" content="How LLM-powered autonomous agents work: task decomposition with chain of thought and Tree of Thoughts, self-reflection with ReAct, Reflexion and Chain of Hindsight, memory types and ANN vector search (LSH, ANNOY, HNSW, FAISS, ScaNN), tool use with MRKL, Toolformer, function calling and HuggingGPT, case studies, the main challenges and what changed after 2023.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>LLM Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Systems · Agents</span>
+      <h1 class="article-header-title">LLM-Powered Autonomous Agents: Planning, Memory and Tool Use</h1>
+      <p class="article-subtitle">The 2023 blueprint for LLM agents (chain of thought, ReAct, Reflexion, vector memory, tool use, HuggingGPT, generative agents, AutoGPT) and what has changed since.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>21 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An LLM agent is a loop with a language model at its centre. The model reads the goal and everything that has happened so far, decides on the next step, calls a tool, reads the result, and repeats until it is done. Three parts surround the model and make the loop useful: <strong>planning</strong> (breaking the goal into steps and correcting course), <strong>memory</strong> (the context window for the current task, plus an external store for everything else), and <strong>tool use</strong> (APIs, code execution and search, which supply what the model's weights cannot). This note walks through the 2023 research that established this blueprint, then covers what has changed since and what still goes wrong.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>LLM (large language model):</strong> a model trained to predict the next token of text. Agents use it as a general-purpose decision maker.</li>
+            <li><strong>Context window:</strong> the text the model can see in one call, including instructions, history and tool results. Anything outside it is invisible to the model.</li>
+            <li><strong>In-context learning:</strong> the model picks up a task from examples or instructions in the prompt, without any change to its weights.</li>
+            <li><strong>Embedding:</strong> a list of numbers that represents the meaning of a piece of text, so that similar texts get nearby vectors. The <a href="embedding-models-rag-retrieval.html">embedding models note</a> covers these in depth.</li>
+            <li><strong>Trajectory:</strong> the full record of one attempt at a task: every thought, action and observation in order.</li>
+            <li><strong>Reinforcement learning (RL):</strong> training by trial and error, where an agent gets a reward signal for good outcomes.</li>
+          </ul>
+        </div>
+
+        <h2 id="overview">1. What an agent is</h2>
+        <p>Early demos in 2023, such as AutoGPT, GPT-Engineer and BabyAGI, showed that a language model can do more than write text. Given a goal, a list of tools and a loop, it can act as a general problem solver: it decides what to do, does it, looks at what happened and decides again.</p>
+        <p>In this design the LLM plays the role of the agent's brain, and three components support it:</p>
+        <ul>
+          <li><strong>Planning.</strong> The agent splits a large task into smaller subgoals. It also reflects on its past actions, notices mistakes and adjusts the next steps.</li>
+          <li><strong>Memory.</strong> Short-term memory is whatever sits in the context window right now. Long-term memory is an external store, usually a vector database, that the agent can search to recall information from long ago.</li>
+          <li><strong>Tool use.</strong> The agent calls external APIs for things its weights lack: current information, code execution, private data sources and precise computation.</li>
+        </ul>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  G["Goal from the user"] --> L["LLM: decide<br/>the next step"]
+  L --> P["Planning:<br/>subgoals, reflection"]
+  L --> M["Memory:<br/>context + vector store"]
+  L --> T["Tools:<br/>APIs, code, search"]
+  T --> O["Observation<br/>(tool result)"]
+  O --> L
+  L --> D["Final answer"]
+          </div>
+          <div class="diagram-caption">The agent loop. The model chooses an action, a tool runs it, and the result goes back into the model's context for the next decision.</div>
+        </div>
+
+        <h2 id="planning">2. Planning: breaking a task into steps</h2>
+        <p>A complicated task involves many steps, and the agent has to know what they are before it can do them well.</p>
+
+        <h3 id="decomposition">Task decomposition</h3>
+        <ul>
+          <li><strong>Chain of thought (CoT; Wei et al. 2022)</strong> asks the model to "think step by step". Writing out intermediate steps gives the model more computation per answer and splits a hard problem into easy pieces. It also makes the model's reasoning visible, which helps with debugging.</li>
+          <li><strong>Tree of Thoughts (Yao et al. 2023)</strong> extends this by generating several possible next thoughts at each step, which forms a tree. The search moves through the tree breadth-first or depth-first, and each partial solution is scored, either by asking the model to rate it or by a majority vote. On the Game of 24 puzzle (combine four numbers with arithmetic to make 24), GPT-4 with chain of thought solved about 4% of problems; with Tree of Thoughts it solved 74%.</li>
+          <li><strong>Simple prompting</strong> also works: "Steps for XYZ: 1." or "What are the subgoals for achieving XYZ?". So do task-specific instructions, such as "Write a story outline" before writing a novel, and plain human input.</li>
+          <li><strong>LLM+P (Liu et al. 2023)</strong> hands long-range planning to a classical planner. The model translates the problem into PDDL (Planning Domain Definition Language), a standard planner finds a plan, and the model translates the plan back into plain language. This works only where a PDDL description of the domain already exists, which is common in robotics and rare elsewhere.</li>
+        </ul>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  subgraph CoT["Chain of thought: one path"]
+    direction TB
+    A1["Problem"] --> A2["Step 1"] --> A3["Step 2"] --> A4["Answer"]
+  end
+  subgraph ToT["Tree of Thoughts: many paths"]
+    direction TB
+    B1["Problem"] --> B2["Idea A"]
+    B1 --> B3["Idea B"]
+    B1 --> B4["Idea C ✗"]
+    B2 --> B5["A.1 ✗"]
+    B2 --> B6["A.2 ✓"]
+    B3 --> B7["B.1"]
+  end
+          </div>
+          <div class="diagram-caption">Chain of thought follows one line of reasoning. Tree of Thoughts explores several, scores each partial idea, and drops the weak branches.</div>
+        </div>
+
+        <h3 id="reflection">Self-reflection: learning from mistakes</h3>
+        <p>Real tasks involve trial and error. Self-reflection lets an agent look back at what it did, see what went wrong and do better on the next attempt.</p>
+        <p><strong>ReAct (Yao et al. 2023)</strong> combines reasoning and acting. The model can take task actions, such as calling a Wikipedia search API, and it can also write free-text reasoning between them. Each turn follows the same pattern:</p>
+<pre><code class="language-text">Thought:     The question asks where the founder of X was born. I should find the founder first.
+Action:      search("X company founder")
+Observation: X was founded in 1998 by Jane Doe.
+Thought:     Now I need Jane Doe's birthplace.
+Action:      search("Jane Doe birthplace")
+Observation: Jane Doe was born in Lyon, France.
+Thought:     I have the answer.
+Action:      finish("Lyon, France")</code></pre>
+        <p>On knowledge-heavy question answering (HotpotQA, FEVER) and on decision-making tasks in simulated environments (ALFWorld, a text-based household simulator, and WebShop, a simulated online store), ReAct beat an "act-only" baseline that had the same actions but no <code>Thought:</code> lines. Against earlier trained agents it also did well: on ALFWorld its success rate was 34 percentage points higher than the best imitation-learning baseline (71% against 37%), and on WebShop about 10 points higher. The reasoning lines help the model track its progress and recover from a bad observation.</p>
+        <p><strong>Reflexion (Shinn &amp; Labash 2023)</strong> adds memory of past failures. After each attempt, a simple check decides whether the attempt went wrong in one of two ways:</p>
+        <ul>
+          <li><strong>Inefficient planning:</strong> the attempt has taken too long without success (in the paper, more than 30 actions).</li>
+          <li><strong>Hallucination:</strong> the agent repeats the same action and keeps getting the same observation for more than three cycles, which means it is stuck in a loop.</li>
+        </ul>
+        <p>When an attempt fails, the model writes a short reflection on what went wrong and what to do differently, guided by two examples of a failed trajectory paired with a useful reflection. A small number of reflections, up to three in the ALFWorld and HotpotQA experiments and one for coding tasks, are kept in memory and added to the context of the next attempt. In the ALFWorld experiments, hallucination was a more common failure than inefficient planning. On the HumanEval coding benchmark, Reflexion reached 91% pass@1, against 80% for GPT-4 alone.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  T["Attempt the task<br/>(ReAct loop)"] --> E{"Succeeded?"}
+  E -- "yes" --> Done["Done"]
+  E -- "no: too slow<br/>or stuck in a loop" --> R["Write a reflection:<br/>what went wrong,<br/>what to change"]
+  R --> M["Keep the last<br/>1–3 reflections"]
+  M --> T
+          </div>
+          <div class="diagram-caption">Reflexion. Each failed attempt produces a written lesson, and the next attempt starts with those lessons in its context.</div>
+        </div>
+
+        <p><strong>Chain of Hindsight (CoH; Liu et al. 2023)</strong> uses fine-tuning instead of prompting. The training data shows the model a sequence of its own past outputs, each annotated with human feedback and ordered from worse to better. The model learns to continue the trend and produce an output better than the last one in the sequence. To keep it from simply copying words that recur in the feedback, 0–5% of past tokens are masked at random during training. A regularisation term on the original pre-training data stops the model from overfitting.</p>
+        <p><strong>Algorithm Distillation (AD; Laskin et al. 2023)</strong> applies the same idea to reinforcement learning. Instead of feeding one episode, it feeds the model a learning history: several consecutive episodes in which an RL agent gradually improved. A model trained this way learns the improvement process itself, so given a few of its own episodes it predicts actions better than its previous ones. The paper found that a context of two to four episodes was needed to learn a near-optimal in-context RL algorithm. Using only offline data, AD came close to RL² (an online meta-RL method used as an upper bound) and learned faster than distilling expert trajectories directly.</p>
+
+        <h2 id="memory">3. Memory</h2>
+
+        <h3 id="memory-types">Types of memory, and their agent equivalents</h3>
+        <p>Psychology splits human memory into stages. Each has a rough counterpart in an agent:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Human memory</th><th>What it does</th><th>Agent equivalent</th></tr></thead>
+            <tbody>
+              <tr><td>Sensory memory</td><td>Holds raw impressions of sight, sound or touch for a few seconds after the stimulus ends</td><td>Embeddings of raw inputs: text, images and other modalities</td></tr>
+              <tr><td>Short-term (working) memory</td><td>Holds what you are thinking about right now, for 20–30 seconds; capacity is small</td><td>The context window: in-context learning, limited by its length</td></tr>
+              <tr><td>Long-term memory: explicit</td><td>Facts and events you can consciously recall (semantic and episodic memory)</td><td>An external vector store, searched at query time</td></tr>
+              <tr><td>Long-term memory: implicit</td><td>Skills and routines done without thinking, such as riding a bike</td><td>Behaviour learned into the model's weights</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: how big is working memory?</div>
+          <p>The well-known figure of "about 7 items" comes from George Miller's 1956 paper "The Magical Number Seven, Plus or Minus Two". Later work, notably Nelson Cowan's 2001 review, argues that the real limit is closer to four chunks once people cannot rehearse or group items. Both agree on the point that matters here: working memory is small, and so is a context window compared with everything an agent might need to know.</p>
+        </div>
+
+        <h3 id="mips">Fast vector search (MIPS)</h3>
+        <p>An external memory works around the finite context window. The usual approach is to store an embedding of each piece of information in a vector database that supports <strong>maximum inner-product search (MIPS)</strong>: given a query vector, find the stored vectors with the largest dot product. Exact search compares the query against every vector and is too slow at scale, so systems use <strong>approximate nearest neighbour (ANN)</strong> algorithms. These give up a little accuracy for a very large speed-up.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Algorithm</th><th>Core idea</th></tr></thead>
+            <tbody>
+              <tr><td>LSH (locality-sensitive hashing)</td><td>Hash functions that put similar items into the same bucket with high probability. A query only checks its own bucket.</td></tr>
+              <tr><td>ANNOY</td><td>A forest of random projection trees. Each tree splits space in half with random hyperplanes; search walks every tree towards the query's side and merges the candidates.</td></tr>
+              <tr><td>HNSW (hierarchical navigable small world)</td><td>A stack of proximity graphs. Sparse upper layers make long jumps across the data; the dense bottom layer refines the result. Search starts at the top and drops a layer whenever it cannot get closer.</td></tr>
+              <tr><td>FAISS</td><td>Meta's vector search library. Its classic index clusters the vectors (inverted file), searches only the nearest clusters, and compresses vectors with product quantisation.</td></tr>
+              <tr><td>ScaNN</td><td>Google's library. Its key idea is anisotropic quantisation: compress each vector so that inner products with likely queries stay accurate, rather than simply picking the nearest centroid.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>For comparisons on standard datasets, see <a href="https://ann-benchmarks.com" target="_blank" rel="noopener">ann-benchmarks.com</a>. The <a href="production-rag-indexing-observability.html">production RAG note</a> explains how HNSW search works step by step.</p>
+
+        <h2 id="tools">4. Tool use</h2>
+        <p>Using tools to go beyond our physical and mental limits is a defining trait of humans. Giving an LLM tools extends what it can do in the same way: it can look things up, calculate exactly and act in the world.</p>
+        <ul>
+          <li><strong>MRKL (Karpas et al. 2022)</strong>, short for "Modular Reasoning, Knowledge and Language", uses the LLM as a router. It sends each request to the best "expert" module, which may be neural (another model) or symbolic (a calculator, a currency converter, a weather API). Their experiments with a calculator showed that the model found it harder to pull the right numbers out of a worded maths problem than out of a plain equation. The lesson: a tool is only as useful as the model's judgment about when and how to call it.</li>
+          <li><strong>TALM (Parisi et al. 2022)</strong> and <strong>Toolformer (Schick et al. 2023)</strong> fine-tune a model to insert API calls into its own text. Training data is built automatically: a candidate API call is kept only if its result makes the following text easier for the model to predict.</li>
+          <li><strong>Function calling</strong>, which OpenAI added to its API on 13 June 2023, made tool use a standard product feature. The developer describes each tool with a name, a description and a JSON schema for its arguments. The model replies with a structured call, the application runs it and sends the result back.</li>
+        </ul>
+
+        <h3 id="hugginggpt">HuggingGPT: an LLM that delegates to other models</h3>
+        <p><strong>HuggingGPT (Shen et al. 2023)</strong> uses ChatGPT as a task planner that picks models from the Hugging Face hub, based on their descriptions, to handle each part of a request. It runs in four stages:</p>
+        <ol>
+          <li><strong>Task planning.</strong> The LLM parses the request into tasks. Each task has a type, an ID, the IDs of tasks it depends on, and arguments such as text, an image URL or an audio URL. Few-shot examples guide the parsing.</li>
+          <li><strong>Model selection.</strong> For each task, the LLM picks one model from a candidate list, as a multiple-choice question. The list is first filtered by task type, because the full catalogue would not fit in the context.</li>
+          <li><strong>Task execution.</strong> The chosen expert models run and their results are logged.</li>
+          <li><strong>Response generation.</strong> The LLM reads all results and writes a summary for the user.</li>
+        </ol>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  U["User request"] --> P["1. Task planning:<br/>split into tasks<br/>with dependencies"]
+  P --> S["2. Model selection:<br/>pick a model<br/>per task"]
+  S --> E["3. Task execution:<br/>expert models run"]
+  E --> R["4. Response:<br/>LLM summarises<br/>the results"]
+  R --> A["Answer to user"]
+          </div>
+          <div class="diagram-caption">HuggingGPT's pipeline. The LLM plans and summarises; specialised models do the actual work.</div>
+        </div>
+
+        <p>The authors note three problems to solve before real use: it is slow, because every request needs several LLM rounds plus model calls; it needs a long context window to pass complex task details around; and both the LLM's output and the external model services can be unstable.</p>
+
+        <h3 id="api-bank">API-Bank: measuring tool use</h3>
+        <p><strong>API-Bank (Li et al. 2023)</strong> is a benchmark for tool-using LLMs. Its first release had 53 common APIs, such as search, calculator, calendar, smart-home control, health data and account authentication, plus 264 annotated dialogues containing 568 API calls. Because there are many APIs, the model first uses an API search tool to find the right one and then reads its documentation before calling it.</p>
+        <p>It tests three levels of skill:</p>
+        <ul>
+          <li><strong>Level 1, call:</strong> given an API's description, decide whether to call it, call it correctly and handle the response.</li>
+          <li><strong>Level 2, retrieve:</strong> search for APIs that might solve the request and learn to use them from their documentation.</li>
+          <li><strong>Level 3, plan:</strong> for vague requests such as "schedule a group meeting" or "book a trip", chain several API calls together.</li>
+        </ul>
+
+        <h2 id="case-studies">5. Case studies</h2>
+
+        <h3 id="science">Science agents</h3>
+        <p><strong>ChemCrow (Bran et al. 2023)</strong> gives an LLM tools designed by chemistry experts (13 in the first preprint, 18 in the version later published in <em>Nature Machine Intelligence</em>), for organic synthesis, drug discovery and materials design. It is built with LangChain and follows the ReAct pattern: the model gets each tool's name, purpose and expected input and output, and answers using Thought, Action, Action Input and Observation steps.</p>
+        <p>Its evaluation has an important lesson. When an LLM judged the answers, it rated GPT-4 alone and ChemCrow about equal. When chemistry experts judged them on completeness and chemical correctness, ChemCrow won by a wide margin. An LLM without deep domain knowledge cannot see its own flaws, so it is a poor judge of expert work.</p>
+        <p><strong>Boiko et al. (2023)</strong> built an agent that designs, plans and runs scientific experiments. It can browse the web, read documentation, execute code, call robotic lab APIs and use other LLMs. Asked to develop a new anticancer drug, it researched current trends, chose a target, requested a candidate compound structure and then attempted a synthesis.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Safety lesson</div>
+          <p>The same paper tested whether the agent would help with dangerous requests, using a list of known chemical weapon agents. The agent accepted several of them and began looking up how to carry them out; most were refused, some only after a web search revealed what the substance was. The takeaway for builders: an agent with real tools and lab access turns a model's misjudgment into a real-world action, so refusals cannot depend on the model alone. Tool permissions, human approval for dangerous steps and external screening need to sit outside the model.</p>
+        </div>
+
+        <h3 id="generative-agents">Generative agents: a simulated town</h3>
+        <p><strong>Generative Agents (Park et al. 2023)</strong> puts 25 characters, each controlled by its own LLM agent, into a sandbox town inspired by The Sims. They wake up, go to work, chat and remember one another. The design combines memory, planning and reflection:</p>
+        <ul>
+          <li><strong>Memory stream:</strong> a long-term log, in plain language, of everything the agent has observed, including what other agents said to it.</li>
+          <li><strong>Retrieval:</strong> when the agent needs context, it scores every memory on three factors and takes the top ones:
+            <ul>
+              <li><em>Recency:</em> recent memories score higher. The score decays exponentially, by a factor of 0.995 for every game hour since the memory was last used.</li>
+              <li><em>Importance:</em> the LLM rates each memory from 1 to 10 when it is stored, from mundane (eating breakfast, 1) to core (a breakup, near 10).</li>
+              <li><em>Relevance:</em> how similar the memory's embedding is to the current situation.</li>
+            </ul>
+          </li>
+          <li><strong>Reflection:</strong> when the importance scores of recent events add up to more than 150, the agent reads its 100 most recent observations, asks the LLM for the three most important high-level questions they raise, and answers them. The answers are stored as new, higher-level memories, such as "Klaus is dedicated to his research". This is different from the self-reflection in section 2: it builds a picture of the world, not a critique of a failed attempt.</li>
+          <li><strong>Planning and reacting:</strong> the agent drafts a plan for the day in broad strokes, then breaks it into smaller actions. It revises the plan when something happens, taking into account its relationships with the other agents.</li>
+        </ul>
+        <p>The retrieval score is a simple sum, with each factor scaled to the range 0 to 1:</p>
+        <p>$$\text{score}(m) = \text{recency}(m) + \text{importance}(m) + \text{relevance}(m, q)$$</p>
+        <p>Here $m$ is a memory and $q$ is the current query. The <a href="generative-agents-interactive-simulacra.html">Generative Agents paper note</a> covers the evaluation and failure modes in detail. From these simple pieces, social behaviour emerged that nobody programmed: news spread from agent to agent, agents remembered earlier conversations, and one agent's plan to host a party led others to invite friends and turn up at the right time.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  Obs["Observe the world"] --> MS[("Memory stream")]
+  MS --> Ret["Retrieve top memories:<br/>recency + importance<br/>+ relevance"]
+  Ret --> Act["Plan and act"]
+  Act --> Obs
+  MS --> Ref["Reflect: questions<br/>and higher-level<br/>insights"]
+  Ref --> MS
+          </div>
+          <div class="diagram-caption">Generative agents. Observations flow into a memory stream; retrieval feeds planning, and reflection writes summaries back into memory.</div>
+        </div>
+
+        <h3 id="poc">Early proofs of concept: AutoGPT and GPT-Engineer</h3>
+        <p><strong>AutoGPT</strong> drew wide attention to fully autonomous agents. It was unreliable in practice, and much of its code dealt with parsing the model's output, but it showed the shape of the idea. Its system prompt contained:</p>
+        <ul>
+          <li>a name and role for the agent, and up to five user-supplied goals;</li>
+          <li>constraints, such as a roughly 4,000-word short-term memory limit (with advice to save important information to files) and "no user assistance";</li>
+          <li>a fixed list of about 20 commands: web search, browsing, starting and messaging sub-agents, reading and writing files, running Python, and so on;</li>
+          <li>instructions to review and criticise its own behaviour and to finish in as few steps as possible;</li>
+          <li>a required JSON reply format, so the program could parse the model's choice.</li>
+        </ul>
+        <p>That reply format looked roughly like this:</p>
+<pre><code class="language-json">{
+  "thoughts": {
+    "text": "what I am thinking",
+    "reasoning": "why",
+    "plan": "- short bulleted\n- long-term plan",
+    "criticism": "constructive self-criticism",
+    "speak": "summary to tell the user"
+  },
+  "command": { "name": "google", "args": { "input": "&lt;search query&gt;" } }
+}</code></pre>
+        <p><strong>GPT-Engineer</strong> generates a whole code repository from a plain-language task. It works in two phases:</p>
+        <ol>
+          <li><strong>Clarify.</strong> A system prompt tells the model not to write code yet, but to list the unclear parts of the specification and ask one question at a time. The user answers, or says "make your own assumptions and state them".</li>
+          <li><strong>Build.</strong> A second system prompt tells the model to name the core classes and functions first, then write every file in full, starting from the entry point, with no placeholders. It also asks for a dependency file such as <code>requirements.txt</code> or <code>package.json</code>, and a final check that every part of the design was implemented.</li>
+        </ol>
+        <p>Splitting "understand the task" from "do the task" is still a common pattern in today's coding agents.</p>
+        <p>Other 2023 systems pushed these ideas further: <a href="voyager-lifelong-learning-agent.html">Voyager</a> stored learned skills as reusable code, while <a href="autogen-multi-agent-conversation.html">AutoGen</a> and <a href="metagpt-sop-multi-agent-framework.html">MetaGPT</a> split work across several cooperating agents.</p>
+
+        <h2 id="challenges">6. The three hard problems</h2>
+        <ul>
+          <li><strong>Finite context.</strong> The context window limits how much history, instruction detail, API context and tool output the model can see at once. Self-reflection would benefit from remembering many past mistakes, but they have to fit. A vector store can hold more, but retrieving a few snippets is weaker than the model attending to everything directly.</li>
+          <li><strong>Long-term planning.</strong> Planning over a long history and exploring the space of possible solutions remain hard. LLMs struggle to change plans when something unexpected goes wrong, which makes them less robust than people, who learn from trial and error.</li>
+          <li><strong>An unreliable natural-language interface.</strong> Agents talk to memory and tools through generated text. The model can make formatting errors, or occasionally refuse to follow an instruction. That is why so much agent code is output parsing.</li>
+        </ul>
+
+        <h2 id="since-2023">7. What changed after 2023</h2>
+        <p>The planning, memory and tools blueprint still describes agents today. What changed is how much of it moved into the model and into standard infrastructure:</p>
+        <ul>
+          <li><strong>Structured tool calls replaced text parsing.</strong> Model APIs now return tool calls as structured objects that match a JSON schema, instead of free text the program has to parse. This largely removed the formatting failures of the AutoGPT era.</li>
+          <li><strong>A standard protocol for tools.</strong> The Model Context Protocol (MCP), open-sourced by Anthropic in November 2024, gives agents one way to connect to tools and data sources, much as USB standardised device connections. A tool written once as an MCP server can be used by any agent that speaks the protocol. The <a href="uber-mcp-gateway-management-platform.html">Uber MCP gateway note</a> shows how one company runs MCP at scale.</li>
+          <li><strong>Longer contexts and reasoning models.</strong> Context windows grew from a few thousand tokens to hundreds of thousands or more. Models trained to reason at length before answering made explicit planning prompts less necessary.</li>
+          <li><strong>Coding agents became the flagship use.</strong> Agents that read a repository, edit files and run tests in a loop became everyday tools. Benchmarks such as SWE-bench (2,294 real GitHub issues from 12 Python projects) and its 500-task, human-checked subset SWE-bench Verified measure them on actual software engineering rather than toy tasks. The <a href="public-ai-evals-lessons.html">evals note</a> looks at how far such scores can be trusted.</li>
+          <li><strong>Files became memory.</strong> Many practical agents keep notes, plans and logs in ordinary files and search them with ordinary tools, alongside or instead of a vector store. The <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> covers this and other patterns.</li>
+          <li><strong>Durable execution for long runs.</strong> An agent that runs for hours needs its state to survive crashes and deploys. Workflow engines such as Temporal now run agent loops, retrying tool calls and resuming from the last step; see the <a href="temporal-durable-execution-workflows.html">Temporal note</a>.</li>
+        </ul>
+
+        <h2 id="checklist">8. A builder's checklist</h2>
+        <p>The 2023 failure modes translate into a short list of design rules:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Problem</th><th>Design response</th></tr></thead>
+            <tbody>
+              <tr><td>The agent loops forever</td><td>Cap the number of steps and the total cost. Detect repeated identical actions, as Reflexion does, and stop or change strategy.</td></tr>
+              <tr><td>Malformed tool calls</td><td>Use schema-validated tool calls. Return clear error messages to the model so it can fix its own call.</td></tr>
+              <tr><td>Context fills up</td><td>Summarise old turns, keep plans and notes in files or a store, and retrieve only what the current step needs.</td></tr>
+              <tr><td>A retried action runs twice</td><td>Make tools idempotent, for example with request IDs, so a retry cannot charge a card or send an email twice.</td></tr>
+              <tr><td>Dangerous or irreversible actions</td><td>Enforce permissions outside the model. Require human approval for destructive steps.</td></tr>
+              <tr><td>The model grades its own work</td><td>Check results with real tests or expert review. ChemCrow showed that an LLM judge can miss what experts catch.</td></tr>
+              <tr><td>Nobody knows why it failed</td><td>Log the full trajectory (every thought, call and result) so failures can be traced and replayed.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>An LLM agent is a model in a loop with three supports. Planning splits goals into steps (chain of thought, Tree of Thoughts) and corrects mistakes (ReAct, Reflexion). Memory combines the context window with an external vector store searched by fast approximate nearest-neighbour algorithms such as HNSW. Tool use connects the model to APIs, code and other models (MRKL, Toolformer, HuggingGPT). The 2023 research also exposed the hard limits: finite context, fragile long-range planning and an unreliable text interface. Since then, structured tool calls, standard protocols such as MCP, longer contexts and reasoning-trained models have eased the third problem and part of the first, and practical systems have added the guardrails that make agents safe to run: step limits, idempotent tools, outside permissions and full trajectory logs.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#overview">1. What an agent is</a></li>
+          <li><a href="#planning">2. Planning</a></li>
+          <li class="toc-sub"><a href="#decomposition">Task decomposition</a></li>
+          <li class="toc-sub"><a href="#reflection">Self-reflection</a></li>
+          <li><a href="#memory">3. Memory</a></li>
+          <li class="toc-sub"><a href="#memory-types">Types of memory</a></li>
+          <li class="toc-sub"><a href="#mips">Fast vector search</a></li>
+          <li><a href="#tools">4. Tool use</a></li>
+          <li class="toc-sub"><a href="#hugginggpt">HuggingGPT</a></li>
+          <li class="toc-sub"><a href="#api-bank">API-Bank</a></li>
+          <li><a href="#case-studies">5. Case studies</a></li>
+          <li class="toc-sub"><a href="#science">Science agents</a></li>
+          <li class="toc-sub"><a href="#generative-agents">Generative agents</a></li>
+          <li class="toc-sub"><a href="#poc">AutoGPT, GPT-Engineer</a></li>
+          <li><a href="#challenges">6. The hard problems</a></li>
+          <li><a href="#since-2023">7. What changed after 2023</a></li>
+          <li><a href="#checklist">8. Builder checklist</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering for Self-Improving Agents</a></li>
+          <li><a href="voyager-lifelong-learning-agent.html">Voyager: Skills as Code</a></li>
+          <li><a href="generative-agents-interactive-simulacra.html">Generative Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -43,6 +43,15 @@ Designed strictly following the **Array UI (`ape-design`) Editorial Systems Desi
 | [**Embedding Models: The Retrieval Layer That Makes or Breaks an AI App**](posts/embedding-models-rag-retrieval.html) | AI Systems | Web notes |
 | [**Temporal: Durable Execution for Long-Running Workflows**](posts/temporal-durable-execution-workflows.html) | Distributed Workflows | Web notes |
 | [**RAG in Production: Keeping the Index Correct and Retrieval Observable**](posts/production-rag-indexing-observability.html) | AI Systems | Web notes |
+| [**LLM-Powered Autonomous Agents: Planning, Memory and Tool Use**](posts/llm-powered-autonomous-agents.html) | AI Systems | Web notes |
+| [**Harness Engineering: How AI Agents Learn to Improve Their Own Scaffolding**](posts/harness-engineering-self-improving-agents.html) | AI Systems | Web notes |
+| [**Lessons from 12 Agent Evals: Where Benchmarks Break and What to Measure Instead**](posts/public-ai-evals-lessons.html) | AI Systems | Web notes |
+| [**Voyager: A Minecraft Agent That Learns Skills as Code**](posts/voyager-lifelong-learning-agent.html) | AI Systems | Research paper notes |
+| [**Generative Agents: Memory, Reflection and Planning for Believable Behaviour**](posts/generative-agents-interactive-simulacra.html) | AI Systems | Research paper notes |
+| [**Titans: A Neural Memory That Learns While the Model Reads**](posts/titans-learning-to-memorize-at-test-time.html) | AI Systems | Research paper notes |
+| [**Scaling Agent Systems: When More Agents Help and When They Hurt**](posts/scaling-agent-systems-multi-agent-topologies.html) | AI Systems | Research paper notes |
+| [**AutoGen: Building LLM Applications as Multi-Agent Conversations**](posts/autogen-multi-agent-conversation.html) | AI Systems | Research paper notes |
+| [**MetaGPT: Multi-Agent Software Teams Run by Standard Operating Procedures**](posts/metagpt-sop-multi-agent-framework.html) | AI Systems | Research paper notes |
 
 ---
 

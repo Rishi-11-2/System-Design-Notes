@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoGen: Building LLM Applications as Multi-Agent Conversations — System Design Notes</title>
+  <meta name="description" content="Paper notes on AutoGen (Wu et al. 2023, Microsoft): conversable agents, conversation programming with auto-reply, AssistantAgent and UserProxyAgent, human input modes, GroupChatManager speaker selection, and six applications (maths, retrieval-augmented QA, ALFWorld, OptiGuide, dynamic group chat, chess) with results and design lessons.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>AutoGen</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Research Paper · Multi-Agent</span>
+      <h1 class="article-header-title">AutoGen: Building LLM Applications as Multi-Agent Conversations</h1>
+      <p class="article-subtitle">Paper notes: conversable agents, conversation programming, code-executing user proxies, group chat managers, and six applications with their results.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>AutoGen</strong> (Wu et al. 2023, Microsoft Research with Penn State and the University of Washington; COLM 2024) is a framework that builds LLM applications as <strong>conversations between agents</strong>. Every agent, whether backed by an LLM, a human, a code executor or a mix, can send and receive messages and reply automatically. Developers program the system by defining agents and how they talk, which the paper calls <strong>conversation programming</strong>. With a few agents, AutoGen reached 69.48% on the MATH benchmark against 55.18% for GPT-4 alone, added about 15% on ALFWorld with a "grounding" agent, and cut one supply-chain application's core code from over 430 lines to 100.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Multi-agent conversation:</strong> several agents exchange messages to solve a task, each with its own role, prompt and abilities.</li>
+            <li><strong>Code executor:</strong> a component that runs code the LLM wrote and returns the output or error as a message.</li>
+            <li><strong>ALFWorld:</strong> a text-based household simulator in which an agent must complete chores such as "put a clean mug in the coffee machine".</li>
+            <li><strong>F1 score:</strong> a single accuracy number that balances precision (how many flagged items were right) and recall (how many right items were flagged).</li>
+          </ul>
+        </div>
+
+        <h2 id="design">1. Two ideas</h2>
+        <h3 id="conversable">Conversable agents</h3>
+        <p>The base class, <code>ConversableAgent</code>, can send messages, receive them and generate replies. What generates the reply is configurable: an LLM, a human, a tool or code executor, or a combination. Two ready-made subclasses cover most needs:</p>
+        <ul>
+          <li><strong><code>AssistantAgent</code>:</strong> backed by an LLM. It writes plans, code and answers.</li>
+          <li><strong><code>UserProxyAgent</code>:</strong> stands in for the user. It runs the code the assistant writes and returns the result, and it can ask a real human for input. The <code>human_input_mode</code> setting controls this: <code>ALWAYS</code> asks the human every turn, <code>TERMINATE</code> asks only when the conversation would end, and <code>NEVER</code> runs fully automatically.</li>
+        </ul>
+
+        <h3 id="conversation-programming">Conversation programming</h3>
+        <p>Instead of writing a control-flow program, the developer defines agents and lets the conversation drive the work. Each agent has <strong>auto-reply</strong>: when it receives a message, it replies unless a termination condition is met, so a conversation runs by itself once started. Control can be expressed in natural language, in the system prompts, or in code, through custom reply functions that decide who speaks next or when to call a tool.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+sequenceDiagram
+  participant U as User proxy (runs code, can ask a human)
+  participant A as Assistant (LLM)
+  U->>A: Task: plot NVDA and TSLA year-to-date
+  A->>U: Plan plus Python code
+  U->>U: Execute the code
+  U->>A: Error: module yfinance not found
+  A->>U: Install yfinance, then rerun
+  U->>U: Execute again
+  U->>A: Success: chart saved
+  A->>U: Done. TERMINATE
+          </div>
+          <div class="diagram-caption">The basic two-agent pattern. The assistant writes code, the user proxy runs it, and errors flow back until the task succeeds.</div>
+        </div>
+
+        <h3 id="group-chat">Group chat</h3>
+        <p>For more than two agents, a <code>GroupChatManager</code> runs a shared conversation in a loop: select the next speaker, collect that agent's reply, and broadcast it to everyone. By default the manager asks an LLM to choose the next speaker, using a role-play style prompt built from the agents' role descriptions. This is a centralised topology: one manager controls the floor.</p>
+
+        <h2 id="applications">2. Six applications</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Application</th><th>Agents</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>Maths problem solving</td><td>Assistant plus user proxy that runs Python</td><td>69.48% on the full MATH test set, against 55.18% for GPT-4 alone; human-in-the-loop variants also shown</td></tr>
+              <tr><td>Retrieval-augmented question answering and code generation</td><td>Retrieval-augmented assistant plus retrieval-augmented user proxy</td><td>On Natural Questions, the assistant can reply "update context" to fetch more documents when the first ones are not enough; this interactive retrieval was triggered for about 19.4% of questions</td></tr>
+              <tr><td>Decision making in ALFWorld</td><td>Assistant, executor, and a <strong>grounding agent</strong> that supplies common-sense facts when the assistant loops (for example, "you must find and take the object before you can examine it")</td><td>About 15% better on average than a two-agent version; 69% average against 54% for ReAct, and 77% against 66% best of three</td></tr>
+              <tr><td>Multi-agent coding (OptiGuide, supply-chain optimisation)</td><td><strong>Commander</strong> takes the question, <strong>Writer</strong> writes code, <strong>Safeguard</strong> checks it is safe to run</td><td>Core workflow code cut from over 430 lines to 100; F1 for detecting unsafe code up 8% (GPT-4) and 35% (GPT-3.5-turbo); about 3× less user time</td></tr>
+              <tr><td>Dynamic group chat</td><td>Several role agents with LLM-selected speaking order</td><td>Qualitative: role-play speaker selection worked better than a simpler task-based prompt</td></tr>
+              <tr><td>Conversational chess</td><td>Two player agents (human or AI) plus a board agent that validates moves</td><td>Qualitative: the board agent stops illegal moves from derailing the game</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="lessons">3. Design lessons</h2>
+        <ul>
+          <li><strong>Separate writing code from running it.</strong> The executor gives the LLM real feedback (errors, outputs) instead of letting it imagine results.</li>
+          <li><strong>Add a specialised checker.</strong> Both the Safeguard in OptiGuide and the board agent in chess catch errors that the main agent misses. This matches later findings that a validating orchestrator limits error amplification; see the <a href="scaling-agent-systems-multi-agent-topologies.html">multi-agent scaling note</a>.</li>
+          <li><strong>Inject knowledge when the agent loops.</strong> ALFWorld's grounding agent speaks only when the assistant repeats itself, which fixes a known ReAct failure cheaply.</li>
+          <li><strong>Keep humans optional.</strong> The same system can run fully automatically or with a person approving each step, by changing one setting.</li>
+        </ul>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: what happened to AutoGen</div>
+          <p>AutoGen was rewritten as an event-driven, asynchronous framework in version 0.4 (early 2025). Microsoft has since moved AutoGen to maintenance mode, with bug fixes and security patches only, and points new projects to Microsoft Agent Framework, which merges ideas from AutoGen and Semantic Kernel. The concepts in the paper (conversable agents, executor agents, group chat managers) carried over.</p>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>AutoGen treats an LLM application as a conversation among conversable agents, each backed by an LLM, a human, tools or code execution, with auto-reply so conversations run themselves. The two core agents are an LLM assistant and a user proxy that runs code and optionally asks a human (<code>ALWAYS</code>, <code>TERMINATE</code> or <code>NEVER</code>). A group chat manager picks speakers for larger teams. Across six applications it raised MATH accuracy to 69.48% from 55.18%, improved ALFWorld by about 15% with a grounding agent, used interactive retrieval for question answering, and shrank OptiGuide's code from 430+ lines to 100 while a safeguard agent improved unsafe-code detection by 8–35%.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#design">1. Two ideas</a></li>
+          <li class="toc-sub"><a href="#conversable">Conversable agents</a></li>
+          <li class="toc-sub"><a href="#conversation-programming">Conversation programming</a></li>
+          <li class="toc-sub"><a href="#group-chat">Group chat</a></li>
+          <li><a href="#applications">2. Six applications</a></li>
+          <li><a href="#lessons">3. Design lessons</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="metagpt-sop-multi-agent-framework.html">MetaGPT</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

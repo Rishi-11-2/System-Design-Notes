@@ -600,7 +600,7 @@ const ARTICLES_DATA = [
     "date": "Apr 12, 2026",
     "badge": "Complete Notes",
     "pdfSource": "Docs/System_Design_Notes.pdf",
-    "excerpt": "A readable walk through pages 1–103 of the notes: breaking a product into components, ACID and isolation levels, replication and sharding, choosing SQL or NoSQL, caching, queues vs Kafka vs Redis Pub/Sub, load balancers, circuit breakers, leader election, S3, Bloom filters, consistent hashing, and Spark/Flink.",
+    "excerpt": "A readable walk through pages 1\u2013103 of the notes: breaking a product into components, ACID and isolation levels, replication and sharding, choosing SQL or NoSQL, caching, queues vs Kafka vs Redis Pub/Sub, load balancers, circuit breakers, leader election, S3, Bloom filters, consistent hashing, and Spark/Flink.",
     "tags": [
       "System Design",
       "Isolation Levels",
@@ -624,7 +624,7 @@ const ARTICLES_DATA = [
     "date": "Apr 12, 2026",
     "badge": "Real-World Systems",
     "pdfSource": "Docs/System_Design_Notes.pdf",
-    "excerpt": "All 11 case studies from pages 104–184, each with its lesson, capacity maths and design decisions: e-commerce listing, rate limiter, notification service, abuse masker, Tinder feed, Twitter trends, URL shortener, PasteBin, fraud detection, recommendations, and a web crawler.",
+    "excerpt": "All 11 case studies from pages 104\u2013184, each with its lesson, capacity maths and design decisions: e-commerce listing, rate limiter, notification service, abuse masker, Tinder feed, Twitter trends, URL shortener, PasteBin, fraud detection, recommendations, and a web crawler.",
     "tags": [
       "System Design",
       "Rate Limiter",
@@ -2992,7 +2992,7 @@ const ARTICLES_DATA = [
     "topic": "system-design",
     "readTime": "17 min read",
     "date": "Dec 11, 2026",
-    "badge": "AI Systems · Retrieval",
+    "badge": "AI Systems \u00b7 Retrieval",
     "excerpt": "How embedding models turn text into vectors, how to choose between OpenAI, Cohere and open-source models, why chunking matters as much as the model, and how hybrid search, reranking and evaluation on your own data keep retrieval reliable.",
     "tags": [
       "Embeddings",
@@ -3014,7 +3014,7 @@ const ARTICLES_DATA = [
     "topic": "system-design",
     "readTime": "13 min read",
     "date": "Dec 11, 2026",
-    "badge": "Distributed Systems · Workflows",
+    "badge": "Distributed Systems \u00b7 Workflows",
     "excerpt": "How Temporal keeps multi-step processes running through crashes and deploys: workflows and activities, event-history replay, the determinism rule and safe versioning, retries and heartbeats, signals, durable timers, child workflows and Continue-As-New.",
     "tags": [
       "Temporal",
@@ -3035,7 +3035,7 @@ const ARTICLES_DATA = [
     "topic": "system-design",
     "readTime": "14 min read",
     "date": "Dec 11, 2026",
-    "badge": "AI Systems · Retrieval",
+    "badge": "AI Systems \u00b7 Retrieval",
     "excerpt": "What comes after the RAG demo: a document registry for updates and deletes, hash-based change detection, alias-based zero-downtime re-indexing, embedding model upgrades, and tracing that shows which chunks each answer used and why.",
     "tags": [
       "RAG",
@@ -3045,6 +3045,190 @@ const ARTICLES_DATA = [
       "OpenTelemetry",
       "Observability",
       "LLM-as-Judge"
+    ]
+  },
+  {
+    "id": "llm-powered-autonomous-agents",
+    "slug": "llm-powered-autonomous-agents.html",
+    "title": "LLM-Powered Autonomous Agents: Planning, Memory and Tool Use",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "21 min read",
+    "date": "Dec 11, 2026",
+    "badge": "AI Systems \u00b7 Agents",
+    "excerpt": "How an LLM agent loop works: planning with chain of thought, Tree of Thoughts and ReAct, learning from mistakes with Reflexion, memory backed by fast vector search, and tool use from MRKL to function calling, with case studies and what changed after 2023.",
+    "tags": [
+      "LLM Agents",
+      "ReAct",
+      "Reflexion",
+      "Tool Use",
+      "Vector Search",
+      "HNSW",
+      "Function Calling",
+      "MCP"
+    ]
+  },
+  {
+    "id": "harness-engineering-self-improving-agents",
+    "slug": "harness-engineering-self-improving-agents.html",
+    "title": "Harness Engineering: How AI Agents Learn to Improve Their Own Scaffolding",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "24 min read",
+    "date": "Dec 11, 2026",
+    "badge": "AI Systems \u00b7 Agents",
+    "excerpt": "The harness around a model, its loop, tools, context, memory and checks, matters almost as much as the model. How research now optimises the harness itself, from prompts and context to workflows and harness code, and what still blocks self-improving AI.",
+    "tags": [
+      "Harness Engineering",
+      "AI Agents",
+      "Self-Improvement",
+      "Context Engineering",
+      "Evolutionary Search",
+      "Coding Agents",
+      "Reward Hacking"
+    ]
+  },
+  {
+    "id": "public-ai-evals-lessons",
+    "slug": "public-ai-evals-lessons.html",
+    "title": "Lessons from 12 Agent Evals: Where Benchmarks Break and What to Measure Instead",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "27 min read",
+    "date": "Dec 11, 2026",
+    "badge": "AI Systems \u00b7 Evaluation",
+    "excerpt": "Why benchmark scores deserve less trust than they get: graders that fail correct work and pass wrong work, averages that hide unreliability, and scores that belong to a model and harness pair. A walk through twelve agent benchmarks.",
+    "tags": [
+      "LLM Evaluation",
+      "Benchmarks",
+      "AI Agents",
+      "Graders",
+      "Reliability",
+      "pass^k",
+      "LLM-as-Judge"
+    ]
+  },
+  {
+    "id": "voyager-lifelong-learning-agent",
+    "slug": "voyager-lifelong-learning-agent.html",
+    "title": "Voyager: A Minecraft Agent That Learns Skills as Code",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "5 min read",
+    "date": "Dec 11, 2026",
+    "badge": "Research Paper \u00b7 Agents",
+    "excerpt": "How Voyager keeps learning in Minecraft without training: an automatic curriculum, a skill library of verified code retrieved by embeddings, and a feedback loop with a GPT-4 critic. 3.3\u00d7 more items, up to 15.3\u00d7 faster tech-tree progress, and diamond tools.",
+    "tags": [
+      "Voyager",
+      "LLM Agents",
+      "Lifelong Learning",
+      "Skill Library",
+      "Minecraft",
+      "GPT-4"
+    ]
+  },
+  {
+    "id": "generative-agents-interactive-simulacra",
+    "slug": "generative-agents-interactive-simulacra.html",
+    "title": "Generative Agents: Memory, Reflection and Planning for Believable Behaviour",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "6 min read",
+    "date": "Dec 11, 2026",
+    "badge": "Research Paper \u00b7 Agents",
+    "excerpt": "How 25 LLM agents in a sandbox town behave believably: a memory stream ranked by recency, importance and relevance, reflection into higher-level insights, and plans that go from a day outline to minute-level actions. Evaluation, emergent behaviour and failure modes.",
+    "tags": [
+      "Generative Agents",
+      "Agent Memory",
+      "Reflection",
+      "Planning",
+      "Simulation",
+      "LLM Agents"
+    ]
+  },
+  {
+    "id": "titans-learning-to-memorize-at-test-time",
+    "slug": "titans-learning-to-memorize-at-test-time.html",
+    "title": "Titans: A Neural Memory That Learns While the Model Reads",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "6 min read",
+    "date": "Dec 11, 2026",
+    "badge": "Research Paper \u00b7 Model Architecture",
+    "excerpt": "How Titans gives a model a long-term memory that learns at test time: a small network updated by surprise, with momentum and forgetting, paired with attention in three designs (MAC, MAG, MAL). Results on language modelling, recall and BABILong.",
+    "tags": [
+      "Titans",
+      "Long Context",
+      "Neural Memory",
+      "Test-Time Learning",
+      "Transformers",
+      "Attention"
+    ]
+  },
+  {
+    "id": "scaling-agent-systems-multi-agent-topologies",
+    "slug": "scaling-agent-systems-multi-agent-topologies.html",
+    "title": "Scaling Agent Systems: When More Agents Help and When They Hurt",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "5 min read",
+    "date": "Dec 11, 2026",
+    "badge": "Research Paper \u00b7 Multi-Agent",
+    "excerpt": "Do more agents help? Across 180 controlled configurations: +80.8% on parallel financial analysis, \u221239% to \u221270% on sequential planning, error amplification from 4.4\u00d7 (orchestrated) to 17.2\u00d7 (independent), and a model that picks the right topology 87% of the time.",
+    "tags": [
+      "Multi-Agent Systems",
+      "Agent Topologies",
+      "Scaling",
+      "Orchestration",
+      "Error Amplification",
+      "LLM Agents"
+    ]
+  },
+  {
+    "id": "autogen-multi-agent-conversation",
+    "slug": "autogen-multi-agent-conversation.html",
+    "title": "AutoGen: Building LLM Applications as Multi-Agent Conversations",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "5 min read",
+    "date": "Dec 11, 2026",
+    "badge": "Research Paper \u00b7 Multi-Agent",
+    "excerpt": "How AutoGen builds apps as conversations between agents backed by LLMs, humans or code executors. Conversation programming, group chat managers, and results such as 69.48% on MATH and a 430-to-100-line reduction in one app.",
+    "tags": [
+      "AutoGen",
+      "Multi-Agent Systems",
+      "Code Execution",
+      "Group Chat",
+      "LLM Agents",
+      "Microsoft"
+    ]
+  },
+  {
+    "id": "metagpt-sop-multi-agent-framework",
+    "slug": "metagpt-sop-multi-agent-framework.html",
+    "title": "MetaGPT: Multi-Agent Software Teams Run by Standard Operating Procedures",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "4 min read",
+    "date": "Dec 11, 2026",
+    "badge": "Research Paper \u00b7 Multi-Agent",
+    "excerpt": "How MetaGPT runs LLM agents like a software company: SOPs, five roles that hand off structured documents through a publish-subscribe pool, and engineers that test and debug their own code. 85.9% on HumanEval and 3.75/4 executability against 2.25 for ChatDev.",
+    "tags": [
+      "MetaGPT",
+      "Multi-Agent Systems",
+      "SOP",
+      "Code Generation",
+      "HumanEval",
+      "LLM Agents"
     ]
   }
 ];

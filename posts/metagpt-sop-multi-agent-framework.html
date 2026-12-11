@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MetaGPT: Multi-Agent Software Teams Run by Standard Operating Procedures — System Design Notes</title>
+  <meta name="description" content="Paper notes on MetaGPT (Hong et al., ICLR 2024): standardised operating procedures for LLM agents, the Product Manager, Architect, Project Manager, Engineer and QA roles and their documents, the shared publish-subscribe message pool, executable feedback, HumanEval and MBPP results, and the SoftwareDev comparison with ChatDev.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>MetaGPT</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Research Paper · Multi-Agent</span>
+      <h1 class="article-header-title">MetaGPT: Multi-Agent Software Teams Run by Standard Operating Procedures</h1>
+      <p class="article-subtitle">Paper notes: role-based agents that hand off structured documents through a publish-subscribe message pool, with executable feedback, and how they compare with ChatDev.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>MetaGPT</strong> (Hong et al., ICLR 2024 oral, DeepWisdom and collaborators) organises LLM agents like a software company. Each agent has a role, Product Manager, Architect, Project Manager, Engineer or QA Engineer, and follows a <strong>standardised operating procedure (SOP)</strong>. Agents communicate through <strong>structured documents</strong> rather than free chat, via a <strong>shared message pool</strong> they subscribe to by role, and the Engineer <strong>runs and debugs its own code</strong>. The result: 85.9% pass@1 on HumanEval and 87.7% on MBPP, and on a 70-task software benchmark an executability score of 3.75 out of 4 against 2.25 for ChatDev, with far less human fixing.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>SOP (standardised operating procedure):</strong> a fixed sequence of steps and hand-offs that a team follows, such as requirements, then design, then build, then test.</li>
+            <li><strong>PRD (product requirements document):</strong> the document that states what to build: goals, user stories and requirements.</li>
+            <li><strong>Publish-subscribe:</strong> senders post messages to a shared channel; receivers pick up only the message types they subscribed to.</li>
+            <li><strong>pass@1:</strong> the share of coding problems solved correctly on the first attempt. HumanEval and MBPP are standard Python function-writing benchmarks.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem: cascading hallucinations</h2>
+        <p>Earlier multi-agent systems such as ChatDev let agents chat freely. In long chains, one agent's mistake or invention is accepted by the next, and errors compound. Human teams avoid this with procedures and documents: each stage produces a reviewable artefact that the next stage builds on. MetaGPT encodes that structure into prompts. Its motto is <em>Code = SOP(Team)</em>.</p>
+
+        <h2 id="roles">2. Roles and their documents</h2>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  R["One-line requirement"] --> PM["Product Manager:<br/>PRD, user stories,<br/>competitive analysis"]
+  PM --> AR["Architect:<br/>system design, file list,<br/>data structures, interfaces,<br/>sequence diagram"]
+  AR --> PJ["Project Manager:<br/>task list, files<br/>assigned to engineers"]
+  PJ --> EN["Engineer:<br/>writes the code"]
+  EN --> QA["QA Engineer:<br/>unit tests"]
+  QA -- "failures" --> EN
+          </div>
+          <div class="diagram-caption">MetaGPT's assembly line. Each role reads the previous role's structured document and produces its own.</div>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Role</th><th>Output</th></tr></thead>
+            <tbody>
+              <tr><td>Product Manager</td><td>PRD: goals, user stories, a requirement pool and a competitive quadrant chart</td></tr>
+              <tr><td>Architect</td><td>System design: file list, data structures, interface definitions and a sequence flow diagram</td></tr>
+              <tr><td>Project Manager</td><td>Task list that assigns files to engineers, with dependencies</td></tr>
+              <tr><td>Engineer</td><td>Code for the assigned files, following the design</td></tr>
+              <tr><td>QA Engineer</td><td>Unit tests and review of the code</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Because outputs follow fixed templates, each hand-off is precise and checkable. An engineer receives a defined interface, not a paragraph of chat to interpret.</p>
+
+        <h2 id="mechanisms">3. Mechanisms</h2>
+        <h3 id="message-pool">Shared message pool with subscriptions</h3>
+        <p>Instead of point-to-point messages, every agent publishes its structured output to a <strong>global message pool</strong>. Each agent <strong>subscribes</strong> to the message types its role needs; the Architect, for example, subscribes to PRDs. An agent acts only once all of its prerequisite inputs have arrived. This avoids information overload (agents ignore irrelevant messages) and makes every artefact visible to whoever needs it.</p>
+
+        <h3 id="executable-feedback">Executable feedback</h3>
+        <p>The Engineer writes code, runs the unit tests, reads the failures and debugs, using its past messages and the design documents, until the tests pass or three retries are used up. This self-correction loop added 4.2 points of pass@1 on HumanEval and 5.4 on MBPP.</p>
+
+        <h2 id="results">4. Results</h2>
+        <h3 id="benchmarks">Code benchmarks</h3>
+        <p>MetaGPT reached <strong>85.9%</strong> pass@1 on HumanEval and <strong>87.7%</strong> on MBPP, ahead of the previous best approaches reported in the paper.</p>
+
+        <h3 id="softwaredev">SoftwareDev: building whole programs</h3>
+        <p>The authors built SoftwareDev, 70 tasks such as small games and data tools, and scored the output on executability (from 1, fails, to 4, runs flawlessly), running time, tokens, the number of human revisions needed, and code size. On 7 sampled tasks:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Metric</th><th>ChatDev</th><th>MetaGPT without feedback</th><th>MetaGPT</th></tr></thead>
+            <tbody>
+              <tr><td>Executability (out of 4)</td><td>2.25</td><td>3.67</td><td><strong>3.75</strong></td></tr>
+              <tr><td>Running time (seconds)</td><td>762</td><td>503</td><td>541</td></tr>
+              <tr><td>Tokens used</td><td>19,292</td><td>24,613</td><td>31,255</td></tr>
+              <tr><td>Human revisions needed</td><td>2.5</td><td>2.25</td><td><strong>0.83</strong></td></tr>
+              <tr><td>Tokens per line of code</td><td>248.9</td><td>126.5</td><td><strong>124.3</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>MetaGPT uses more tokens in total but produces much more code per token and needs far fewer human fixes. In a separate six-task comparison, AutoGPT, LangChain and AgentVerse each averaged an executability of 1.0, ChatDev 2.1 and MetaGPT 3.9.</p>
+
+        <h2 id="lessons">5. Design lessons</h2>
+        <ul>
+          <li><strong>Structure beats free chat.</strong> Templates for each hand-off cut misunderstanding and stop hallucinations from cascading.</li>
+          <li><strong>Publish-subscribe scales better than everyone-talks-to-everyone.</strong> Agents see only what their role needs. This is close to the hybrid topology in the <a href="scaling-agent-systems-multi-agent-topologies.html">multi-agent scaling note</a>, which found that unchecked peer communication amplifies errors.</li>
+          <li><strong>Close the loop with execution.</strong> Running tests gives real feedback instead of self-assessment, the same lesson as AutoGen's code executor; see the <a href="autogen-multi-agent-conversation.html">AutoGen note</a>.</li>
+          <li><strong>Limitation:</strong> a fixed waterfall SOP suits well-defined software tasks, but is rigid for open-ended problems where the right process is not known in advance.</li>
+        </ul>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>MetaGPT turns a team of LLM agents into a software company run by SOPs. The Product Manager writes a PRD, the Architect a system design with interfaces, the Project Manager a task list, the Engineer code and the QA Engineer tests, each in a fixed document format. Agents publish to and subscribe from a shared message pool, acting only when their inputs are ready, and the Engineer runs tests and debugs for up to three retries (+4.2 points on HumanEval, +5.4 on MBPP). It reached 85.9% on HumanEval and 87.7% on MBPP, and on SoftwareDev scored 3.75/4 executability with 0.83 human revisions, against 2.25 and 2.5 for ChatDev.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#roles">2. Roles and documents</a></li>
+          <li><a href="#mechanisms">3. Mechanisms</a></li>
+          <li class="toc-sub"><a href="#message-pool">Message pool</a></li>
+          <li class="toc-sub"><a href="#executable-feedback">Executable feedback</a></li>
+          <li><a href="#results">4. Results</a></li>
+          <li class="toc-sub"><a href="#softwaredev">SoftwareDev</a></li>
+          <li><a href="#lessons">5. Design lessons</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="autogen-multi-agent-conversation.html">AutoGen</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Titans: A Neural Memory That Learns While the Model Reads — System Design Notes</title>
+  <meta name="description" content="Paper notes on Titans: Learning to Memorize at Test Time (Behrouz, Zhong and Mirrokni, Google, 2024): neural long-term memory trained online with a surprise-based gradient update, momentum and a forgetting gate, persistent memory, the MAC, MAG and MAL variants, parallel chunked training, and results on language modelling, needle-in-a-haystack and BABILong.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Titans</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Research Paper · Model Architecture</span>
+      <h1 class="article-header-title">Titans: A Neural Memory That Learns While the Model Reads</h1>
+      <p class="article-subtitle">Paper notes: a long-term memory module updated at test time by surprise, with momentum and forgetting, combined with attention in three architectures.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>6 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>Titans</strong> (Behrouz, Zhong and Mirrokni, Google Research, December 2024) adds a <strong>neural long-term memory</strong> to a Transformer-style model. The memory is a small neural network whose weights are updated <em>while the model reads</em>, at test time, by a gradient step that is larger when the input is more <strong>surprising</strong>. Attention handles the precise, short-range context; the memory compresses the long past. Three variants plug the memory in as extra context (MAC), as a gated branch (MAG) or as a layer (MAL). In the paper's experiments, Titans beat Transformers and modern linear recurrent models on language modelling and long-context recall, and beat much larger models such as GPT-4 on the BABILong long-context reasoning benchmark.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Attention:</strong> the Transformer mechanism that lets each token look at every other token in the context. Its cost grows with the square of the context length, so it cannot cover very long inputs.</li>
+            <li><strong>Linear recurrent models</strong> (such as Mamba or linear attention): compress the past into a fixed-size state, which is cheap but loses detail.</li>
+            <li><strong>Associative memory:</strong> a store that maps keys to values; you ask with a key and get back the value.</li>
+            <li><strong>Test time:</strong> when the model is being used, after training. Updating weights at test time means the model keeps learning from the input it is reading.</li>
+            <li><strong>Needle in a haystack:</strong> a test that hides one fact in a long text and asks for it.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem: short precise memory or long lossy memory</h2>
+        <p>Attention is an accurate short-term memory: it sees every token in the window exactly, but the window is limited by quadratic cost. Recurrent models are a cheap long-term memory: they squeeze everything into a fixed-size vector or matrix, which overflows and blurs on long inputs. Titans argues a model needs both, like human memory: a precise working memory, a long-term memory that learns what to keep and forgets what it does not need, and stable task knowledge.</p>
+
+        <h2 id="memory">2. A memory that learns while reading</h2>
+        <p>The long-term memory $\mathcal{M}$ is a small multi-layer perceptron (MLP). Each incoming token $x_t$ is projected into a key and a value, $k_t = x_t W_K$ and $v_t = x_t W_V$. The memory is trained online to map keys to values, with this loss:</p>
+        <p>$$\ell(\mathcal{M}_{t-1};\, x_t) = \big\lVert \mathcal{M}_{t-1}(k_t) - v_t \big\rVert_2^2$$</p>
+        <p>The gradient of this loss measures <strong>surprise</strong>: how badly the memory predicts the new token's value. A surprising token produces a large gradient and a large update; a predictable one changes little. This mirrors how people remember surprising events better.</p>
+
+        <h3 id="momentum">Momentum: keep remembering what came after a surprise</h3>
+        <p>A single surprising token can be followed by important tokens that are no longer surprising. Titans therefore carries surprise forward with momentum:</p>
+        <p>$$S_t = \eta_t\, S_{t-1} - \theta_t\, \nabla \ell(\mathcal{M}_{t-1};\, x_t)$$</p>
+        <ul>
+          <li>$\eta_t S_{t-1}$ is <strong>past surprise</strong>, decayed by a data-dependent factor $\eta_t$. When context changes completely, $\eta_t$ can drop to zero.</li>
+          <li>$\theta_t \nabla \ell$ is <strong>momentary surprise</strong>, scaled by a data-dependent learning rate $\theta_t$.</li>
+        </ul>
+
+        <h3 id="forgetting">Forgetting: a gate that clears space</h3>
+        <p>A fixed-size memory will fill up, so the update includes a forgetting gate $\alpha_t \in [0, 1]$:</p>
+        <p>$$\mathcal{M}_t = (1 - \alpha_t)\, \mathcal{M}_{t-1} + S_t$$</p>
+        <p>With $\alpha_t$ near 0 the memory keeps its past; near 1 it is cleared. This is a form of weight decay chosen by the data.</p>
+
+        <h3 id="retrieval">Reading the memory</h3>
+        <p>To retrieve, project the token to a query $q_t = x_t W_Q$ and run the memory forward without updating it: $y_t = \mathcal{M}^*(q_t)$. Deeper memories (two or more MLP layers) performed better than a single linear layer, because they can store more complex, non-linear relationships.</p>
+
+        <h3 id="persistent">Persistent memory</h3>
+        <p>Separately, Titans prepends a few learnable, input-independent tokens to the sequence. These hold knowledge about the task itself rather than about the current input, and they are fixed at test time.</p>
+
+        <h2 id="variants">3. Three ways to combine memory and attention</h2>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  subgraph MAC["MAC: memory as context"]
+    direction TB
+    a1["Segment of input"] --> a2["Retrieve from<br/>long-term memory"]
+    a2 --> a3["Attention over:<br/>persistent + retrieved<br/>+ segment"]
+    a3 --> a4["Update memory<br/>from the output"]
+  end
+  subgraph MAG["MAG: memory as gate"]
+    direction TB
+    b1["Input"] --> b2["Sliding-window<br/>attention"]
+    b1 --> b3["Long-term<br/>memory"]
+    b2 --> b4["Gate combines<br/>both branches"]
+    b3 --> b4
+  end
+          </div>
+          <div class="diagram-caption">The two main variants. MAC feeds retrieved memory into attention; MAG runs attention and memory side by side and mixes them with a gate.</div>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Variant</th><th>How it works</th><th>Trade-off</th></tr></thead>
+            <tbody>
+              <tr><td><strong>MAC</strong> (memory as context)</td><td>Split the sequence into segments. For each segment, retrieve from memory, concatenate persistent tokens, retrieved memory and the segment, and run full attention over them. The attention output then updates the memory.</td><td>Attention decides what in the long past is useful. Strongest on very long contexts.</td></tr>
+              <tr><td><strong>MAG</strong> (memory as gate)</td><td>Persistent tokens are prepended to the input. A sliding-window attention branch and the memory branch run in parallel, and a non-linear gate combines them.</td><td>Attention is precise short-term memory; the neural memory is fading long-term memory.</td></tr>
+              <tr><td><strong>MAL</strong> (memory as layer)</td><td>The memory is a layer that compresses the input, followed by sliding-window attention.</td><td>The common hybrid design in earlier work; less able to exploit both kinds of memory together.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The memory module alone, without attention, also works as a sequence model, called LMM in the paper.</p>
+
+        <h2 id="training">4. Making it fast to train</h2>
+        <p>Updating weights for every token sounds sequential and slow. Titans splits the sequence into chunks and treats the updates within a chunk as mini-batch gradient descent, which can be written as matrix multiplications. The momentum recurrence is computed with a parallel associative scan. The total cost stays linear in sequence length, and the work runs efficiently on accelerators.</p>
+
+        <h2 id="results">5. Results</h2>
+        <ul>
+          <li><strong>Model sizes:</strong> 170M, 340M, 400M and 760M parameters, trained on 15 billion (30 billion for 760M) tokens of the FineWeb-Edu dataset.</li>
+          <li><strong>Language modelling and common-sense reasoning:</strong> Titans outperformed Transformers of similar size and modern recurrent models such as Mamba, DeltaNet and Gated DeltaNet.</li>
+          <li><strong>Needle in a haystack</strong> (RULER single-needle tests): MAC kept about 98–99% accuracy from 2K to 16K tokens, where recurrent baselines degraded.</li>
+          <li><strong>BABILong</strong> (reasoning over facts spread across very long documents): Titans beat GPT-4 and GPT-4o-mini in the few-shot setting despite being far smaller, and after fine-tuning beat Llama 3.1-8B with retrieval-augmented generation while using about 70× fewer parameters.</li>
+        </ul>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Reading the context-length claim carefully</div>
+          <p>The abstract says Titans scales to context windows larger than 2 million tokens with higher needle-in-a-haystack accuracy than baselines. The needle-in-a-haystack table in the paper covers 2K to 16K tokens; the BABILong experiments go to much longer inputs. Treat "2M+" as a claim about BABILong-style tasks rather than a fully reported needle-in-a-haystack result.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: how this relates to agent memory</div>
+          <p>Most agents today store long-term memory <em>outside</em> the model, in vector stores or files (see the <a href="llm-powered-autonomous-agents.html">LLM agents note</a>). Titans moves part of that job <em>inside</em> the model, as weights that change during use. The two are complementary: an external store is inspectable and editable; an internal memory is fast and needs no retrieval step.</p>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Titans pairs attention, as precise short-term memory, with a neural long-term memory: an MLP trained at test time to map keys to values. Its update is a gradient step on $\lVert \mathcal{M}(k_t) - v_t \rVert^2$, so surprising tokens are written more strongly. Momentum ($\eta_t$) carries surprise to the tokens that follow, and a forgetting gate ($\alpha_t$) frees capacity. Persistent tokens hold task knowledge. MAC feeds retrieved memories into attention over segments, MAG gates attention and memory branches, and MAL stacks them. Chunked mini-batch updates and a parallel scan keep training linear-time. At 170M–760M parameters, Titans beat comparable Transformers and recurrent models and outperformed far larger models on BABILong.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#memory">2. Memory that learns</a></li>
+          <li class="toc-sub"><a href="#momentum">Momentum</a></li>
+          <li class="toc-sub"><a href="#forgetting">Forgetting</a></li>
+          <li class="toc-sub"><a href="#retrieval">Reading the memory</a></li>
+          <li class="toc-sub"><a href="#persistent">Persistent memory</a></li>
+          <li><a href="#variants">3. Three variants</a></li>
+          <li><a href="#training">4. Fast training</a></li>
+          <li><a href="#results">5. Results</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+          <li><a href="generative-agents-interactive-simulacra.html">Generative Agents</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

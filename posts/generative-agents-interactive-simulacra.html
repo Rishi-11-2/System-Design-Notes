@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Generative Agents: Memory, Reflection and Planning for Believable Behaviour — System Design Notes</title>
+  <meta name="description" content="Paper notes on Generative Agents (Park et al. 2023): the Smallville simulation, memory stream, retrieval by recency, importance and relevance, reflection triggered by importance, hierarchical planning, TrueSkill believability evaluation with ablations, emergent information diffusion and coordination, failure modes and costs.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Generative Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Research Paper · Agents</span>
+      <h1 class="article-header-title">Generative Agents: Memory, Reflection and Planning for Believable Behaviour</h1>
+      <p class="article-subtitle">Paper notes: 25 LLM agents in a sandbox town, the memory stream and retrieval score, reflection, planning, the believability evaluation and what went wrong.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>6 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>Generative Agents</strong> (Park et al., UIST 2023, Stanford and Google) puts 25 LLM-driven characters in a small sandbox town called Smallville and lets them live their days. Their believable behaviour comes from one architecture: a <strong>memory stream</strong> that records every experience in plain language, <strong>retrieval</strong> by recency, importance and relevance, <strong>reflection</strong> that turns memories into higher-level conclusions, and <strong>planning</strong> that works from a day plan down to minute-level actions. In a believability test, the full architecture beat every ablation and also beat human crowdworkers writing as the characters.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Believable agent:</strong> one whose behaviour looks plausibly human to an observer, which is the paper's goal, rather than task success.</li>
+            <li><strong>Ablation:</strong> removing one part of a system to measure what it contributes.</li>
+            <li><strong>TrueSkill:</strong> a rating system, originally built for ranking video-game players, used here to turn human rankings into a score per condition.</li>
+            <li><strong>Embedding / cosine similarity:</strong> a vector for a piece of text, and a measure of how close two such vectors point.</li>
+          </ul>
+        </div>
+
+        <h2 id="setup">1. The setup</h2>
+        <p>Smallville is a 2D town with houses, a café, a bar, a park, a school, shops and a college. Each of the 25 agents starts from a one-paragraph description of its identity, job and relationships. Agents act, talk to each other in natural language and move about. A user can talk to an agent, or give it an instruction as its "inner voice". The world is represented as a tree of areas and objects, which agents read as text.</p>
+
+        <h2 id="architecture">2. The architecture</h2>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  P["Perceive<br/>the world"] --> MS[("Memory stream:<br/>all observations,<br/>in plain language")]
+  MS --> RT["Retrieve: recency<br/>+ importance + relevance"]
+  RT --> PL["Plan: day plan,<br/>then hours,<br/>then 5–15 minutes"]
+  PL --> A["Act and talk"]
+  A --> P
+  MS --> RF["Reflect when importance<br/>adds up past 150"]
+  RF --> MS
+  PL --> MS
+          </div>
+          <div class="diagram-caption">Everything an agent sees, plans or concludes goes into one memory stream, and retrieval decides what reaches the model's context.</div>
+        </div>
+
+        <h3 id="retrieval">Memory stream and retrieval</h3>
+        <p>Each memory record has a text description, a creation time and a last-access time. When the agent needs context, every memory is scored and the top-scoring ones are put in the prompt:</p>
+        <p>$$\text{score} = \alpha_{\text{rec}} \cdot \text{recency} + \alpha_{\text{imp}} \cdot \text{importance} + \alpha_{\text{rel}} \cdot \text{relevance}$$</p>
+        <ul>
+          <li><strong>Recency:</strong> exponential decay by a factor of 0.995 per game hour since the memory was last retrieved.</li>
+          <li><strong>Importance:</strong> an integer from 1 to 10 assigned by the LLM when the memory is created. Brushing teeth scores 1; a breakup scores near 10.</li>
+          <li><strong>Relevance:</strong> cosine similarity between the memory's embedding and the current query's.</li>
+        </ul>
+        <p>Each factor is min-max normalised to the range 0 to 1, and all three weights are set to 1.</p>
+
+        <h3 id="reflection">Reflection</h3>
+        <p>Raw observations are not enough to answer "what is Klaus passionate about?". Reflection builds higher-level memories:</p>
+        <ol>
+          <li>Triggered when the importance scores of recent events add up to more than 150, which happened about two or three times a game day.</li>
+          <li>The LLM reads the 100 most recent records and proposes the 3 most salient high-level questions.</li>
+          <li>For each question, relevant memories are retrieved, and the LLM writes insights that cite the memories they came from.</li>
+          <li>The insights are stored back in the stream, so later reflections can build on earlier ones. This forms a tree of increasingly abstract conclusions.</li>
+        </ol>
+
+        <h3 id="planning">Planning and reacting</h3>
+        <p>Each morning the agent drafts a day plan in 5 to 8 broad strokes from its description and a summary of the previous day. The plan is then broken into hour-long chunks and again into 5 to 15-minute actions. Plans are stored in the memory stream. At every step the agent decides whether what it perceives should make it react and re-plan, for example by starting a conversation. Dialogue is generated from the memories each agent has about the other.</p>
+
+        <h2 id="evaluation">3. Evaluation</h2>
+        <p>Agents were "interviewed" with 25 questions in five areas: self-knowledge, memory, plans, reactions and reflections. 100 human raters ranked the answers from five conditions by believability, and the rankings were converted into TrueSkill scores:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Condition</th><th>TrueSkill μ</th></tr></thead>
+            <tbody>
+              <tr><td>Full architecture</td><td>29.89</td></tr>
+              <tr><td>No reflection</td><td>26.88</td></tr>
+              <tr><td>No reflection or planning</td><td>25.64</td></tr>
+              <tr><td>Human crowdworkers role-playing the agents</td><td>22.95</td></tr>
+              <tr><td>No memory, reflection or planning</td><td>21.21</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Each component added believability, and the differences were statistically significant (Kruskal-Wallis H(4) = 150.29, p &lt; 0.001). The crowdworker condition was not significantly different from the fully ablated agent.</p>
+
+        <h3 id="emergent">Emergent social behaviour</h3>
+        <p>Over two game days, with no scripting:</p>
+        <ul>
+          <li><strong>Information spread.</strong> Sam's plan to run for mayor went from 1 agent who knew (4%) to 8 (32%). Isabella's Valentine's Day party went from 1 (4%) to 13 (52%).</li>
+          <li><strong>Relationships formed.</strong> The density of the network of who knows whom rose from 0.167 to 0.74.</li>
+          <li><strong>Coordination.</strong> Seeded only with Isabella's intent to host a party, agents spread invitations, decorated and turned up: 5 of the 12 invited attended. Of the 7 who did not, 3 cited conflicts and 4 were interested but did not make plans to come.</li>
+        </ul>
+        <p>Hallucination was rare: 6 of 453 answers about other agents (1.3%) were fabricated, and those were embellishments rather than invented people.</p>
+
+        <h2 id="failures">4. Failure modes and costs</h2>
+        <ul>
+          <li><strong>Retrieval errors:</strong> failing to recall a relevant memory, or recalling an incomplete fragment.</li>
+          <li><strong>Embellishment:</strong> adding details that never happened, or drawing on the model's world knowledge (one agent claimed a real person's song was a neighbour's).</li>
+          <li><strong>Wrong locations and norms:</strong> as memories grew, agents picked odd places, such as going to the bar for lunch. They also misread physical norms that natural language did not capture: several agents used a single-person dorm bathroom at once, and some entered shops after closing time.</li>
+          <li><strong>Over-polite behaviour:</strong> instruction tuning made dialogue overly formal and agents overly cooperative; they rarely said no.</li>
+          <li><strong>Cost:</strong> simulating 25 agents for two game days took multiple real days and cost thousands of dollars in API credits.</li>
+        </ul>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: why this design lasted</div>
+          <p>The retrieval score (recency, importance and relevance) and the idea of periodic reflection into higher-level memories became standard patterns for agent memory, well beyond simulations. The same split between raw logs and distilled lessons appears in self-improving harnesses such as ACE; see the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>. The <a href="llm-powered-autonomous-agents.html">LLM agents note</a> places this paper among the other agent designs of 2023.</p>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Generative Agents gives each of 25 characters a memory stream of plain-language observations. Retrieval ranks memories by the sum of normalised recency (0.995 decay per game hour), LLM-rated importance (1–10) and embedding relevance. Reflection triggers when importance passes 150 and turns the 100 latest memories into insights stored back in the stream. Plans go from a day outline down to 5–15-minute actions, revised when something happens. The full architecture was rated most believable, beating every ablation and human role-players. Without scripting, news spread to a third or half of the town, the social network densified from 0.167 to 0.74, and a party was organised. The weaknesses were retrieval gaps, embellishment, physical-norm mistakes, over-cooperative dialogue and high cost.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#setup">1. The setup</a></li>
+          <li><a href="#architecture">2. The architecture</a></li>
+          <li class="toc-sub"><a href="#retrieval">Memory and retrieval</a></li>
+          <li class="toc-sub"><a href="#reflection">Reflection</a></li>
+          <li class="toc-sub"><a href="#planning">Planning</a></li>
+          <li><a href="#evaluation">3. Evaluation</a></li>
+          <li class="toc-sub"><a href="#emergent">Emergent behaviour</a></li>
+          <li><a href="#failures">4. Failures and costs</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+          <li><a href="voyager-lifelong-learning-agent.html">Voyager: Skills as Code</a></li>
+          <li><a href="autogen-multi-agent-conversation.html">AutoGen</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>
