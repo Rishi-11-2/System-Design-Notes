@@ -1,8 +1,8 @@
 // System Design Notes & Engineering Blog - Article Registry
 const ARTICLES_DATA = [
   {
-    "id": "alex-xu-system-design-interview-chapter-01",
-    "slug": "alex-xu-system-design-interview-chapter-01-scale-from-zero-to-millions.html",
+    "id": "system-design-interview-chapter-01",
+    "slug": "system-design-interview-chapter-01-scale-from-zero-to-millions.html",
     "title": "System Design Interview, Chapter 1: Scale from Zero to Millions of Users",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -23,8 +23,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-02",
-    "slug": "alex-xu-system-design-interview-chapter-02-back-of-the-envelope-estimation.html",
+    "id": "system-design-interview-chapter-02",
+    "slug": "system-design-interview-chapter-02-back-of-the-envelope-estimation.html",
     "title": "System Design Interview, Chapter 2: Back-of-the-Envelope Estimation",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -45,8 +45,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-03",
-    "slug": "alex-xu-system-design-interview-chapter-03-framework-for-system-design-interviews.html",
+    "id": "system-design-interview-chapter-03",
+    "slug": "system-design-interview-chapter-03-framework-for-system-design-interviews.html",
     "title": "System Design Interview, Chapter 3: A Framework for System Design Interviews",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -66,8 +66,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-04",
-    "slug": "alex-xu-system-design-interview-chapter-04-design-a-rate-limiter.html",
+    "id": "system-design-interview-chapter-04",
+    "slug": "system-design-interview-chapter-04-design-a-rate-limiter.html",
     "title": "System Design Interview, Chapter 4: Design a Rate Limiter",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -88,8 +88,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-05",
-    "slug": "alex-xu-system-design-interview-chapter-05-design-consistent-hashing.html",
+    "id": "system-design-interview-chapter-05",
+    "slug": "system-design-interview-chapter-05-design-consistent-hashing.html",
     "title": "System Design Interview, Chapter 5: Design Consistent Hashing",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -110,8 +110,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-06",
-    "slug": "alex-xu-system-design-interview-chapter-06-design-a-key-value-store.html",
+    "id": "system-design-interview-chapter-06",
+    "slug": "system-design-interview-chapter-06-design-a-key-value-store.html",
     "title": "System Design Interview, Chapter 6: Design a Key-Value Store",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -133,8 +133,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-07",
-    "slug": "alex-xu-system-design-interview-chapter-07-unique-id-generator-in-distributed-systems.html",
+    "id": "system-design-interview-chapter-07",
+    "slug": "system-design-interview-chapter-07-unique-id-generator-in-distributed-systems.html",
     "title": "System Design Interview, Chapter 7: Design a Unique ID Generator in Distributed Systems",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -155,8 +155,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-08",
-    "slug": "alex-xu-system-design-interview-chapter-08-design-a-url-shortener.html",
+    "id": "system-design-interview-chapter-08",
+    "slug": "system-design-interview-chapter-08-design-a-url-shortener.html",
     "title": "System Design Interview, Chapter 8: Design a URL Shortener",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -177,8 +177,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-09",
-    "slug": "alex-xu-system-design-interview-chapter-09-design-a-web-crawler.html",
+    "id": "system-design-interview-chapter-09",
+    "slug": "system-design-interview-chapter-09-design-a-web-crawler.html",
     "title": "System Design Interview, Chapter 9: Design a Web Crawler",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -199,8 +199,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-10",
-    "slug": "alex-xu-system-design-interview-chapter-10-design-a-notification-system.html",
+    "id": "system-design-interview-chapter-10",
+    "slug": "system-design-interview-chapter-10-design-a-notification-system.html",
     "title": "System Design Interview, Chapter 10: Design a Notification System",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -221,8 +221,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-11",
-    "slug": "alex-xu-system-design-interview-chapter-11-design-a-news-feed-system.html",
+    "id": "system-design-interview-chapter-11",
+    "slug": "system-design-interview-chapter-11-design-a-news-feed-system.html",
     "title": "System Design Interview, Chapter 11: Design a News Feed System",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -243,8 +243,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-12",
-    "slug": "alex-xu-system-design-interview-chapter-12-design-a-chat-system.html",
+    "id": "system-design-interview-chapter-12",
+    "slug": "system-design-interview-chapter-12-design-a-chat-system.html",
     "title": "System Design Interview, Chapter 12: Design a Chat System",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -265,8 +265,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-13",
-    "slug": "alex-xu-system-design-interview-chapter-13-design-a-search-autocomplete-system.html",
+    "id": "system-design-interview-chapter-13",
+    "slug": "system-design-interview-chapter-13-design-a-search-autocomplete-system.html",
     "title": "System Design Interview, Chapter 13: Design a Search Autocomplete System",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -287,8 +287,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-14",
-    "slug": "alex-xu-system-design-interview-chapter-14-design-youtube.html",
+    "id": "system-design-interview-chapter-14",
+    "slug": "system-design-interview-chapter-14-design-youtube.html",
     "title": "System Design Interview, Chapter 14: Design YouTube",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -309,8 +309,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-15",
-    "slug": "alex-xu-system-design-interview-chapter-15-design-google-drive.html",
+    "id": "system-design-interview-chapter-15",
+    "slug": "system-design-interview-chapter-15-design-google-drive.html",
     "title": "System Design Interview, Chapter 15: Design Google Drive",
     "category": "System Design",
     "categorySlug": "system-design",
@@ -331,8 +331,8 @@ const ARTICLES_DATA = [
     "topic": "system-design"
   },
   {
-    "id": "alex-xu-system-design-interview-chapter-16",
-    "slug": "alex-xu-system-design-interview-chapter-16-the-learning-continues.html",
+    "id": "system-design-interview-chapter-16",
+    "slug": "system-design-interview-chapter-16-the-learning-continues.html",
     "title": "System Design Interview, Chapter 16: The Learning Continues",
     "category": "System Design",
     "categorySlug": "system-design",
