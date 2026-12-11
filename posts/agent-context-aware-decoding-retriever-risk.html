@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Context-Aware Decoding: Faithful to the Document, Only as Safe as the Retriever — System Design Notes</title>
+  <meta name="description" content="How context-aware decoding contrasts with-document and without-document logits, why it amplifies wrong retrievals and prompt injections, and how confidence gating, adaptive contrast and two-way evaluation make it safe.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Context-Aware Decoding</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Decoding and reliability</span>
+      <h1 class="article-header-title">Context-Aware Decoding: Faithful to the Document, Only as Safe as the Retriever</h1>
+      <p class="article-subtitle">CAD subtracts the model's prior to make it follow retrieved text, so a wrong retrieval becomes a confident wrong answer unless gated.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>Context-aware decoding</strong> (CAD) fixes a model that ignores a correct retrieved document in favour of stale training data, by contrasting its predictions with and without the document. But it makes the model more <em>faithful</em> to the context, not more <em>correct</em>. When the retriever returns the wrong chunk, an old policy or a poisoned page, the model's prior that used to rescue the answer is subtracted on purpose, and the model becomes confidently wrong. Before rollout, design for that case: gate CAD on retrieval confidence, scale the contrast to the actual conflict, and test the document-wrong direction.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Logits:</strong> the raw scores a model assigns to each vocabulary token before softmax turns them into probabilities.</li>
+            <li><strong>Prior (parametric knowledge):</strong> what the model predicts from its weights alone, with no retrieved document.</li>
+            <li><strong>Knowledge conflict:</strong> a case where the retrieved context and the model's prior point to different answers.</li>
+            <li><strong>Jensen-Shannon divergence (JSD):</strong> a symmetric, bounded measure of how different two probability distributions are; zero when they are identical.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A retrieval-augmented pipeline fetches the correct, up-to-date document, yet the model still answers from stale training data, and prompt changes have not fixed it. Context-aware decoding is proposed. The decision to make before rollout is which failure mode to design for. Latency is a real cost, but it is not the one that causes incidents.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual plan is to implement CAD, accept roughly double the inference cost, tune the contrast weight on a benchmark where the document is right, and ship. That benchmark only measures the case CAD was built for. It never shows what happens when the document is wrong, which is precisely when the model's old stubbornness was protecting users.</p>
+
+        <h2 id="how-it-works">3. How context-aware decoding works</h2>
+        <p>CAD comes from "Trusting Your Evidence: Hallucinate Less with Context-aware Decoding" (Shi et al. 2023). Each step runs two passes:</p>
+        <ol>
+          <li>Pass 1: query plus retrieved document, giving logits $\ell_c$.</li>
+          <li>Pass 2: query only, giving the prior logits $\ell_0$.</li>
+        </ol>
+        <p>$$\ell_{\text{CAD}} = (1+\alpha)\,\ell_c - \alpha\,\ell_0$$</p>
+        <p>With $\alpha = 0$ this is ordinary decoding. Larger $\alpha$ pushes every token away from what the model believes without the document and towards what the document supports. When the document is correct and the model's memory is out of date, that push is exactly what is wanted.</p>
+
+        <h3 id="failure-retriever">Failure mode 1: the retriever is wrong</h3>
+        <p>The wrong chunk, an earlier policy version, a near-duplicate from another product line, or a deliberately poisoned page. Without CAD, a strong prior sometimes overrides a bad retrieval quietly. CAD removes that safety net, and a prompt injection hidden in a retrieved document is amplified too. In effect, CAD amplifies whatever the retriever supplies, errors included.</p>
+
+        <h3 id="failure-agreement">Failure mode 2: contrasting where there is no conflict</h3>
+        <p>On most tokens, such as function words, JSON keys and punctuation, the document and the prior agree. Subtracting the prior there distorts an already correct distribution, which shows up as odd word choices and broken structured output.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  R["Retrieve and rerank"] --> G{"Retrieval<br/>confidence high?"}
+  G -- "no" --> P["Plain decoding<br/>or abstain"]
+  G -- "yes" --> D["Run with-doc and<br/>no-doc passes"]
+  D --> J["Weight contrast by<br/>divergence per token"]
+  J --> M["Re-rank only tokens<br/>plausible with the doc"]
+          </div>
+          <div class="diagram-caption">CAD applied only when retrieval is trustworthy, and only as strongly as the real conflict.</div>
+        </div>
+
+        <h2 id="better-approach">4. What to design before rollout</h2>
+        <h3 id="gate">A. Gate on retrieval confidence</h3>
+        <p>If the reranker score is low, skip CAD and fall back to plain decoding, or abstain. CAD should only amplify evidence you already trust.</p>
+
+        <h3 id="adaptive">B. Make the contrast adaptive</h3>
+        <p>Scale $\alpha$ by how much the two distributions actually disagree. When they agree, $\alpha$ is near zero; when there is a real knowledge conflict, contrast hard. AdaCAD (Wang et al. 2024) does this, using the Jensen-Shannon divergence between the with-context and without-context distributions at each step in place of a fixed $\alpha$, and reports an average QA accuracy gain of about 14 points over a static contrastive baseline, plus more factual summaries.</p>
+
+        <h3 id="mask">C. Add a plausibility mask</h3>
+        <p>Only re-rank tokens that the with-document pass already considers plausible, so the subtraction cannot promote junk tokens that merely have a large ratio.</p>
+
+        <h3 id="infra">D. Check the infrastructure</h3>
+        <p>CAD needs full logits, which most closed APIs do not expose, plus two decode streams and two KV caches per request.</p>
+
+        <h3 id="both-directions">E. Evaluate both directions</h3>
+        <p>Test document-right with prior-wrong, and also document-wrong with prior-right. Testing only the first ships a regression that the benchmark reports as a win.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Fix retrieval first</div>
+          <p>CAD trades the model's own knowledge for faithfulness to context. Its safety is bounded by the retriever's precision, so improving reranking and document freshness is a prerequisite, not an alternative.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Context-aware decoding subtracts the model's no-document prediction to make it follow the retrieved document, using $(1+\alpha)$ times the with-document logits minus $\alpha$ times the prior logits. That helps when the document is right and hurts when it is wrong, because the prior that rescued bad retrievals is removed and injected instructions get louder. Gate CAD on retrieval confidence, scale the contrast to the measured conflict as AdaCAD does, mask implausible tokens, confirm you have logit access and capacity for two passes, and always test the document-wrong case. See <a href="production-rag-indexing-observability.html">production RAG indexing and observability</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. How CAD works</a></li>
+          <li class="toc-sub"><a href="#failure-retriever">Wrong retriever</a></li>
+          <li class="toc-sub"><a href="#failure-agreement">No real conflict</a></li>
+          <li><a href="#better-approach">4. Design before rollout</a></li>
+          <li class="toc-sub"><a href="#gate">Gate on confidence</a></li>
+          <li class="toc-sub"><a href="#adaptive">Adaptive contrast</a></li>
+          <li class="toc-sub"><a href="#mask">Plausibility mask</a></li>
+          <li class="toc-sub"><a href="#infra">Infrastructure</a></li>
+          <li class="toc-sub"><a href="#both-directions">Evaluate both directions</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-contrastive-decoding-plausibility-constraint.html">Contrastive Decoding: Why It Needs a Plausibility Constraint</a></li>
+          <li><a href="agent-feedback-context-aware-triage.html">Context-Aware Feedback Agents: Change the Advice, Never the Verdict</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

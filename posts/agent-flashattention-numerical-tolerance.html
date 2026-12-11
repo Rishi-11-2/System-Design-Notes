@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Validating FlashAttention: Tolerances, Not Bit-Identical Outputs — System Design Notes</title>
+  <meta name="description" content="Why FlashAttention and naive attention outputs differ slightly, how machine epsilon and dtype-aware tolerances separate noise from bugs, and which structured error patterns signal a real kernel bug.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Validating FlashAttention</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Inference and GPUs</span>
+      <h1 class="article-header-title">Validating FlashAttention: Tolerances, Not Bit-Identical Outputs</h1>
+      <p class="article-subtitle">Exact algorithms differ in the last bits because floating-point addition is not associative; validate against an FP64 reference with dtype-aware tolerances.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>FlashAttention and naive attention outputs differing by about 1e-7 is not evidence of an approximation. FlashAttention computes exactly the same function, softmax(QK<sup>T</sup>)V, in a different order, and floating-point addition is not associative, so the rounding differs. Bit-identical was never the right bar: even naive attention is not bit-identical with itself across GPUs, batch sizes or kernels. Validate with <strong>dtype-aware tolerances</strong>, compare both kernels against an <strong>FP64 reference</strong>, and look for <strong>structured</strong> errors, which signal bugs, rather than any nonzero difference.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Machine epsilon (ε):</strong> the gap between 1 and the next representable number in a format; roughly the relative rounding error of one operation.</li>
+            <li><strong>Associativity:</strong> the property (a + b) + c = a + (b + c). It holds for real numbers but not for floating point, because every step rounds.</li>
+            <li><strong>rtol and atol:</strong> relative and absolute tolerances. A comparison passes when |actual − expected| ≤ atol + rtol × |expected|.</li>
+            <li><strong>Golden reference:</strong> a slow, high-precision implementation (here in FP64) used as ground truth.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>Validation shows FlashAttention and naive attention outputs differ by about 1e-7. A teammate argues that since the outputs are not bit-identical, FlashAttention must be an approximation and should be rolled back. Settling this needs a principled tolerance that separates a real bug from numerical noise.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"1e-7 is tiny, ship it" reaches the right conclusion with no reasoning. The number was compared with nothing. When a 1e-3 difference appears next week, perhaps in a different precision, there is no way to say whether it is a bug or noise.</p>
+
+        <h2 id="how-it-works">3. Why exact algorithms still differ</h2>
+        <h3 id="exact">Exact is not the same as bit-identical</h3>
+        <p>FlashAttention is mathematically exact: no sparsity, no low-rank trick. It computes the same expression in tiles, combining them with an online softmax that rescales running sums as the max updates. Only the order of operations changes.</p>
+
+        <h3 id="associativity">Floating-point addition is not associative</h3>
+        <p>When every addition rounds, (a + b) + c and a + (b + c) can differ in the last bits. Change the order of a long sum and the rounding errors change with it, so the totals differ slightly. Picture two bookkeepers totalling the same 10,000 receipts in different sequences and rounding to the cent after each one: their totals end a few cents apart, and neither has made a mistake.</p>
+
+        <h3 id="epsilon">Measure against epsilon, not zero</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Format</th><th>Machine epsilon</th><th>assert_close default rtol</th><th>Default atol</th></tr></thead>
+            <tbody>
+              <tr><td>FP32</td><td>2<sup>-23</sup> ≈ 1.2e-7</td><td>1.3e-6</td><td>1e-5</td></tr>
+              <tr><td>FP16</td><td>2<sup>-10</sup> ≈ 9.8e-4</td><td>1e-3</td><td>1e-5</td></tr>
+              <tr><td>BF16</td><td>2<sup>-7</sup> ≈ 7.8e-3</td><td>1.6e-2</td><td>1e-5</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>A 1e-7 difference in FP32 is at epsilon level: pure rounding noise. The same reasoning says a 1e-3 difference in FP16 may also be noise, while 1e-3 in FP32 is far outside it. The tolerance columns are the defaults of PyTorch's <code>torch.testing.assert_close</code>, a reasonable starting point.</p>
+
+        <h2 id="better-approach">4. A validation method that tells bugs from noise</h2>
+        <h3 id="golden">A. Compare both kernels with an FP64 reference</h3>
+        <p>Testing FlashAttention against naive attention asks the wrong question. Compute attention in FP64 and measure both kernels' error against it. The real question is whether FlashAttention is any further from the truth than the naive kernel.</p>
+<pre><code class="language-python">ref = naive_attention(q.double(), k.double(), v.double())
+err_flash = (flash_attention(q, k, v).double() - ref).abs().max()
+err_naive = (naive_attention(q, k, v).double() - ref).abs().max()
+torch.testing.assert_close(flash_attention(q, k, v), ref.to(q.dtype))  # dtype defaults
+assert err_flash &lt;= 2 * err_naive   # no worse than the baseline, within a margin</code></pre>
+
+        <h3 id="structure">B. Hunt for structure</h3>
+        <p>Rounding noise stays tiny and scattered without pattern; genuine bugs tend to be large and to concentrate in particular places. Red flags:</p>
+        <ul>
+          <li>NaN or infinity on large logits or long sequences, which points to broken max-subtraction.</li>
+          <li>Errors clustered at tile boundaries or in the last, partial tile.</li>
+          <li>Errors only at masked, padded or causal-diagonal positions.</li>
+          <li>Errors far beyond tolerance that grow with input magnitude.</li>
+        </ul>
+
+        <h3 id="end-to-end">C. Validate end to end</h3>
+        <p>Perplexity on a held-out set should be unchanged. A different greedy token where the top two tokens were nearly tied is not a regression; it is the same rounding difference surfacing through an argmax.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Reproducibility is a separate requirement</div>
+          <p>If a system needs bit-identical outputs run to run, for example for debugging or audits, that is a determinism requirement on the whole stack (fixed kernels, batch sizes and hardware), and naive attention does not provide it either.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>FlashAttention is exact maths with a different summation order; because floating-point addition is not associative, outputs differ by rounding. Judge differences against machine epsilon (about 1.2e-7 for FP32, 1e-3 for FP16, 8e-3 for BF16), start from <code>assert_close</code> tolerances per dtype, and compare both kernels with an FP64 reference to check that FlashAttention is no further from the truth. Then look for structure: NaNs on large logits, tile-boundary or mask-position errors, and errors growing with magnitude. Confirm unchanged perplexity end to end. See the <a href="ai-engineering-concepts-models-retrieval.html">models and retrieval concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why exact algorithms differ</a></li>
+          <li class="toc-sub"><a href="#exact">Exact is not bit-identical</a></li>
+          <li class="toc-sub"><a href="#associativity">Addition is not associative</a></li>
+          <li class="toc-sub"><a href="#epsilon">Measure against epsilon</a></li>
+          <li><a href="#better-approach">4. Telling bugs from noise</a></li>
+          <li class="toc-sub"><a href="#golden">FP64 golden reference</a></li>
+          <li class="toc-sub"><a href="#structure">Hunt for structure</a></li>
+          <li class="toc-sub"><a href="#end-to-end">Validate end to end</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-online-softmax-numerical-stability.html">Online Softmax: Keeping the Max Without Paying an Extra Pass</a></li>
+          <li><a href="agent-prefill-decode-latency-bottlenecks.html">Prefill vs Decode: Two Latency Problems With Different Fixes</a></li>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

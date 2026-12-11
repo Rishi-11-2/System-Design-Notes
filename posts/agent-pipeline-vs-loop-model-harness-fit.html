@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fixed Pipeline vs Agent Loop: What Agentless Really Showed About Coding Agents — System Design Notes</title>
+  <meta name="description" content="Why fixed pipelines like Agentless once beat coding agents on SWE-bench, which loop skills models lacked, and how trajectory diagnosis, harness fit and agentic post-training close the gap.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Fixed Pipeline vs Agent Loop</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Coding agents</span>
+      <h1 class="article-header-title">Fixed Pipeline vs Agent Loop: What Agentless Really Showed About Coding Agents</h1>
+      <p class="article-subtitle">A localise-then-patch pipeline beating an agent measures model-harness fit and training, not the ceiling of agent loops.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When a fixed "localise, then patch" pipeline beats a full coding agent on SWE-bench, the result says more about <strong>training</strong> than about architecture. A loop asks the model to use tools, read feedback and decide when to stop, skills that models were barely trained on when pipelines such as <strong>Agentless</strong> were winning. Diagnose the trajectories, check model-harness fit, and fix the model with agentic post-training rather than deleting the loop. Keep the pipeline as the floor the agent must beat.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>SWE-bench:</strong> a benchmark of real GitHub issues from Python repositories; a fix counts only if the repository's hidden tests pass.</li>
+            <li><strong>Agentless:</strong> a fixed pipeline for repository bug fixing (Xia et al. 2024) that localises the fault in stages and then generates patches, with no tool-using loop.</li>
+            <li><strong>Agent loop:</strong> the model repeatedly chooses a tool call, sees its result and decides the next step until it stops.</li>
+            <li><strong>Harness:</strong> the code around the model: tools, edit format, prompts, context management and stopping rules.</li>
+            <li><strong>Trajectory:</strong> the full recorded sequence of an agent's actions and observations on one task.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A fixed pipeline with no tool loop and no interactive verification scores higher on SWE-bench than a full coding agent. It is tempting to read this as a verdict on whether agent loops are worth building at all.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>One reaction is "agents are overhyped, ship the pipeline". The opposite reaction is "the benchmark is noisy, the agent is better in real use". Both treat the result as an architecture debate. Neither asks why the model performs worse when it is given more freedom, which is the part that can actually be fixed.</p>
+
+        <h2 id="how-it-works">3. Why a pipeline can beat a loop</h2>
+        <p>This has already happened in public. Agentless ran a fixed hierarchy:</p>
+        <ol>
+          <li>Predict which files need editing.</li>
+          <li>Narrow down to the relevant classes and functions.</li>
+          <li>Pick the exact lines to change.</li>
+          <li>Generate the patch in one shot, then pick among several sampled patches using existing tests and simple voting.</li>
+        </ol>
+        <p>The first version of the paper reported 27.33% on SWE-bench Lite at about USD 0.34 per issue, the best result among open-source approaches at the time and ahead of many agent systems. The reason was not that loops are a bad idea. Training data at the time was dominated by single-shot code fixes; tool calling and multi-step feedback were barely represented.</p>
+        <p>To work in a loop, the model needs skills it never uses when it writes a patch in one go:</p>
+        <ul>
+          <li><strong>Tool fluency:</strong> valid calls, in an edit format the model actually knows.</li>
+          <li><strong>Feedback use:</strong> treating a failing test as information and trying something different, rather than resubmitting a variant of the same patch.</li>
+          <li><strong>Stopping:</strong> recognising when the task is done instead of wandering.</li>
+          <li><strong>Context discipline:</strong> not drowning in something like 3,000 lines of grep output.</li>
+        </ul>
+        <p>Errors compound with the number of decisions. A loop asks an under-trained model to make many decisions, each of which can go wrong; a fixed pipeline asks it to make only a handful, so it has less room to go astray.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Pipeline beats agent"] --> B["Read and bucket<br/>failed trajectories"]
+  B --> C["Wrong file or<br/>malformed edit"]
+  B --> D["Ignored test output<br/>or quit early"]
+  C --> E["Check model-harness fit:<br/>edit format, tools"]
+  D --> F["Agentic post-training:<br/>RL on repo environments"]
+          </div>
+          <div class="diagram-caption">The result is a diagnosis prompt, not a verdict on architecture.</div>
+        </div>
+
+        <h2 id="better-approach">4. What to do instead</h2>
+        <h3 id="trajectories">A. Read the trajectories</h3>
+        <p>Bucket the failures: wrong file, malformed edit, ignored test output, or stopped too early. Each bucket points to a different fix, and an aggregate score hides all of them.</p>
+
+        <h3 id="fit">B. Check model-harness fit</h3>
+        <p>A mismatch in edit format is enough to make a capable model look weak. It has been reported that one frontier model family lagged on popular open harnesses for months because its training had used a different, in-house edit format. Before blaming the model or the loop, check that the tools and formats match what the model has seen.</p>
+
+        <h3 id="post-training">C. Fix the model, not the loop</h3>
+        <p>The durable fix is agentic post-training: reinforcement learning on executable repository environments, across several harnesses so the model does not overfit to one. That is how the story played out. When post-training began to include agent trajectories, loop-based systems overtook fixed pipelines, and the strongest coding systems today are almost all agents.</p>
+
+        <h3 id="floor">D. Keep the pipeline as a floor</h3>
+        <p>The fixed pipeline remains useful as a baseline. If the agent cannot beat it on your tasks, its extra steps buy nothing except added latency and tokens.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A localise-then-patch pipeline such as Agentless (27.33% on SWE-bench Lite at about USD 0.34 per issue in its first version) once beat many agents because models were trained for one-shot fixes, not for tool use, feedback and stopping. The gap measures model-harness fit, not the ceiling of agents. Read and bucket failed trajectories, check the edit format and tools against the model's training, and fix the model with RL on executable repositories across harnesses. Keep the pipeline as the floor. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and the <a href="llm-powered-autonomous-agents.html">LLM agents overview</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why a pipeline can win</a></li>
+          <li><a href="#better-approach">4. What to do instead</a></li>
+          <li class="toc-sub"><a href="#trajectories">Read the trajectories</a></li>
+          <li class="toc-sub"><a href="#fit">Check model-harness fit</a></li>
+          <li class="toc-sub"><a href="#post-training">Fix the model, not the loop</a></li>
+          <li class="toc-sub"><a href="#floor">Keep the pipeline as a floor</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-front-end-fix-browser-verification.html">Verifying Front-End Fixes by Coding Agents: Real Browsers Before Vision Models</a></li>
+          <li><a href="agent-coding-language-prior-python.html">Why Coding Agents Drift Back to Python</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

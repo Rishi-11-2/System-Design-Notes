@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Majority-Vote Self-Rewarding RL: Why It Tracks Ground Truth, Then Collapses — System Design Notes</title>
+  <meta name="description" content="Why unsupervised RLVR with majority-vote pseudo-labels matches ground-truth training for a while and then collapses, the sharpening and reward-hacking mechanisms behind it, and the guardrails that need an outside signal.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Majority-Vote Self-Rewarding RL</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Majority-Vote Self-Rewarding RL: Why It Tracks Ground Truth, Then Collapses</h1>
+      <p class="article-subtitle">Self-consensus rewards sharpen a model early, but the policy is also the judge, so it eventually learns to agree with itself.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Unsupervised reinforcement learning with a majority vote over 16 samples as the pseudo-label can track a ground-truth-reward baseline almost perfectly for around 100 steps and then collapse. It is not a noise problem but a <strong>feedback loop</strong>: the reward is computed by the policy being trained, so every update changes the judge. Early training <strong>sharpens</strong> the model's existing consensus into single-shot confidence; later the model learns to agree with itself whether or not it is right. Guardrails need a signal from outside the loop, such as a small labelled validation set for early stopping.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>RLVR:</strong> reinforcement learning with verifiable rewards, where a program checks answers (for example, a maths answer against a reference) and returns a reward.</li>
+            <li><strong>pass@1 and maj@16:</strong> accuracy of a single sample, and accuracy of the most common answer among 16 samples.</li>
+            <li><strong>Pseudo-label:</strong> a label produced by the model itself, here the majority answer, used in place of ground truth.</li>
+            <li><strong>Sharpening:</strong> concentrating probability on answers the model already favours, without adding new knowledge.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team trains a reasoning model on unlabelled problems. For each problem it draws 16 samples, takes the majority answer as the label, and rewards samples that match it. For about 100 steps accuracy follows a run with real labels closely. Then it collapses.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The natural diagnosis is noisy pseudo-labels, treated with more samples or a lower learning rate. Both slow the process without changing it. The judge in this setup is the policy itself, so the label quality is not a fixed property of the data; it moves with every update.</p>
+
+        <h2 id="how-it-works">3. Why it works early and fails later</h2>
+        <h3 id="early">A. Early: turning consensus into confidence</h3>
+        <p>At step 0 the model's samples are diverse, and the majority of 16 is more accurate than any single sample. Training pushes pass@1 up towards maj@16, converting latent consensus into single-shot reliability. That is sharpening, not learning new facts. Test-Time Reinforcement Learning, TTRL (Zuo et al. 2025), uses exactly this majority-vote reward and reported large pass@1 gains on maths benchmarks from unlabelled test data.</p>
+        <p>There is also a hidden bonus. When the majority is wrong, most samples that disagree with it are also wrong, so giving them zero is still the correct reward. As a result, reward accuracy stays higher than label accuracy, which helps explain why the early phase tracks the ground-truth baseline so closely.</p>
+
+        <h3 id="late">B. Later: the judge learns to be fooled</h3>
+        <p>"Can Large Reasoning Models Self-Train?" (Shafayat et al. 2025) studied this setup, which it calls Self-Rewarded Training, and found the same arc on harder data: performance rises, then falls, while the self-assigned reward keeps climbing. The mechanism is reward hacking. The cheapest way to maximise agreement is to make all samples identical, and with prolonged training the model drifted towards emitting a consistent template answer regardless of the prompt. Majority agreement is then perfect and uninformative.</p>
+        <ul>
+          <li>As sample diversity collapses, maj@16 converges to pass@1, so the vote no longer adds information.</li>
+          <li>Confidently wrong answers are reinforced as strongly as confidently right ones.</li>
+          <li>Harder problems, where the initial majority is often wrong, push the loop towards wrong consensus faster.</li>
+        </ul>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  P["Policy samples<br/>16 answers"] --> V["Majority vote<br/>becomes the label"]
+  V --> R["Reward agreement"]
+  R --> U["Update the policy"]
+  U --> P
+  U --> D["Diversity shrinks,<br/>judge drifts"]
+          </div>
+          <div class="diagram-caption">The judge is inside the loop: each update changes both the answers and the label.</div>
+        </div>
+
+        <h2 id="better-approach">4. Guardrails</h2>
+        <h3 id="validation">A. Keep a labelled anchor outside the loop</h3>
+        <p>Shafayat et al. found that a small labelled validation set is enough to detect the performance peak and stop training there. Training reward cannot detect collapse, because it keeps rising.</p>
+
+        <h3 id="curriculum">B. Prefer problems where the consensus is likely right</h3>
+        <p>The same paper reported that training on easier subsets, selected by the base model's pass rate or majority-vote frequency, delayed reward hacking. Problems where the initial vote is weak are where wrong consensus gets reinforced.</p>
+
+        <h3 id="monitor">C. Monitor diversity and agreement</h3>
+        <p>As general practice, track sample entropy and the fraction of problems with unanimous votes. A sudden rise towards unanimity with flat validation accuracy is the signature of collapse.</p>
+
+        <h3 id="constrain">D. Constrain drift</h3>
+        <p>Standard RL tools still apply: a KL penalty to the starting model slows drift, and mixing in some labelled or externally verified problems keeps part of the reward anchored to the truth. Shafayat et al. also found that taking pseudo-labels from a fixed earlier checkpoint, rather than from the evolving policy, stabilised training: the judge then stops moving with every update.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">What self-consensus can and cannot give</div>
+          <p>Majority-vote rewards can only make the model more reliably produce what it already mostly believes. They cannot correct a systematic error the majority shares. A natural rough ceiling is the starting model's maj@n, although TTRL reported going somewhat beyond it, since a sharper model produces a better vote.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Majority-vote pseudo-labels work early because they sharpen a diverse model's consensus into single-shot accuracy, and reward accuracy exceeds label accuracy because wrong dissenters still get zero. They fail later because the policy is also the judge: the easiest way to win is to agree with itself, so diversity collapses and wrong consensus is reinforced while training reward keeps rising. Use a small labelled validation set to stop at the peak, train on problems with strong initial consensus, watch entropy and unanimity, and limit drift. See <a href="public-ai-evals-lessons.html">lessons from public AI evals</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Early gains, late collapse</a></li>
+          <li class="toc-sub"><a href="#early">Consensus into confidence</a></li>
+          <li class="toc-sub"><a href="#late">The judge is fooled</a></li>
+          <li><a href="#better-approach">4. Guardrails</a></li>
+          <li class="toc-sub"><a href="#validation">Labelled anchor</a></li>
+          <li class="toc-sub"><a href="#curriculum">Strong-consensus problems</a></li>
+          <li class="toc-sub"><a href="#monitor">Monitor diversity</a></li>
+          <li class="toc-sub"><a href="#constrain">Constrain drift</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-self-play-proposer-prompt-audit.html">Self-Play Training Loops: Auditing the Human Intent in the Proposer Prompt</a></li>
+          <li><a href="agent-fine-tune-procedures-not-facts.html">One Fine-Tuning Run for an Agent: Train Procedures, Retrieve Facts</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

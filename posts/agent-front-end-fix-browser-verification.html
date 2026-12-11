@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verifying Front-End Fixes by Coding Agents: Real Browsers Before Vision Models — System Design Notes</title>
+  <meta name="description" content="Why passing unit tests do not prove a coding agent fixed a UI bug, how fail-to-pass Playwright reproductions verify behaviour, and when screenshot checks by a vision model are needed.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Verifying Front-End Fixes by Coding Agen</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Coding agents</span>
+      <h1 class="article-header-title">Verifying Front-End Fixes by Coding Agents: Real Browsers Before Vision Models</h1>
+      <p class="article-subtitle">Unit tests check the code, not the screen; agents should prove UI fixes with fail-to-pass browser scripts and add pixels only for visual bugs.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A coding agent can fix a front-end bug, pass every unit test, and leave the UI visibly broken, because its verifier cannot see what the user sees. Unit tests run against a simulated DOM with no real layout, CSS or click handling. The fix is to verify in a <strong>real browser</strong>: a scripted <strong>fail-to-pass</strong> reproduction written before the fix, plus screenshot-based visual checks only for bugs that are actually visual. A multimodal model is needed somewhere in the loop for layout bugs, but not necessarily as the main coding model.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Simulated DOM:</strong> libraries such as jsdom that implement the browser's document model in Node.js for fast tests. They do not compute layout, so element sizes and positions are not real.</li>
+            <li><strong>Playwright:</strong> a browser automation library that drives real Chromium, Firefox or WebKit. Its actions check that an element is visible, stable and actually receives the click before acting.</li>
+            <li><strong>Accessibility tree:</strong> the browser's structured view of the page (roles, names, states) used by screen readers. Agents can read it as text instead of pixels.</li>
+            <li><strong>Fail-to-pass reproduction:</strong> a test that fails on the buggy code and passes after the fix, which proves the fix addresses the reported behaviour.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A coding agent fixes a front-end bug. Every unit test passes. The UI is still visibly broken. Two things need deciding: how the agent should verify its own fix, and whether that requires a multimodal model.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The reflex is "give it a vision model and let it look at a screenshot". That is vague, and often the wrong first move. Screenshots are slow and judged non-deterministically, and many front-end bugs are about behaviour rather than appearance. Reaching for pixels first skips the cheaper, more reliable checks.</p>
+
+        <h2 id="how-it-works">3. Why unit tests miss what the user sees</h2>
+        <p>Component unit tests usually run in a simulated DOM. They check logic and structure: the element exists, the handler was called, the state changed. They do not render CSS, compute layout, apply stacking order (<code>z-index</code>) or dispatch real pointer events. So a test can confirm a button is in the DOM while, on screen, a modal covers it and no user can reach it.</p>
+        <p>The tests confirm that the right elements exist with the right content. Whether a person can see and use them is never checked.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Bug report"] --> B["Write browser repro<br/>it must fail"]
+  B --> C["Agent edits code"]
+  C --> D["Repro passes in<br/>a real browser"]
+  D --> E{"Visual bug?"}
+  E -- "yes" --> F["Screenshot judged by<br/>vision model or GUI agent"]
+  E -- "no" --> G["Done; repro kept<br/>as regression test"]
+          </div>
+          <div class="diagram-caption">Deterministic browser checks first; pixels only where the bug class needs them.</div>
+        </div>
+
+        <h2 id="better-approach">4. Closing the loop in a real browser</h2>
+        <h3 id="scripted">A. Scripted browser checks (deterministic)</h3>
+        <p>Before touching any code, the agent writes a browser script that reproduces the bug. The script must fail first and pass after the fix. Assertions should describe what the user sees, for example "submitting an empty name shows a visible error", not merely "the error element is present in the DOM".</p>
+<pre><code class="language-python">page.goto("http://localhost:3000/signup")
+page.get_by_role("button", name="Submit").click()   # fails if covered by a modal
+expect(page.get_by_text("Name is required")).to_be_visible()</code></pre>
+        <p>Because Playwright checks that the target actually receives the click, a button hidden behind an overlay makes the click fail rather than pass silently. Afterwards, the script is kept in the suite to stop the bug returning.</p>
+
+        <h3 id="visual">B. Visual checks (perceptual)</h3>
+        <p>Take a screenshot of the rendered page and have a vision model or GUI agent judge it. Pixels reveal problems that DOM assertions cannot: overlapping elements, clipped text, collapsed layouts. The costs: it is slower, non-deterministic, and the judge can confidently report "looks fine" when it is not.</p>
+
+        <h3 id="multimodal">C. Do you need a multimodal model?</h3>
+        <p>It depends on the bug class:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Bug class</th><th>Examples</th><th>What is enough</th></tr></thead>
+            <tbody>
+              <tr><td>Behaviour</td><td>Validation, state, routing</td><td>Text-only model plus browser scripts and the accessibility tree</td></tr>
+              <tr><td>Visual</td><td>Layout, styling, overlap</td><td>Pixels somewhere in the loop</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>"Somewhere in the loop" does not have to mean the main coding model. A text-only model was reportedly at the top of a front-end design leaderboard recently. A common pattern is a text-only model driving the edit loop, with a vision model or GUI agent acting as the verification oracle.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Unit tests verify the code, not the screen: a simulated DOM has no layout, CSS stacking or real clicks. Make the agent reproduce the bug in a real browser first, with a script that fails before the fix and passes after, asserting what the user sees and kept as a regression test. Add screenshot checks judged by a vision model or GUI agent only for genuinely visual bugs, accepting that they are slower and less reliable. The coding model itself can stay text-only. See the <a href="ai-engineering-concepts-production.html">production AI engineering concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why unit tests miss it</a></li>
+          <li><a href="#better-approach">4. Verify in a real browser</a></li>
+          <li class="toc-sub"><a href="#scripted">Scripted browser checks</a></li>
+          <li class="toc-sub"><a href="#visual">Visual checks</a></li>
+          <li class="toc-sub"><a href="#multimodal">Do you need a multimodal model?</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-pipeline-vs-loop-model-harness-fit.html">Fixed Pipeline vs Agent Loop: What Agentless Really Showed About Coding Agents</a></li>
+          <li><a href="agent-coding-language-prior-python.html">Why Coding Agents Drift Back to Python</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

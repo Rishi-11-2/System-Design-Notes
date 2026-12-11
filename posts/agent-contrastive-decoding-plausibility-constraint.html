@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Contrastive Decoding: Why It Needs a Plausibility Constraint — System Design Notes</title>
+  <meta name="description" content="How expert-minus-amateur contrastive decoding works, why a raw difference score favours tail tokens when both models agree, and how the adaptive plausibility constraint, contrast strength and amateur choice keep it safe.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Contrastive Decoding</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Decoding and reliability</span>
+      <h1 class="article-header-title">Contrastive Decoding: Why It Needs a Plausibility Constraint</h1>
+      <p class="article-subtitle">Subtracting a small model's scores cancels the right token when both models agree; the plausibility mask stops the method decoding tail noise.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p><strong>Contrastive decoding</strong> (Li et al. 2023) picks tokens that a large "expert" model likes much more than a small "amateur" model does, on the assumption that whatever the amateur likes reflects its failure modes. That assumption breaks whenever the amateur is right. When both models agree on the obvious next token, the contrast cancels it out, and a raw difference score can then favour rare tail tokens where the gap happens to be large. The <strong>adaptive plausibility constraint</strong>, which only lets tokens the expert already finds likely compete, is what keeps the method from decoding noise.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Expert and amateur:</strong> two language models sharing a tokeniser, for example OPT-13B as expert and OPT-125M as amateur in the original paper.</li>
+            <li><strong>Log-probability:</strong> the logarithm of the probability a model assigns to a token. Differences of log-probabilities are logs of probability ratios.</li>
+            <li><strong>Tail tokens:</strong> the many tokens with tiny probability under the model, individually unlikely and usually wrong.</li>
+            <li><strong>Plausibility mask (head set):</strong> the subset of tokens whose expert probability is at least a fixed fraction of the expert's top token.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>Contrastive decoding is attractive because it improves a large model's output at inference time with no training, using a small model as a guide to what to avoid. Implemented naively, as "subtract the small model's scores from the large model's", it produces strange tokens exactly where the text should be easiest: common words, names and formatting where both models are confident and correct.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The naive implementation scores every vocabulary token by the difference in log-probabilities and takes the maximum. It treats the amateur as always wrong. But a small model is right about most tokens; it is the rarer, harder tokens where it fails. Wherever the two agree, the useful signal is subtracted away and what remains is the gap between two small numbers.</p>
+
+        <h2 id="how-it-works">3. How contrastive decoding works</h2>
+        <p>The original paper, "Contrastive Decoding: Open-ended Text Generation as Optimization" (Li et al., ACL 2023), argues that the failures of language models, such as repetition, incoherence and generic text, are even more pronounced in small models. So the ratio between expert and amateur probabilities highlights what the large model knows beyond the small one. The score for a token $x$ is</p>
+        <p>$$\text{CD}(x) = \log p_{\text{EXP}}(x \mid x_{&lt;t}) - \log p_{\text{AMA}}(x \mid x_{&lt;t})$$</p>
+        <p>but only over a head set of plausible tokens:</p>
+        <p>$$V_{\text{head}} = \{\, x : p_{\text{EXP}}(x) \ge \alpha \max_{w} p_{\text{EXP}}(w) \,\}$$</p>
+        <p>with $\alpha = 0.1$ throughout the paper. Every token outside the head set is excluded.</p>
+
+        <h3 id="why-mask">Why the mask is essential</h3>
+        <p>Consider an illustrative step where the correct token is obvious:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Token</th><th>Expert p</th><th>Amateur p</th><th>Raw CD score</th></tr></thead>
+            <tbody>
+              <tr><td>Correct, obvious token</td><td>0.90</td><td>0.85</td><td>log(0.90 / 0.85) ≈ 0.06</td></tr>
+              <tr><td>Rare tail token</td><td>0.001</td><td>0.00001</td><td>log(100) ≈ 4.6</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Without the mask the tail token wins by a wide margin, because the agreement on the right answer cancelled its score. With $\alpha = 0.1$, the head set only contains tokens with expert probability of at least 0.09, so the tail token is never considered and the obvious token is chosen. When the expert is confident, the constraint effectively collapses the decision to the expert's choice; the contrast only operates where the expert is genuinely uncertain.</p>
+
+        <h3 id="variants">Later variants</h3>
+        <p>"Contrastive Decoding Improves Reasoning in Large Language Models" (O'Brien and Lewis 2023) reformulated the method in logit space with a strength parameter $\beta$, roughly $(1+\beta)\,s_{\text{EXP}} - \beta\,s_{\text{AMA}}$, keeping the same kind of plausibility mask. This keeps the expert as the base distribution and the amateur as a correction, and the authors reported gains on reasoning benchmarks. DoLa (Chuang et al. 2023) applies the same idea inside one model, contrasting its final layer with an earlier layer.</p>
+
+        <h2 id="better-approach">4. Using it safely</h2>
+        <h3 id="keep-mask">A. Never drop the plausibility constraint</h3>
+        <p>The mask is not a tuning detail; it is what makes the method valid. Keep $\alpha$ near the published 0.1 and check outputs on easy, high-confidence text, where an unmasked version fails first.</p>
+
+        <h3 id="tune-strength">B. Keep the contrast weak by default</h3>
+        <p>In the $\beta$ formulation, small values leave the expert in charge and nudge it away from amateur-like errors; large values approach the raw difference and its noise. Treat $\beta$ as a hyperparameter to validate, not a constant.</p>
+
+        <h3 id="choose-amateur">C. Choose the amateur deliberately</h3>
+        <p>The amateur must share the expert's tokeniser and should fail in the ways you want to suppress. An amateur that is too close to the expert cancels real knowledge; one that is too weak contributes little beyond noise.</p>
+
+        <h3 id="evaluate">D. Evaluate where the amateur is right</h3>
+        <p>Include tasks that a small model already handles well, such as simple facts and structured output, alongside the hard ones. A gain on hard reasoning can hide a regression on easy tokens.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Cost</div>
+          <p>Every step runs two models, so latency and memory rise. The amateur is small, but you also need access to full token distributions, which hosted APIs often do not expose.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Contrastive decoding rewards tokens the expert prefers much more than the amateur does, on the premise that the amateur's preferences mark failure modes. Where both models agree, the contrast cancels the correct token, and an unconstrained difference then favours tail tokens with large but meaningless ratios. The adaptive plausibility constraint (a head set at 10% of the expert's top probability in the original paper) prevents this; keep it, keep the contrast strength modest, choose the amateur carefully and test on easy text as well as hard. See <a href="ai-engineering-concepts-models-retrieval.html">AI engineering concepts: models and retrieval</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. How it works</a></li>
+          <li class="toc-sub"><a href="#why-mask">Why the mask is essential</a></li>
+          <li class="toc-sub"><a href="#variants">Later variants</a></li>
+          <li><a href="#better-approach">4. Using it safely</a></li>
+          <li class="toc-sub"><a href="#keep-mask">Keep the constraint</a></li>
+          <li class="toc-sub"><a href="#tune-strength">Keep the contrast weak</a></li>
+          <li class="toc-sub"><a href="#choose-amateur">Choose the amateur</a></li>
+          <li class="toc-sub"><a href="#evaluate">Evaluate easy cases</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-context-aware-decoding-retriever-risk.html">Context-Aware Decoding: Faithful to the Document, Only as Safe as the Retriever</a></li>
+          <li><a href="agent-feedback-context-aware-triage.html">Context-Aware Feedback Agents: Change the Advice, Never the Verdict</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

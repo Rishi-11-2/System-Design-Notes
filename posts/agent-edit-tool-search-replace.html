@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Coding Agent File Edits: Why Bash and Unified Diffs Fail, and Search/Replace Works — System Design Notes</title>
+  <meta name="description" content="Why coding agents botch edits through bash, sed and unified diffs, and how a content-anchored search/replace tool with unique-match checks and a training-aligned format makes edits reliable.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Coding Agent File Edits</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Tools and skills</span>
+      <h1 class="article-header-title">Coding Agent File Edits: Why Bash and Unified Diffs Fail, and Search/Replace Works</h1>
+      <p class="article-subtitle">Bash gives a coding agent capability, not reliability; a content-anchored search/replace tool fixes escaping and line-number drift.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A coding agent with only <code>bash</code> can do anything, but that gives it <strong>capability, not reliability</strong>. File edits break for three reasons: a new choice of method on every edit, shell escaping, and line numbers that drift after earlier edits. Keep bash for exploring and running tests, and add a dedicated <strong>search/replace</strong> edit tool that anchors on exact text instead of line numbers and refuses non-unique matches. Prefer the edit format the model was trained on.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Unified diff:</strong> the standard patch format, with hunk headers such as <code>@@ -12,7 +12,8 @@</code> giving line numbers and counts, followed by context, removed and added lines.</li>
+            <li><strong>Agent-Computer Interface (ACI):</strong> the set of commands and feedback an agent uses to act on a computer. The term comes from SWE-agent (Yang et al. 2024), which showed that interface design alone changes coding-agent success rates.</li>
+            <li><strong>Search/replace edit:</strong> an edit expressed as file path, exact old text and new text. Tools such as Aider's SEARCH/REPLACE blocks use this style.</li>
+            <li><strong>Shell escaping:</strong> adding backslashes and quotes so the shell and tools like <code>sed</code> read special characters literally.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A coding agent has exactly one tool, bash. It can grep, run <code>sed</code>, apply patches and run pytest. Yet it keeps botching file edits: patches fail to apply, <code>sed</code> commands silently do nothing, and files occasionally end up corrupted.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual responses are to switch to a stronger model or to add more <code>sed</code> examples to the prompt. Both blame the model for a broken interface. A stronger model makes the same mistakes less often, but the interface still invites them on every edit.</p>
+
+        <h2 id="how-it-works">3. Three ways bash edits fail</h2>
+        <h3 id="decision-tax">A. The decision tax</h3>
+        <p>On every edit the agent has to choose again: <code>sed</code>, a one-off Python script, or <code>patch</code>? Each option has its own failure modes, so more options mean more ways to fail, and deliberating between them spends reasoning tokens on every single edit.</p>
+
+        <h3 id="escaping">B. Escaping errors</h3>
+        <p>Replacing a line full of quotes, regular expressions or backslashes with <code>sed</code> means the model must count every backslash exactly, through two layers of interpretation (the shell, then the regex engine). When it miscounts, <code>sed</code> often matches nothing and exits successfully, so the failure is silent. Or it matches the wrong thing and corrupts the file.</p>
+
+        <h3 id="drift">C. Line-number drift</h3>
+        <p>Unified diffs need exact line numbers and hunk headers. Models count lines unreliably, and any earlier edit in the same file moves everything below it. When a hunk fails to apply, the agent tries again, and each failed attempt adds to the context.</p>
+
+        <h2 id="better-approach">4. Design the interface, not just the prompt</h2>
+        <h3 id="edit-tool">A. One dedicated edit tool</h3>
+        <p>Keep bash for exploring the repository and running tests. Add a structured edit tool, plus a separate tool for creating new files:</p>
+<pre><code class="language-json">{"tool": "str_replace",
+ "path": "app/config.py",
+ "old_text": "retries = 3\ntimeout = 10",
+ "new_text": "retries = 5\ntimeout = 10"}</code></pre>
+        <p>Why it works:</p>
+        <ul>
+          <li><strong>Position-independent:</strong> the edit is located by its text, so changes elsewhere in the file do not break it.</li>
+          <li><strong>No escaping layer:</strong> old and new text arrive as structured string arguments, never through a shell command line.</li>
+          <li><strong>Useful errors:</strong> a reply such as "0 matches" or "3 matches" points directly at the problem, unlike an opaque hunk failure.</li>
+        </ul>
+
+        <h3 id="uniqueness">B. Enforce unique matches</h3>
+        <p>The weakness of search/replace is ambiguity. If <code>retries = 3</code> appears three times in a file, the tool cannot know which one is meant. The tool must reject non-unique matches, and the agent then adds surrounding lines until the match is unique. The extra context is cheap compared with the cost of an edit landing in the wrong place.</p>
+
+        <h3 id="training-fit">C. Match the format to training</h3>
+        <p>Whichever format the model saw most during training will usually work best. Models are reported to drop noticeably in harnesses whose edit format differs from what they saw in training, which is one reason model builders now train across several harnesses. When choosing an interface, check which format the model's provider recommends.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Keep bash, but narrow its job</div>
+          <p>The point is not to remove bash. Searching, reading and running tests are exactly what it is good at. The problem is using it for the one operation that must be precise every time.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Bash makes a coding agent capable but not reliable at editing: it forces a new method choice per edit, demands exact escaping, and relies on line numbers that drift. Treat the agent-computer interface as a design problem. Keep bash for exploration and tests, and give edits a content-anchored search/replace tool that rejects zero or multiple matches with clear errors, plus a write-file tool for new files. Use the edit format the model was trained on. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and the <a href="uber-mcp-gateway-management-platform.html">MCP gateway note</a> for tool design at scale.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Three ways bash edits fail</a></li>
+          <li class="toc-sub"><a href="#decision-tax">The decision tax</a></li>
+          <li class="toc-sub"><a href="#escaping">Escaping errors</a></li>
+          <li class="toc-sub"><a href="#drift">Line-number drift</a></li>
+          <li><a href="#better-approach">4. Design the interface</a></li>
+          <li class="toc-sub"><a href="#edit-tool">One dedicated edit tool</a></li>
+          <li class="toc-sub"><a href="#uniqueness">Enforce unique matches</a></li>
+          <li class="toc-sub"><a href="#training-fit">Match the format to training</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-skills-from-experience-not-intent.html">Agent Skills Should Come From Experience, Not Task Descriptions</a></li>
+          <li><a href="agent-skill-triggering-as-routing.html">Debugging Agent Skill Triggers as a Routing Problem</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

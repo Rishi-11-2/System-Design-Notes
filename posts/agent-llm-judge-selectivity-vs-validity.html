@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Closed-Loop AI Review: Selectivity Is Not Validity — System Design Notes</title>
+  <meta name="description" content="Why a closed loop of AI writers and AI reviewers can be selective without being valid: correlated errors, self-preference and Goodhart&#x27;s law, and the human agreement, planted-flaw, execution and independence checks that fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Closed-Loop AI Review</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Evaluation and benchmarks</span>
+      <h1 class="article-header-title">Closed-Loop AI Review: Selectivity Is Not Validity</h1>
+      <p class="article-subtitle">When agents write and agents review, a low acceptance rate proves a high bar, not a correct one; calibrate the judge against humans and planted flaws.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>In a closed loop where agents write papers and agents review them, an acceptance rate under 20% says the bar is high, not that it is in the right place. A reviewer flipping a weighted coin is just as selective. Writer and reviewer models share pretraining and blind spots, LLM judges favour text that resembles their own, and writers iterating against the reviewer turn its score into a target. Trust an AI judge only after measuring its <strong>agreement with human experts</strong>, its <strong>recall on planted flaws</strong>, whether its claims survive <strong>re-execution</strong>, and its <strong>independence</strong> from the writer.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>LLM-as-judge:</strong> using a language model to score or accept outputs, here research papers.</li>
+            <li><strong>Selectivity vs validity:</strong> selectivity is how much gets rejected; validity is whether the accepted items are actually the good ones.</li>
+            <li><strong>Self-preference bias:</strong> LLM evaluators rating their own, or similar, generations higher than others of equal quality (Panickssery et al. 2024).</li>
+            <li><strong>Cohen's kappa (κ):</strong> agreement between two raters corrected for the agreement expected by chance; 0 means chance level, 1 means perfect.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A fully automated research loop has agents writing papers and agents reviewing them. Only 48 of 247 papers make it through, under 20%, which is as selective as a top conference. Does that prove the accepted papers are good?</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"A low acceptance rate means high standards, so what gets through is high quality" confuses selectivity with validity. An acceptance rate measures the threshold, not the judge. A reviewer flipping a coin weighted to 20% heads has the same acceptance rate and no judgement at all.</p>
+
+        <h2 id="how-it-works">3. What breaks in a closed loop</h2>
+        <h3 id="correlated">A. Correlated judge error</h3>
+        <p>Writer and reviewer share pretraining data and priors, often the same model family, so their blind spots overlap. An error the writer cannot see, the reviewer probably cannot see either. Three AI reviewers therefore do not amount to three independent votes; in effect they cast the same opinion three times.</p>
+
+        <h3 id="self-preference">B. Self-preference bias</h3>
+        <p>LLM judges tend to prefer text that looks like their own output. The loop then rewards papers that sound strong, with fluent prose and dense, novel-sounding terminology, over papers that are strong.</p>
+
+        <h3 id="goodhart">C. Goodhart's law</h3>
+        <p>Once writers iterate against the reviewer, its score becomes the target, and optimisation pressure finds the reviewer's soft spots rather than the truth. There is evidence of this gap between looking good and being good: in "The Ideation-Execution Gap" (Si, Hashimoto and Yang 2025), LLM-generated research ideas scored higher than human ideas before execution, then lost significantly more score once experts actually carried them out, with the ranking reversing on many metrics.</p>
+        <p>A bouncer who turns away 80% of the queue makes a club look exclusive. If the bouncer is the writer's twin, he is just admitting people dressed like him.</p>
+
+        <h3 id="real-venue">A real-world reference point</h3>
+        <p>Agents4Science 2025, a conference requiring AI first authors, used three LLM reviewers per complete submission. It received 315 submissions (253 complete) and accepted 48, but it was not a closed loop: a human expert also assessed the 79 top-scoring papers, and the programme committee decided using both the LLM and human reviews.</p>
+
+        <h2 id="better-approach">4. Anchors to require before trusting acceptances</h2>
+        <h3 id="calibration">A. A human calibration set</h3>
+        <p>Have domain experts score a held-out batch and measure judge-human agreement on accept/reject decisions. Agreement matters, not acceptance rate. With observed agreement p<sub>o</sub> and chance agreement p<sub>e</sub>:</p>
+        <p>$$\kappa = \frac{p_o - p_e}{1 - p_e}$$</p>
+        <p>Kappa is needed because raw agreement is inflated when most papers are rejected: two raters who reject almost everything agree often by chance alone.</p>
+
+        <h3 id="planted">B. Planted-flaw recall</h3>
+        <p>Seed papers with known defects: leaked test data, a wrong number, an unsupported claim. A judge that overlooks defects you deliberately inserted is surely overlooking real ones too.</p>
+
+        <h3 id="execution">C. Execution grounding</h3>
+        <p>Re-run the code and recompute the reported numbers. Polished writing may persuade a judge, but numbers that fail to reproduce settle the matter.</p>
+
+        <h3 id="independence">D. Judge independence</h3>
+        <p>Use a reviewer from a different model family than the writer, and keep a human for the final decision.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Check</th><th>Failure it detects</th></tr></thead>
+            <tbody>
+              <tr><td>Human agreement (κ)</td><td>Judge accepts the wrong papers</td></tr>
+              <tr><td>Planted-flaw recall</td><td>Judge blind to specific defects</td></tr>
+              <tr><td>Re-execution</td><td>Claims that do not reproduce</td></tr>
+              <tr><td>Different model family</td><td>Shared blind spots and self-preference</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Calibration decays</div>
+          <p>Agreement measured once does not last if writers keep optimising against the judge. Re-check it periodically with fresh human-labelled batches and new planted flaws.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A low acceptance rate shows the bar is high, not that it is in the right place. In a closed loop, writer and reviewer share blind spots, judges prefer text like their own, and writers optimise against the score, so selectivity says nothing about validity. Executed LLM research ideas have already been shown to lose the edge they had on paper. Trust an AI judge only after measuring its agreement with experts using Cohen's kappa, its recall on planted flaws, the reproducibility of accepted results, and with a reviewer from a different model family plus a human final decision. See the <a href="public-ai-evals-lessons.html">AI evals lessons note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. What breaks in a closed loop</a></li>
+          <li class="toc-sub"><a href="#correlated">Correlated judge error</a></li>
+          <li class="toc-sub"><a href="#self-preference">Self-preference bias</a></li>
+          <li class="toc-sub"><a href="#goodhart">Goodhart's law</a></li>
+          <li class="toc-sub"><a href="#real-venue">A real-world reference</a></li>
+          <li><a href="#better-approach">4. Anchors for trust</a></li>
+          <li class="toc-sub"><a href="#calibration">Human calibration set</a></li>
+          <li class="toc-sub"><a href="#planted">Planted-flaw recall</a></li>
+          <li class="toc-sub"><a href="#execution">Execution grounding</a></li>
+          <li class="toc-sub"><a href="#independence">Judge independence</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-research-replication-vs-greenfield.html">Research Agents: Why Replication Success Doesn't Predict Greenfield Studies</a></li>
+          <li><a href="agent-stateful-eval-codebase-entropy.html">Stateful Evaluation for Coding Agents: Measuring Codebase Entropy Over Many Tasks</a></li>
+          <li><a href="public-ai-evals-lessons.html">Lessons from 12 Agent Evals</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

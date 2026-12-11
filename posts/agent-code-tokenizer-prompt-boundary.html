@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Code Tokenizers and the Prompt Boundary Problem — System Design Notes</title>
+  <meta name="description" content="Why a more aggressive code tokenizer can improve held-out loss but degrade IDE autocomplete, and the checks to run first: bits per byte, cursor-position evals, stop behaviour, round-trips and token healing cost.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Code Tokenizers and the Prompt Boundary </span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Code Tokenizers and the Prompt Boundary Problem</h1>
+      <p class="article-subtitle">Merging tokens across whitespace shortens sequences and lowers loss on full files, yet can hurt autocomplete, which runs on half-typed code at the cursor.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A code tokenizer retrained to merge freely across whitespace can make sequences about 40% shorter and improve held-out loss, yet make IDE autocomplete worse. Held-out loss is measured on <strong>complete files</strong>; autocomplete runs on <strong>half-typed code</strong>, where the cursor increasingly falls inside long tokens. Judge the tokenizer on cursor-position completion and <strong>bits per byte</strong>, not on per-token loss from finished files.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>BPE merges:</strong> byte-pair encoding builds a vocabulary by repeatedly merging frequent adjacent pieces; allowing merges across whitespace lets whole phrases become single tokens.</li>
+            <li><strong>Prompt boundary problem:</strong> when a prompt ends partway through what would normally be one token, the model must continue from a token split it rarely saw in training.</li>
+            <li><strong>Token healing:</strong> backing off the last prompt token and constraining the next generated token to start with the characters that were removed, popularised by the Guidance library.</li>
+            <li><strong>Bits per byte (BPB):</strong> the model's loss normalised by the number of raw bytes of text, so it can be compared across tokenizers.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A teammate retrains the code tokenizer so merges can span whitespace. Sequences become roughly 40% shorter and held-out loss improves. It looks like a clear win, yet there are good reasons IDE autocomplete may get worse once it ships, and several things to check before approving it.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The obvious reading is that shorter sequences plus lower loss mean a better model, so ship it. That misses the problem entirely. Held-out loss is computed on complete files, while autocomplete runs on code cut off at the cursor. These are two different distributions, and aggressive merging widens the gap between them.</p>
+
+        <h2 id="how-it-works">3. Why compression hurts at the cursor</h2>
+        <h3 id="mid-token">A. The cursor lands inside tokens</h3>
+        <p>With free merges, <code>import numpy as np</code> can become a single token. A user types <code>import num</code> and pauses. The prompt now ends in pieces like <code>import</code> + <code>num</code>, a split the model almost never saw in training because the tokenizer always merged the full phrase. The model is asked to continue from a state that does not exist in its training data. This is the prompt boundary problem, and it scales with compression: the longer the tokens, the more cursor positions fall mid-token.</p>
+        <h3 id="stop-points">B. Clean stop points disappear</h3>
+        <p>Single-line completion stops at a newline. If newline, indentation and the start of the next statement fuse into one token, the model cannot emit a clean end of line. Completions overshoot into the next line or get truncated mid-token.</p>
+
+        <h3 id="whitespace">C. Whitespace carries meaning in Python</h3>
+        <p>When indentation is fused with code, the model commits to scope and content in one step. A single wrong token puts code in the wrong block.</p>
+
+        <h3 id="metric">D. Per-token loss is not comparable</h3>
+        <p>Loss per token depends on what a token is. A tokenizer with longer tokens has fewer, harder predictions, so its per-token numbers cannot be compared directly with the old one. Normalising by bytes fixes this. If $N$ tokens cover $B$ bytes of text:</p>
+        <p>$$\text{BPB} = \frac{1}{B \ln 2} \sum_{i=1}^{N} -\ln p(t_i \mid t_{\lt i})$$</p>
+        <p>Both tokenizers see the same bytes, so BPB measures the model rather than the vocabulary.</p>
+
+        <h2 id="better-approach">4. What to check before approving</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Check</th><th>How</th></tr></thead>
+            <tbody>
+              <tr><td>Bits per byte</td><td>Compare old and new tokenizers on loss normalised by bytes, not per token.</td></tr>
+              <tr><td>Cursor-position eval</td><td>Cut real files at random character offsets (mid-identifier, mid-line, just after indentation). Score completions with exact match and edit similarity, old versus new.</td></tr>
+              <tr><td>Stop behaviour</td><td>Measure the percentage of single-line completions that end cleanly at the line boundary.</td></tr>
+              <tr><td>Round-trip fidelity</td><td>Confirm <code>decode(encode(x)) == x</code> for tabs, mixed indentation and trailing whitespace.</td></tr>
+              <tr><td>Mitigation cost</td><td>Price in token healing if it is needed to patch the mid-token problem.</td></tr>
+            </tbody>
+          </table>
+        </div>
+<pre><code class="language-python">for f in sample_files:
+    cut = random_char_offset(f, kinds=["mid_identifier", "mid_line", "after_indent"])
+    prefix, truth = f[:cut], rest_of_line(f, cut)
+    for tok in [old_tok, new_tok]:
+        pred = complete(model_for(tok), prefix, stop="\n")
+        log(tok, exact=pred == truth, edit_sim=similarity(pred, truth))</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Token healing is not free</div>
+          <p>Token healing can patch the mid-token problem: drop the last prompt token and constrain the next one to begin with the characters the user typed. But it adds decoding complexity and latency on every keystroke, which matters for an interactive feature. Count that cost as part of the tokenizer change.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>The gains were measured on whole files; the product runs on partial ones. Merging across whitespace pushes more cursor positions inside tokens, erases clean newline stop points and fuses Python indentation with content. Before approving, compare bits per byte rather than per-token loss, run a cursor-position completion eval with exact match and edit similarity, measure clean line stops, verify encode-decode round trips on whitespace, and price in the latency of token healing. See the <a href="ai-engineering-concepts-models-retrieval.html">notes on models and retrieval concepts</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Compression at the cursor</a></li>
+          <li class="toc-sub"><a href="#mid-token">The cursor lands inside tokens</a></li>
+          <li class="toc-sub"><a href="#stop-points">Clean stop points disappear</a></li>
+          <li class="toc-sub"><a href="#whitespace">Whitespace carries meaning in Python</a></li>
+          <li class="toc-sub"><a href="#metric">Per-token loss is not comparable</a></li>
+          <li><a href="#better-approach">4. Checks before approving</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-code-rl-reward-beyond-tests.html">Code RL Rewards Beyond Passing Tests</a></li>
+          <li><a href="agent-vlm-judge-as-rl-reward.html">VLM Judges as RL Rewards for Computer-Use Agents</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

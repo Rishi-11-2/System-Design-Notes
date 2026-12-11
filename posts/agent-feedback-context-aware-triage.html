@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Context-Aware Feedback Agents: Change the Advice, Never the Verdict — System Design Notes</title>
+  <meta name="description" content="Why an accurate paper-review agent frustrates users, how decision context such as deadlines changes the value of feedback, and how a diagnosis/prescription split and counterfactual tests prevent sycophancy.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Context-Aware Feedback Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Decoding and reliability</span>
+      <h1 class="article-header-title">Context-Aware Feedback Agents: Change the Advice, Never the Verdict</h1>
+      <p class="article-subtitle">Accurate critiques can be useless or harmful near a deadline; condition the prescription on user context while keeping severity assessment context-blind.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A paper-review agent can be technically accurate and still useless, because it answers "what is wrong with this paper?" when the user needs "what should I do in the next 24 hours?". The missing input is the user's <strong>decision context</strong>: deadline, venue, draft stage, compute. Make that context a first-class input, pair every critique with a feasible fix, and triage by severity times fixability. To avoid sycophancy, split the system: <strong>diagnosis</strong> is assessed blind to the deadline, and only the <strong>prescription</strong> depends on it. Test that severity never moves when the deadline does.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Decision context:</strong> the constraints under which a user will act on feedback, such as time remaining and resources available.</li>
+            <li><strong>Sycophancy:</strong> a model's tendency to tell users what they want to hear, for example softening or dropping valid criticism.</li>
+            <li><strong>Triage:</strong> ordering issues by how much they matter and whether they can be dealt with in the time available.</li>
+            <li><strong>Counterfactual consistency test:</strong> running the same input with one factor changed and checking which outputs are allowed to change.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A paper-review agent gives valid critiques, every one of them correct. Students still dislike the feedback, and making the tone gentler did not help. The agent is failing to model something, and the fix must not turn it into a machine that approves everything.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Tweaking the system prompt to be "more constructive and encouraging" was already tried. Tone was never the problem. The agent is answering a different question from the one the user is asking, and politer wording does not change which question it answers.</p>
+
+        <h2 id="how-it-works">3. The same fact, different value</h2>
+        <p>Take the critique "add an ablation on dataset X". Its usefulness depends entirely on when it arrives:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Time to deadline</th><th>Value of "add an ablation"</th></tr></thead>
+            <tbody>
+              <tr><td>3 weeks</td><td>Excellent advice: there is time to run it</td></tr>
+              <tr><td>24 hours</td><td>Noise: it cannot be acted on</td></tr>
+              <tr><td>2 hours</td><td>Harmful: panic, scope creep, a missed submission</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The critique is equally true in all three cases; only its usefulness changes. Think of a pit stop: in the few seconds available the crew swaps tyres and adds fuel, and the news that the engine will need a rebuild waits for the debrief after the race.</p>
+        <p>Conditioning on context creates a new risk. The tempting chain is "the deadline is close, so be kind, so say it is good". That is sycophancy, and it is how context-awareness quietly destroys accuracy. The design has to let context change the advice without letting it change the judgement.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  P["Paper draft"] --> D["Diagnosis layer:<br/>severity, deadline-blind"]
+  C["User context:<br/>deadline, venue, compute"] --> R["Prescription layer:<br/>fix and order"]
+  D --> R
+  R --> O["Ranked, feasible<br/>action list"]
+          </div>
+          <div class="diagram-caption">Context feeds only the prescription layer, so it can change what to do but never the verdict.</div>
+        </div>
+
+        <h2 id="better-approach">4. An architecture change, not a prompt tweak</h2>
+        <h3 id="context-input">A. Make context a first-class input</h3>
+        <p>The inputs that matter are how long until the deadline, the target venue, how mature the draft is and how much compute is available. Collect them from the user or from submission metadata rather than inferring them.</p>
+
+        <h3 id="prescription">B. Pair every critique with a prescription</h3>
+        <p>A bare judgement such as "Section 4 is weak" leaves the user with nothing to do. Every issue should come with a specific, executable remedy.</p>
+
+        <h3 id="triage">C. Feasibility-aware triage</h3>
+        <p>Rank issues by severity times fixability within the remaining time. Near a deadline, that means wording, framing, figures and calibrating claims, not new experiments.</p>
+
+        <h3 id="split">D. Split diagnosis from prescription</h3>
+        <p>The diagnosis layer assesses severity without seeing the deadline, so it cannot drift. The prescription layer uses context to decide what to do about each issue and in what order. A fatal flaw 24 hours out is still flagged as fatal; only the remedy changes. The missing experiment cannot be run, but the claim can be narrowed to what the evidence supports. Encouragement is fine when it is specific and earned ("Figure 2 makes the core result obvious"), not generic ("Great paper!").</p>
+<pre><code class="language-python">issues = diagnose(paper)                       # no deadline in this call
+plan = prescribe(issues, context=user_context) # deadline, venue, compute
+for item in sorted(plan, key=lambda i: i.severity * i.fixability, reverse=True):
+    emit(item.issue, item.severity, item.fix)</code></pre>
+
+        <h3 id="test">E. Verify with counterfactual consistency tests</h3>
+        <p>Run the same paper with a deadline of 30 days and of 24 hours. Severity labels must be identical; recommendations should differ. If severity moves with the deadline, the system has become sycophantic.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Keep the layers honestly separate</div>
+          <p>If the diagnosis prompt can see the deadline anywhere, even in metadata, the split is cosmetic. Enforce it in code by not passing the context into that call.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Accuracy is not the product; actionability is. A review agent that ignores the user's deadline gives valid critiques whose value can be negative, such as suggesting a new ablation two hours before submission. Make decision context an explicit input, attach a fix to every issue, and triage by severity times fixability. Keep diagnosis blind to context so that context changes the recommendation but never the verdict, and check this with counterfactual tests in which only the deadline changes. See the <a href="public-ai-evals-lessons.html">AI evals lessons note</a> and the <a href="llm-powered-autonomous-agents.html">autonomous agents note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Same fact, different value</a></li>
+          <li><a href="#better-approach">4. Architecture, not prompt</a></li>
+          <li class="toc-sub"><a href="#context-input">Context as an input</a></li>
+          <li class="toc-sub"><a href="#prescription">A fix for every critique</a></li>
+          <li class="toc-sub"><a href="#triage">Feasibility-aware triage</a></li>
+          <li class="toc-sub"><a href="#split">Diagnosis vs prescription</a></li>
+          <li class="toc-sub"><a href="#test">Counterfactual tests</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-self-correction-bias-vs-variance.html">Agent Self-Correction and Majority Voting: Why They Miss Systematic Errors</a></li>
+          <li><a href="agent-contrastive-decoding-plausibility-constraint.html">Contrastive Decoding: Why It Needs a Plausibility Constraint</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

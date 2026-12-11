@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Training an Agent's Context Compressor with Outcome RL and Swap Ablations — System Design Notes</title>
+  <meta name="description" content="How to train a context-compression model without reference summaries using outcome-based RL and a length penalty, and how a 2x2 summariser-actor swap ablation and baselines attribute the gain.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Training an Agent's Context Compressor w</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Context and memory</span>
+      <h1 class="article-header-title">Training an Agent's Context Compressor with Outcome RL and Swap Ablations</h1>
+      <p class="article-subtitle">Judge summaries by whether the agent still finishes the task, penalise length, and use a 2x2 swap to show the summaries improved.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A dedicated context-compression model for an agent has no ground-truth "correct summary" to learn from, and imitating a frontier model's summaries or optimising ROUGE only copies a guess about what matters. The only real judge of a summary is whether the agent can still finish the task from it, so train the compressor with <strong>outcome-based RL</strong> plus a <strong>length penalty</strong> so it cannot win by not compressing. When the same model writes and reads the summaries, a rise in success is <strong>confounded</strong>; a 2×2 <strong>swap ablation</strong> separates better summaries from better reading.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Context compression:</strong> replacing an agent's accumulated history with a shorter summary when the context reaches a budget, so the agent can keep working.</li>
+            <li><strong>ROUGE:</strong> a family of metrics that score a summary by word and phrase overlap with a reference summary.</li>
+            <li><strong>Outcome-based RL:</strong> reinforcement learning where the reward depends only on the final result of the episode, here whether the task was solved.</li>
+            <li><strong>Observation masking:</strong> a cheap baseline that replaces old tool outputs with placeholders instead of summarising.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team wants to fine-tune a model that compresses its agent's context, but there is no ground truth for what the correct summary is. Two things need settling: how to set up training, and, once success rate improves, how to know the summaries are the reason.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>A frequent plan is to have a frontier model write gold summaries, fine-tune on them with supervised learning, and check ROUGE. That copies the teacher's guess about what matters rather than learning what the task needed. A summary can score high on ROUGE and still drop the one constraint that sinks the run, such as a file path, a failing test name or an approach already ruled out.</p>
+
+        <h2 id="how-it-works">3. Training on outcomes</h2>
+        <p>Since a summary cannot be judged on its own, judge it by what it enables:</p>
+        <ol>
+          <li>The agent runs until its context hits the budget.</li>
+          <li>The model compresses its own history.</li>
+          <li>The agent continues from the compressed context.</li>
+          <li>Task solved gives a positive reward; task failed gives a negative one.</li>
+        </ol>
+        <p>The summary is never graded directly, only through whether the agent could finish the job with it.</p>
+        <h3 id="length-hacking">Pitfall 1: reward hacking on length</h3>
+        <p>If reward is success alone, the easiest win is to stop compressing and keep everything. Add a compression-ratio or peak-token penalty, or the "summary" gradually turns back into the raw transcript.</p>
+        <p>$$R = r_{\text{task}} - \lambda \cdot \frac{\text{tokens after compression}}{\text{tokens before compression}}$$</p>
+        <p>Here $r_{\text{task}}$ is +1 if the task was solved and −1 if it failed, and $\lambda$ sets how much compression matters.</p>
+
+        <h3 id="confound">Pitfall 2: confounded attribution</h3>
+        <p>In most setups the summariser and the actor are the same model, and RL updates both at once. A rise in success could mean that it writes better summaries, that it got better at reading its own summaries, or simply that it got better at the task. Judging a student's notes by that same student's exam result has the same flaw: a higher mark may mean the notes got better, or only that the student has become fluent in their own shorthand.</p>
+
+        <h2 id="better-approach">4. Proving where the gain came from</h2>
+        <h3 id="swap">A. A 2×2 swap ablation</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th></th><th>Base actor</th><th>Trained actor</th></tr></thead>
+            <tbody>
+              <tr><td>Base summariser</td><td>Starting point</td><td>Gain from acting or reading</td></tr>
+              <tr><td>Trained summariser</td><td>Gain from better summaries</td><td>Full trained system</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>If trained summaries help the base actor, compression genuinely improved. If they help only the trained actor, the model has learned a private dialect rather than better compression, and it will break as soon as the reading model is swapped.</p>
+<pre><code class="language-python">for summariser in (base, trained):
+    for actor in (base, trained):
+        results[summariser.name, actor.name] = run_suite(summariser, actor)</code></pre>
+
+        <h3 id="baselines">B. Add the baselines</h3>
+        <ul>
+          <li><strong>No compression:</strong> did compressing cost accuracy compared with an unlimited or very large context?</li>
+          <li><strong>Observation masking:</strong> did the trained compressor beat simply dropping old tool outputs? "The Complexity Trap" (Lindenbauer et al. 2025) found masking matched, and sometimes slightly exceeded, LLM summarisation on SWE-bench Verified while roughly halving cost relative to an unmanaged agent, so it is a strong baseline.</li>
+          <li><strong>Steps per task:</strong> shorter prompts that make the agent redo work are not savings. Compare total tokens and steps per solved task, not tokens per call.</li>
+        </ul>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Sparse reward</div>
+          <p>One success bit per long episode is a weak training signal, and many episodes are needed. Choose tasks long enough to trigger compression but short enough to run at volume.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Without reference summaries, train the compressor on task outcomes: compress at the budget, let the agent continue, and reward solved tasks, with a length penalty so keeping everything never pays. When one model writes and reads its summaries, higher success does not show what improved, so run a 2×2 swap of base and trained summariser against base and trained actor, and compare with no compression, observation masking and steps per solved task. See <a href="harness-engineering-self-improving-agents.html">the harness engineering note</a> and <a href="ai-engineering-concepts-production.html">AI engineering concepts in production</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Training on outcomes</a></li>
+          <li class="toc-sub"><a href="#length-hacking">Length reward hacking</a></li>
+          <li class="toc-sub"><a href="#confound">Confounded attribution</a></li>
+          <li><a href="#better-approach">4. Attributing the gain</a></li>
+          <li class="toc-sub"><a href="#swap">2x2 swap ablation</a></li>
+          <li class="toc-sub"><a href="#baselines">Baselines</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-context-filter-at-read-boundary.html">Agent Context Bloat: Filter at the Read Boundary, Not in Compaction</a></li>
+          <li><a href="agent-user-corrections-learning-layers.html">Where an Agent's Lessons Should Live: Context, Memory, Harness or Weights</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

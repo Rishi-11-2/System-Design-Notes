@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The KV Cache Trade-Off: Saving Compute, Paying in Memory and Bandwidth — System Design Notes</title>
+  <meta name="description" content="What the KV cache saves and what it costs: the per-token memory formula with worked numbers, why decoding becomes memory-bandwidth bound, and how GQA, paging and quantisation reduce the bill.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>The KV Cache Trade-Off</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Inference and GPUs</span>
+      <h1 class="article-header-title">The KV Cache Trade-Off: Saving Compute, Paying in Memory and Bandwidth</h1>
+      <p class="article-subtitle">A KV cache skips recomputing past keys and values, but its memory grows with tokens and batch size and makes decoding bandwidth-bound.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A KV cache is not a free speedup; it is a <strong>trade of compute for memory</strong>. Each decode step skips re-projecting past tokens into keys and values, but the stored keys and values grow with every token, layer and concurrent request. For a 7B model without grouped-query attention, that is about 0.5 MiB per token, or 2 GiB for one 4,096-token sequence. Memory then caps batch size, and decoding becomes limited by <strong>memory bandwidth</strong>, not FLOPs. Techniques such as GQA, paged allocation and cache quantisation exist to pay that bill.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Q, K, V:</strong> the query, key and value vectors each layer computes for every token. A token's query is compared with all keys to weight the values.</li>
+            <li><strong>Decode step:</strong> generating one new token, after the prompt has been processed (the prefill).</li>
+            <li><strong>KV cache:</strong> stored keys and values for all previous tokens, so they are not recomputed at each step.</li>
+            <li><strong>Grouped-query attention (GQA):</strong> several query heads share one key/value head (Ainslie et al. 2023), shrinking the cache. Multi-query attention (Shazeer 2019) is the extreme case with one shared KV head.</li>
+            <li><strong>Memory bandwidth:</strong> how fast data can be read from GPU memory, often the real bottleneck in decoding.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>With a KV cache, each decode step computes Q, K and V only for the newest token. That looks like a pure speedup, so the useful exercise is to name exactly what was traded away.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The standard description is "the KV cache stores past keys and values so we don't recompute them, and generation gets faster". That is true, but it describes the feature, not the cost. It says nothing about why long contexts and large batches run out of memory, or why decoding is slow even on GPUs with enormous compute.</p>
+
+        <h2 id="how-it-works">3. What you stop paying, and what you start paying</h2>
+        <h3 id="saved">A. What you stop paying</h3>
+        <p>Without a cache, generating token <em>t</em> means projecting all previous tokens into keys and values again, at every layer, on every step, so total projection work grows with the square of the sequence length. With a cache, each step projects only the newest token.</p>
+        <p>Queries are not cached for a simple reason: each query serves only the token that produced it, at the moment it is produced. Keys and values, by contrast, are consulted again by every later token, so storing them pays off.</p>
+
+        <h3 id="cost">B. What you start paying: memory</h3>
+        <p>The cache size is:</p>
+        <p>$$\text{KV bytes} = 2 \times L \times H_{kv} \times d_{head} \times T \times B \times \text{bytes per value}$$</p>
+        <p>where 2 counts keys and values, <em>L</em> is layers, <em>H<sub>kv</sub></em> the number of key/value heads, <em>d<sub>head</sub></em> the head dimension, <em>T</em> tokens per sequence and <em>B</em> the batch size.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Model shape (16-bit values)</th><th>Per token</th><th>One 4,096-token sequence</th></tr></thead>
+            <tbody>
+              <tr><td>7B-class: 32 layers, 32 KV heads, head dim 128</td><td>about 0.5 MiB</td><td>about 2 GiB</td></tr>
+              <tr><td>70B-class with GQA: 80 layers, 8 KV heads, head dim 128</td><td>about 320 KiB</td><td>about 1.25 GiB</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>For the 7B-class model, 32 concurrent 4,096-token requests need about 64 GiB of cache, several times the roughly 13 GB of weights. The cache, not the model, decides how many requests fit.</p>
+
+        <h3 id="bandwidth">C. What you start paying: bandwidth</h3>
+        <p>Each decode step reads all model weights and the whole KV cache for every sequence in the batch, but does relatively little arithmetic per byte read. Decoding is therefore memory-bandwidth bound. Larger batches amortise the weight reads, which is why throughput depends on batch size, and batch size depends on how much memory the cache leaves free. Saving FLOPs did not remove the bottleneck; it moved it.</p>
+
+        <h3 id="fragmentation">D. What you pay in waste</h3>
+        <p>Early serving systems reserved one contiguous block per request for the maximum possible length. The vLLM paper (Kwon et al. 2023) measured that such a system used only about 20 to 38% of its KV cache memory for actual token states; the rest was reserved or fragmented.</p>
+
+        <h2 id="better-approach">4. Paying the memory bill</h2>
+        <h3 id="fewer-heads">A. Shrink the cache by design</h3>
+        <p>Use GQA or multi-query attention so many query heads share fewer KV heads. In the table above, eight KV heads let a model with 80 layers use less cache per token than one with 32 layers and full multi-head attention.</p>
+
+        <h3 id="paging">B. Allocate in pages</h3>
+        <p>PagedAttention, in vLLM, stores the cache in fixed-size blocks allocated on demand, like virtual-memory pages, giving near-zero waste and allowing shared prompt prefixes. The authors reported 2 to 4 times higher throughput than earlier systems.</p>
+
+        <h3 id="quantise">C. Quantise or bound the cache</h3>
+        <p>Store keys and values in 8-bit formats, limit attention to a sliding window for some layers, or offload cold parts of the cache to CPU memory, each with its own accuracy or latency cost.</p>
+
+        <h3 id="plan">D. Plan capacity from the formula</h3>
+        <p>Size batches and maximum context lengths from KV bytes per token, not from model size alone.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>The KV cache trades compute for memory: it skips re-projecting past tokens, but stores 2 times layers times KV heads times head dimension values per token, about 0.5 MiB per token for a 7B-class model without GQA. That memory limits batch size, and decoding becomes bound by memory bandwidth rather than FLOPs. Pay the bill with GQA or multi-query attention, paged allocation (vLLM reported 2 to 4 times throughput), cache quantisation or windows, and capacity planning from the per-token formula. See the <a href="ai-engineering-concepts-production.html">production AI engineering concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. What you stop and start paying</a></li>
+          <li class="toc-sub"><a href="#saved">What you stop paying</a></li>
+          <li class="toc-sub"><a href="#cost">Memory</a></li>
+          <li class="toc-sub"><a href="#bandwidth">Bandwidth</a></li>
+          <li class="toc-sub"><a href="#fragmentation">Waste</a></li>
+          <li><a href="#better-approach">4. Paying the memory bill</a></li>
+          <li class="toc-sub"><a href="#fewer-heads">Shrink the cache by design</a></li>
+          <li class="toc-sub"><a href="#paging">Allocate in pages</a></li>
+          <li class="toc-sub"><a href="#quantise">Quantise or bound the cache</a></li>
+          <li class="toc-sub"><a href="#plan">Plan capacity from the formula</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-flashattention-speedup-audit.html">Auditing Inference Speedups: Why FlashAttention Is Exact and What It Costs</a></li>
+          <li><a href="agent-flashattention-memory-bound-io.html">FlashAttention: Faster With More FLOPs, Because Attention Is Memory-Bound</a></li>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

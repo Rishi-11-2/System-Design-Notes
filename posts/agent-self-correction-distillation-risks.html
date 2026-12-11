@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Distilling Self-Corrections: Why a Model's Own Fixes Aren't Ground Truth — System Design Notes</title>
+  <meta name="description" content="What breaks when an agent is fine-tuned on its own self-corrected outputs: hidden right-to-wrong flips, style imitation, and SFT failure modes from SCoRe, plus the verifier and evaluations needed first.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Distilling Self-Corrections</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Distilling Self-Corrections: Why a Model's Own Fixes Aren't Ground Truth</h1>
+      <p class="article-subtitle">Fine-tuning on reflect-and-revise outputs bakes in unverified labels and right-to-wrong flips; verify revisions independently before training on them.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An agent whose reflect-and-revise step fixes 30% of its own errors is tempting to distil: fine-tune on the revised outputs and get the fixes on the first pass without paying for reflection tokens. But the labels would be written by the same model that made the mistakes, with nothing independent checking them. Reflection also changes answers that were already right, and plain supervised fine-tuning on self-corrections is known to fail through <strong>distribution mismatch</strong> or <strong>behaviour collapse</strong>. Before shipping, you need an external verifier, the full correct/incorrect flip matrix, and a held-out comparison against the current system.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Reflect-and-revise:</strong> a second pass in which the model critiques its first answer and writes a revision.</li>
+            <li><strong>Intrinsic self-correction:</strong> self-correction with no external feedback such as tests or tools. Huang et al. (2023) found it often fails to improve reasoning and can turn correct answers into wrong ones.</li>
+            <li><strong>SFT (supervised fine-tuning):</strong> training a model to reproduce target outputs. It learns whatever the targets contain, errors included.</li>
+            <li><strong>Flip matrix:</strong> a 2 by 2 count of first-pass versus revised correctness: right to right, right to wrong, wrong to right, wrong to wrong.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent's reflect-and-revise step fixes 30% of its own errors. Yet nothing is learned between requests: the first pass makes the same mistake on the same input every time, so the fix has to be earned again, and paid for in reflection tokens, on every request. A teammate proposes fine-tuning on the self-corrected outputs so the model gets it right first time. This note covers what breaks when the model's own corrections become ground truth, and what has to exist before such a change ships.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"Collect the revised outputs, run SFT, get first-pass accuracy with fewer tokens" assumes the revisions are correct. Nobody checked what reflection did to answers it should have left alone. The plan trains a model on labels written by the model that got it wrong in the first place, like a student marking their own exam and then memorising their own answer key.</p>
+
+        <h2 id="how-it-works">3. What goes wrong when self-corrections become labels</h2>
+        <h3 id="headline">The 30% is only one cell of the flip matrix</h3>
+        <p>"Fixes 30% of errors" counts wrong-to-right flips. It says nothing about right-to-wrong flips, where reflection talks the model out of a correct answer, which Huang et al. observed for intrinsic self-correction. The net value of reflection is:</p>
+        <p>$$\Delta \text{acc} = \frac{N_{\text{wrong}\to\text{right}} - N_{\text{right}\to\text{wrong}}}{N}$$</p>
+        <p>Distilling every revised output bakes in both kinds of flip. Unverified revisions also include wrong-to-differently-wrong cases, which become confident wrong labels.</p>
+
+        <h3 id="style">The model learns the style of correction</h3>
+        <p>Without a correctness filter, the training signal is "write what the reflection pass wrote". The easiest thing to learn from that is the surface pattern of a revision, its hedging and restating, rather than the reasoning that occasionally made it right.</p>
+
+        <h3 id="score">What research on self-correction training found</h3>
+        <p>SCoRe (Kumar et al., "Training Language Models to Self-Correct via Reinforcement Learning", ICLR 2025) studied SFT on self-correction traces and found two failure modes. <strong>Distribution mismatch:</strong> the mistakes in collected data differ from those the fine-tuned model goes on to make, so the learned corrections do not transfer. <strong>Behaviour collapse:</strong> the model learns a single narrow strategy, often making only minor edits to its first answer, which does not work at test time. SCoRe instead uses multi-turn online reinforcement learning on the model's own attempts, with a reward bonus for fixing wrong answers and a penalty for breaking correct ones. It reported self-correction gains of 15.6% on MATH and 9.1% on HumanEval for two Gemini models. Repeatedly training on a model's own unfiltered outputs also risks the narrowing described in model-collapse studies (Shumailov et al. 2024).</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["First-pass answer"] --> R["Reflect and revise"]
+  R --> V{"Independent<br/>verifier"}
+  V -- "verified correct" --> K["Keep as<br/>training target"]
+  V -- "wrong or unknown" --> D["Discard"]
+  K --> T["Fine-tune, then compare<br/>on held-out set"]
+          </div>
+          <div class="diagram-caption">Only revisions confirmed by an external check should become labels.</div>
+        </div>
+
+        <h2 id="better-approach">4. What must exist before shipping</h2>
+        <p>The following prerequisites come from established practice for training on model-generated data.</p>
+        <h3 id="verifier">A. An independent verifier</h3>
+        <p>Tests, gold labels, tool checks or human review: something that does not share the model's blind spots. Keep only revisions it confirms, the rejection-sampling idea behind STaR (Zelikman et al. 2022). Where no verifier exists, do not distil.</p>
+
+        <h3 id="matrix">B. The full flip matrix on a labelled set</h3>
+        <p>Measure all four cells before and after reflection. If right-to-wrong flips are common, fix the reflection step before training on anything it produced.</p>
+
+        <h3 id="mix">C. A training set that keeps the good first answers</h3>
+        <p>Include verified first-pass answers that were already right, not only corrected ones, so the model is not pushed to change everything.</p>
+
+        <h3 id="holdout">D. A held-out comparison and a rollback</h3>
+        <p>Compare the fine-tuned model without reflection against the current model with reflection, on inputs from neither training nor tuning. Track the repeated-mistake inputs specifically, and keep the reflection path available as a fallback.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Consider reinforcement learning instead</div>
+          <p>If a reliable verifier exists, using it as a reward, as SCoRe does, trains on the model's own distribution and directly penalises breaking correct answers, avoiding both SFT failure modes.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Fine-tuning on a model's own reflect-and-revise outputs turns unverified self-corrections into ground truth. The 30% fix rate hides right-to-wrong flips, unfiltered targets teach the style of revision rather than correctness, and SCoRe found SFT on self-correction traces fails through distribution mismatch or behaviour collapse. Before shipping, require an independent verifier and keep only confirmed revisions, measure the full flip matrix, keep already-correct answers in the data, and compare against the reflection baseline on a held-out set. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and the <a href="public-ai-evals-lessons.html">AI evals lessons note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. What goes wrong</a></li>
+          <li class="toc-sub"><a href="#headline">One cell of the flip matrix</a></li>
+          <li class="toc-sub"><a href="#style">Learning the style</a></li>
+          <li class="toc-sub"><a href="#score">Self-correction research</a></li>
+          <li><a href="#better-approach">4. Before shipping</a></li>
+          <li class="toc-sub"><a href="#verifier">Independent verifier</a></li>
+          <li class="toc-sub"><a href="#matrix">Full flip matrix</a></li>
+          <li class="toc-sub"><a href="#mix">Keep good first answers</a></li>
+          <li class="toc-sub"><a href="#holdout">Held-out comparison</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-autonomous-training-loop-audit.html">Auditing an Autonomous Training Loop Before Trusting Its Curve</a></li>
+          <li><a href="agent-fine-tune-procedures-not-facts.html">One Fine-Tuning Run for an Agent: Train Procedures, Retrieve Facts</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

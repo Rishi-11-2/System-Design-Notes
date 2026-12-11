@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Optimising an Agent Harness Without Gradients: Traces as the Signal — System Design Notes</title>
+  <meta name="description" content="How to optimise agent prompts, tools and workflow code when there is no gradient: what the optimiser LLM must see, why failure traces matter most, and how OPRO and GEPA structure the search.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Optimising an Agent Harness Without Grad</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Harness and self-improvement</span>
+      <h1 class="article-header-title">Optimising an Agent Harness Without Gradients: Traces as the Signal</h1>
+      <p class="article-subtitle">Prompts and workflow code have no gradient, so feed the optimiser LLM traces, score history and invariants, and search over a Pareto population.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An agent harness (prompts, tools, memory logic, workflow code) has no gradient, so it cannot be trained by backpropagation. Asking a stronger LLM to "improve the prompt" and keeping whichever scores higher is a random walk with a judge. The working alternative treats an LLM as the optimiser and its <strong>context window as the gradient</strong>: show it the current harness verbatim, the history of scored variants, failure traces, per-task results and invariants, and run the search over a population with Pareto selection. GEPA (Agrawal et al. 2025) packages this pattern.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Harness:</strong> everything around the model that makes it an agent: system prompts, tool definitions, memory handling and control-flow code.</li>
+            <li><strong>OPRO:</strong> "Large Language Models as Optimizers" (Yang et al. 2023), which put past prompts and their scores into an LLM's context and asked it to propose better ones.</li>
+            <li><strong>Reflective mutation:</strong> the optimiser reads why a variant failed, from execution traces, before proposing a change.</li>
+            <li><strong>Pareto frontier:</strong> the set of variants not beaten on every task by any other variant. A variant that is best on some subset of tasks stays on it even if its average is lower.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>The parts of an agent that most affect its behaviour, prompts, tool descriptions, memory rules and workflow code, are text and programs, not weights. There is no gradient to follow. Optimising them systematically depends on what an LLM acting as optimiser gets to see, which decides whether it proposes a <em>better</em> harness or merely a different one.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual loop gives the prompt to a strong model, asks it to improve it, and keeps the higher-scoring version. With no information about what went wrong, the model produces plausible rewrites: the phrasing improves, yet the agent goes on failing for the same underlying reason. That is not optimisation, it is sampling with a filter.</p>
+
+        <h2 id="how-it-works">3. Building a gradient out of text</h2>
+        <p>Backpropagation cannot pass through workflow code, so the direction signal has to be constructed and fed to the optimiser as context. Five ingredients matter:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Input to the optimiser</th><th>Why it matters</th></tr></thead>
+            <tbody>
+              <tr><td>Current harness, verbatim</td><td>It cannot fix code and prompts it cannot read; a summary hides the bug.</td></tr>
+              <tr><td>Optimisation trajectory: past variants with scores, sorted</td><td>Gives direction. OPRO found the prompt "Take a deep breath and work on this problem step-by-step" from score history alone; it reached 80.2% on GSM8K with PaLM 2-L, against 71.8% for "Let's think step by step".</td></tr>
+              <tr><td>Failure traces</td><td>The most important and most often skipped. The score says how far off you are; the trace says which way to move: which tool call failed, where the plan derailed, whether the agent tried to read a 3,000-line file in one go.</td></tr>
+              <tr><td>Per-task breakdown</td><td>One average can hide +10 on hard tasks and -15 on easy ones.</td></tr>
+              <tr><td>Invariants</td><td>Behaviour that has to be preserved. Without them, the optimiser keeps adding steps to patch the current failures and quietly undoes earlier gains.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Reading failures before rewriting is <strong>reflective mutation</strong>. A coach who sees only the final score can only say "play better"; with the match recording, they can point to the exact play that keeps breaking down.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Archive of<br/>good harnesses"] --> S["Sample parent,<br/>or two to merge"]
+  S --> R["Run tasks,<br/>collect traces"]
+  R --> M["Optimiser LLM reads<br/>traces and mutates"]
+  M --> T["Cheap smoke test"]
+  T --> E["Full evaluation<br/>per task"]
+  E --> P["Keep if on the<br/>Pareto frontier"]
+  P --> A
+          </div>
+          <div class="diagram-caption">Population-based search with reflective mutation: traces supply the direction, the archive supplies diversity.</div>
+        </div>
+
+        <h2 id="better-approach">4. Fixing the search itself</h2>
+        <h3 id="population">A. Keep an archive, not a single champion</h3>
+        <p>Hill-climbing from one best variant gets stuck after a single bad mutation. Keep an archive of good harnesses, sample parents from it, and either mutate one or merge two.</p>
+
+        <h3 id="pareto">B. Select on the Pareto frontier</h3>
+        <p>Keep any variant that wins on some subset of tasks, not only the top average. A variant that trails on average but handles a niche of tasks well frequently becomes the parent of a later, stronger harness.</p>
+
+        <h3 id="smoke">C. Smoke-test before full evaluation</h3>
+        <p>Most mutations break the harness outright. Run a few cheap tasks first and discard broken variants before paying for the full evaluation.</p>
+
+        <h3 id="gepa">D. Use an existing implementation</h3>
+        <p>GEPA ("Genetic-Pareto"; Agrawal et al., "Reflective Prompt Evolution Can Outperform Reinforcement Learning", 2025) combines reflective mutation on traces with Pareto-based selection, and is available as an optimiser in DSPy. Its authors report beating GRPO reinforcement learning by about 6% on average and by up to 20%, with up to 35 times fewer rollouts, and beating the MIPROv2 prompt optimiser by over 10%.</p>
+<pre><code class="language-python">for step in range(budget):
+    parent = sample(pareto_front(archive))
+    traces = run(parent, minibatch)                  # keep full execution traces
+    child = optimiser_llm(harness=parent.text, history=archive.sorted_scores(),
+                          failures=traces.failed(), per_task=traces.by_task(),
+                          invariants=INVARIANTS)
+    if smoke_test(child):
+        archive.add(child, scores=evaluate_per_task(child))</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Overfitting the harness</div>
+          <p>An optimiser that sees evaluation traces can tune the harness to the evaluation set. Hold out a separate test set and check the final harness on it once.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A harness has no gradient, so build one out of text. Give an optimiser LLM the verbatim harness, the sorted history of variants and scores (as in OPRO), failure traces, per-task results and explicit invariants, so it mutates in response to why things failed. Run the search over an archive with Pareto selection and cheap smoke tests rather than hill-climbing a single best prompt; GEPA implements this and reports beating GRPO with far fewer rollouts. The score says you are wrong; the trace says where. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. A gradient out of text</a></li>
+          <li><a href="#better-approach">4. Fixing the search</a></li>
+          <li class="toc-sub"><a href="#population">Keep an archive</a></li>
+          <li class="toc-sub"><a href="#pareto">Pareto selection</a></li>
+          <li class="toc-sub"><a href="#smoke">Smoke tests first</a></li>
+          <li class="toc-sub"><a href="#gepa">Existing implementations</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-grounding-failure-fix-harness.html">Grounding Failures in Small Agents: Fix the Harness Before Buying a Bigger Model</a></li>
+          <li><a href="agent-workflow-guarantees-vs-autonomy.html">Replacing a Fixed LLM Workflow with an Agent: Benchmark Averages vs Guarantees</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

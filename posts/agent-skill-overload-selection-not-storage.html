@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Skill Overload: Why More Agent Skills Can Lower Success — System Design Notes</title>
+  <meta name="description" content="How a large skill set degrades a coding agent through missed triggers, wrong triggers and instruction hijacking under progressive disclosure, and how to prove it with load logs and ablations.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Skill Overload</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Tools and skills</span>
+      <h1 class="article-header-title">Skill Overload: Why More Agent Skills Can Lower Success</h1>
+      <p class="article-subtitle">Adding many short skills can hurt an agent even with tokens to spare, because each one adds a routing decision on every turn.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Adding 40 well-written skills to a coding agent can lower task success even when each description is only a few lines. The problem is <strong>selection, not storage</strong>: under progressive disclosure every skill's name and description sits in the system prompt, so every turn the model faces 40 possible triggers. Wrong loads, missed loads and loaded instructions that pull the agent off task all grow with the size of the index. You prove it with trigger logs and ablations, not by counting tokens.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Skill:</strong> a folder with a <code>SKILL.md</code> file (plus optional scripts and references) that packages instructions for one kind of task.</li>
+            <li><strong>Progressive disclosure:</strong> only each skill's name and short description are loaded up front; the model opens the full <code>SKILL.md</code> with a tool call when it decides the skill applies.</li>
+            <li><strong>Distractor:</strong> an option in the prompt that looks relevant but is not, and competes for the model's attention.</li>
+            <li><strong>Instruction hijacking:</strong> a loaded skill's instructions overriding or redirecting what the user actually asked for.</li>
+            <li><strong>Ablation:</strong> removing one component and re-running the evaluation to measure its contribution.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team gives its coding agent 40 carefully written skills to make it more capable, and task success goes down. Each description is only a few lines, so the context budget is not the issue. Something else is breaking, and it needs to be found and proven rather than guessed.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The reflex is to blame the system prompt for carrying too many tokens and to trim the descriptions. But forty short descriptions are a small fraction of a modern context window. Trimming them saves a few hundred tokens and leaves the real cause untouched. Skills are cheap to store, but they are not free to <em>choose between</em>.</p>
+
+        <h2 id="how-it-works">3. Every skill is a decision on every turn</h2>
+        <p>With progressive disclosure, the system prompt holds an index of names and descriptions. On each turn the model must decide, for each entry, whether the current task calls for it, and if so, emit a tool call to read its <code>SKILL.md</code>. So 40 skills means 40 triggers competing for attention on every step. Several distinct failures follow, and they stack:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Failure</th><th>What happens</th></tr></thead>
+            <tbody>
+              <tr><td>Missed trigger</td><td>The relevant skill is buried among similar entries and never loaded.</td></tr>
+              <tr><td>Wrong trigger</td><td>A skill whose description overlaps the task (for example "code quality" versus "Python review") is loaded instead.</td></tr>
+              <tr><td>Instruction hijacking</td><td>Once loaded, the skill's steps are treated as authoritative. The agent follows its procedure even where it does not fit, and drifts away from the user's request.</td></tr>
+              <tr><td>Stacked skills</td><td>Two or more skills load at once with conflicting guidance, and the agent tries to satisfy both.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>This matches what benchmarks of skills report: the first version of SkillsBench (2026), which ran 86 tasks across 11 domains with and without skills, found curated skills raised average pass rates by 16.2 percentage points, but the gain ranged from +4.5 points in software engineering to +51.9 in healthcare, and 16 of the 84 evaluated tasks got worse. Later revisions of the benchmark report a similar average gain of about 16 to 17 points. A skill helps only when it is the right one, loaded at the right time.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  T["New task"] --> I["Index of 40<br/>names and descriptions"]
+  I --> D{"Which skill<br/>applies?"}
+  D -- "none chosen" --> M["Missed: no help"]
+  D -- "overlapping one" --> W["Wrong skill loaded"]
+  D -- "correct one" --> C["Right SKILL.md loaded"]
+  W --> H["Its steps override<br/>the user's request"]
+          </div>
+          <div class="diagram-caption">The cost of a large skill set is paid at the routing decision, not in tokens.</div>
+        </div>
+
+        <h2 id="better-approach">4. How to prove which failure it is</h2>
+        <h3 id="logs">A. Log every skill load</h3>
+        <p>Record each skill-read tool call per task, alongside the outcome. For a fixed task set you can then see which skills fired, which should have, and whether failures cluster on tasks where a skill loaded.</p>
+
+        <h3 id="ablation">B. Run ablations</h3>
+        <p>Compare success with zero skills, with only the skill each task needs, and with all 40. If the "one right skill" condition beats "all 40", the extra skills are acting as distractors. Then add skills back in groups, or remove them one at a time, to find which ones do the damage.</p>
+<pre><code class="language-python">for config in ["none", "oracle_skill_only", "all_40", "all_40_minus_skill_k"]:
+    results[config] = run_suite(tasks, skills=config, log_skill_loads=True)
+# compare pass rates and read which skills fired on each failure</code></pre>
+
+        <h3 id="hijack">C. Separate routing failures from hijacking</h3>
+        <p>For failed tasks where the correct skill was loaded, read the trace. If the agent followed the skill's procedure in place of the user's instruction, the fix is in the skill body (scope it, add "do not use when" boundaries). If the wrong skill loaded, the fix is in the descriptions.</p>
+
+        <h3 id="shrink">D. Shrink what is visible</h3>
+        <p>Load skills by repository or domain rather than exposing all 40 everywhere, merge near-duplicates, and give each description a clear boundary. Fewer, sharper entries mean fewer wrong routing decisions.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The trade-off to state out loud</div>
+          <p>Conditional loading means a skill can be missing when it would have helped. Keep a fallback, such as a search tool over the full skill library, so a rarely needed skill is one lookup away rather than always in view.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>It is a selection problem, not a storage problem. Under progressive disclosure every skill adds a routing decision to every turn, so 40 skills create missed triggers, wrong triggers from overlapping descriptions, and loaded instructions that override the user's request. Prove it by logging every skill load, running ablations (no skills, the one right skill, all 40, all-but-one), and reading the traces of failures to separate routing errors from hijacking. Then scope skills by domain, sharpen boundaries and keep a search fallback. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and the <a href="voyager-lifelong-learning-agent.html">Voyager note</a> on skill libraries.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Every skill is a decision</a></li>
+          <li><a href="#better-approach">4. Proving the failure</a></li>
+          <li class="toc-sub"><a href="#logs">Log every skill load</a></li>
+          <li class="toc-sub"><a href="#ablation">Run ablations</a></li>
+          <li class="toc-sub"><a href="#hijack">Separate routing failures from hijacking</a></li>
+          <li class="toc-sub"><a href="#shrink">Shrink what is visible</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-code-execution-sandbox-blast-radius.html">Code Execution for Agents: A Meta-Tool That Needs a Sandbox</a></li>
+          <li><a href="agent-tool-call-format-model-swap.html">Silent Tool-Call Failures After a Model Swap</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

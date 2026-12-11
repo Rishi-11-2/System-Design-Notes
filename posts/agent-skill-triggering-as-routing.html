@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Debugging Agent Skill Triggers as a Routing Problem — System Design Notes</title>
+  <meta name="description" content="Why rewriting a skill&#x27;s instructions cannot fix triggering under progressive disclosure, and how trigger evals, collision hunting, smaller indexes and per-model testing find the broken layer.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Debugging Agent Skill Triggers as a Rout</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Tools and skills</span>
+      <h1 class="article-header-title">Debugging Agent Skill Triggers as a Routing Problem</h1>
+      <p class="article-subtitle">A skill's description, not its body, decides whether it loads, so missed and wrong triggers are classifier errors to measure with precision and recall.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When an agent ignores a skill that would clearly help, or loads one that does not apply, rewriting the skill's instructions does nothing: under progressive disclosure the body of <code>SKILL.md</code> is invisible until <em>after</em> the model decides to load it. The decision is made from the name and description alone, so the description is effectively a <strong>routing classifier written in prose</strong>. Treat triggering as a routing problem and measure trigger precision and recall per model before deciding what to fix.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Progressive disclosure:</strong> only each skill's name and description sit in the system prompt; the model opens the full <code>SKILL.md</code> with a tool call when it judges the skill relevant.</li>
+            <li><strong>YAML frontmatter:</strong> the small header block at the top of <code>SKILL.md</code> holding the <code>name</code> and <code>description</code> fields.</li>
+            <li><strong>Trigger precision:</strong> of the times a skill loaded, the fraction where it should have.</li>
+            <li><strong>Trigger recall:</strong> of the times a skill should have loaded, the fraction where it did.</li>
+            <li><strong>Near-miss prompt:</strong> a test input that resembles a skill's use case but should not trigger it.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent skips a skill that would obviously help with a task. On unrelated tasks, it loads a skill that does not apply. It is not obvious whether this is a prompt problem, a model problem or an evaluation problem, and the debugging plan depends on which.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual fix is to make the skill's instructions clearer and more detailed. That is too vague, and it edits the wrong part of the file. The instructions in the body play no part in the decision to load the skill, because the model has not seen them yet when it makes that decision.</p>
+
+        <h2 id="how-it-works">3. How a skill gets picked</h2>
+        <p>At the start of a session the harness lists each skill's name and description in the system prompt. On every turn the model weighs the task against that list and, if one fits, emits a tool call to read the full <code>SKILL.md</code>. Only then do the detailed steps enter the context.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  T["User task"] --> I["Index: name and<br/>description per skill"]
+  I --> D{"Model decides<br/>from description only"}
+  D -- "load" --> R["Tool call reads<br/>full SKILL.md"]
+  D -- "skip" --> N["Body never seen"]
+  R --> X["Body guides<br/>execution"]
+          </div>
+          <div class="diagram-caption">The body only matters after routing; the description does all the routing.</div>
+        </div>
+        <p>Because the description is a classifier, the familiar classifier failures apply: ignoring a skill is a false negative (low recall), and a misfire is a false positive (low precision).</p>
+
+        <h2 id="better-approach">4. Debugging skill triggers like a router</h2>
+        <h3 id="trigger-eval">A. Build a trigger eval</h3>
+        <p>For each skill, write prompts that should load it and near-miss prompts that should not. Log every skill-load tool call and compute precision and recall per skill.</p>
+<pre><code class="language-python">for skill in skills:
+    for prompt, should_load in skill.trigger_cases:   # positives and near-misses
+        loaded = run_agent(prompt).loaded_skills
+        record(skill.name, predicted=skill.name in loaded, expected=should_load)
+report_precision_recall(per="skill", by="model")</code></pre>
+
+        <h3 id="collisions">B. Hunt description collisions</h3>
+        <p>Two skills with overlapping descriptions, such as "code quality" and "Python review", compete for the same tasks, and misfires cluster there. Add explicit "use when" and "do not use when" boundaries to each description.</p>
+
+        <h3 id="index">C. Shrink the index</h3>
+        <p>Every skill's metadata is in context on every call, so each extra skill is another distractor. Benchmarks have reported that adding irrelevant skills can reduce performance. Load skills conditionally, by domain or repository, instead of exposing them all at once.</p>
+
+        <h3 id="models">D. Test across models</h3>
+        <p>Whether a skill fires depends on the model reading the description. A description that routes well on one model can be ignored by another. Evaluate the model and description as a pair, not the skill alone.</p>
+
+        <h3 id="separate">E. Separate routing from execution</h3>
+        <p>"Never triggered" and "triggered but applied badly" need different fixes: the first is the description or the skill set, the second is the body. Track them as separate metrics so one does not mask the other.</p>
+
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Symptom</th><th>Metric</th><th>Likely fix</th></tr></thead>
+            <tbody>
+              <tr><td>Useful skill ignored</td><td>Low recall</td><td>Make the description name the situations it covers</td></tr>
+              <tr><td>Wrong skill loads</td><td>Low precision</td><td>Add "do not use when" boundaries, resolve collisions, shrink the index</td></tr>
+              <tr><td>Loads, but task still fails</td><td>Execution success given load</td><td>Fix the body</td></tr>
+              <tr><td>Fine on one model, not another</td><td>Per-model recall</td><td>Tune the description for the target model</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Which layer is it?</div>
+          <p>It is an evaluation problem first. Without a trigger eval there is no way to tell whether the description, the set of skills or the model needs to change; with one, the table above points to the layer.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Under progressive disclosure the model chooses skills from their names and descriptions alone, which makes each description function like a classifier whose output is the decision to load. Build a trigger eval with positive and near-miss prompts, measure precision and recall per skill and per model, resolve overlapping descriptions with explicit boundaries, load skills conditionally to cut distractors, and keep routing failures separate from execution failures. Only then is it clear whether to edit the description, the skill set or the model. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and <a href="public-ai-evals-lessons.html">lessons from public AI evals</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. How a skill gets picked</a></li>
+          <li><a href="#better-approach">4. Debugging like a router</a></li>
+          <li class="toc-sub"><a href="#trigger-eval">Build a trigger eval</a></li>
+          <li class="toc-sub"><a href="#collisions">Hunt description collisions</a></li>
+          <li class="toc-sub"><a href="#index">Shrink the index</a></li>
+          <li class="toc-sub"><a href="#models">Test across models</a></li>
+          <li class="toc-sub"><a href="#separate">Separate routing from execution</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-tool-call-format-model-swap.html">Silent Tool-Call Failures After a Model Swap</a></li>
+          <li><a href="agent-skill-overload-selection-not-storage.html">Skill Overload: Why More Agent Skills Can Lower Success</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

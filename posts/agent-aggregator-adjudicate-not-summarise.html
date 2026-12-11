@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multi-Agent Aggregators: Adjudicate Disagreements, Don't Summarise — System Design Notes</title>
+  <meta name="description" content="Why a multi-agent aggregator that merges eight proposals and critiques rarely beats the best single proposal, how to measure synthesis gain and copy rate, and how to redesign it as an adjudicator.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Multi-Agent Aggregators</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Multi-agent systems</span>
+      <h1 class="article-header-title">Multi-Agent Aggregators: Adjudicate Disagreements, Don't Summarise</h1>
+      <p class="article-subtitle">An aggregator told to combine proposed answers writes a fluent patchwork; measure synthesis gain and make it resolve conflicts instead.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An aggregator agent that receives eight proposed solutions plus reviewer critiques, and is told to "combine the best parts", usually produces a fluent patchwork that is no better than the best single proposal. The prompt asks for summarisation, and summarisers concatenate. Measure the <strong>synthesis gain</strong> (aggregator score minus best-proposal score) against simple selection baselines, check how much of the output is copied straight from one proposal, and redesign the aggregator as an <strong>adjudicator</strong> that resolves disagreements rather than merging text.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Aggregator:</strong> the final agent in a generate-then-combine pipeline. It reads several proposals (and often critiques of them) and writes one answer.</li>
+            <li><strong>Mixture-of-Agents (MoA):</strong> a layered design (Wang et al. 2024) in which several "proposer" models answer and an aggregator model synthesises their outputs, possibly over several rounds.</li>
+            <li><strong>Oracle selection:</strong> picking the best proposal with a perfect or near-perfect checker, such as hidden tests or a strong verifier. It gives an upper bound for any pure selection method.</li>
+            <li><strong>Synthesis gain:</strong> how much better the aggregated answer is than the best single proposal. Synthesis only earns its cost when this is clearly positive.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A multi-agent pipeline generates eight proposed solutions, reviewer agents critique them, and an aggregator writes the final answer. The output reads like a stitched-together summary, and final quality is no better than the best proposal on its own. The pipeline pays for eight generations, several reviews and a long aggregation call, and gets roughly what one good sample would have given.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The reflex is to use a stronger model as the aggregator and tell it to "combine the best parts". That instruction is too vague to change behaviour. A bigger model given the same job description writes a smoother patchwork, not a better answer. The aggregator is doing exactly what it was asked: "combine these" is a summarisation task, so it lifts sentences from each input and joins them. The pipeline needed a judge but gave the aggregator the job description of a stapler.</p>
+
+        <h2 id="how-it-works">3. Why aggregation collapses into concatenation</h2>
+        <h3 id="measure">Diagnose with numbers first</h3>
+        <p>Run the evaluation set three ways and compare:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Configuration</th><th>What it tells you</th></tr></thead>
+            <tbody>
+              <tr><td>Best single proposal, chosen by a verifier or oracle</td><td>The ceiling for pure selection</td></tr>
+              <tr><td>Simple selection, such as majority vote or a reranker</td><td>What a cheap method already achieves</td></tr>
+              <tr><td>The aggregator</td><td>What synthesis adds, if anything</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>If the aggregator's gain over the best proposal is about zero or negative, it is an expensive formatter. Then trace why. The first check is the <strong>copy rate</strong>: map each sentence of the output back to its source. If most sentences correspond directly to individual proposals, the aggregator is concatenating, not reasoning.</p>
+
+        <h3 id="background">What published work suggests</h3>
+        <p>Published research on ensembles of LLM outputs points to the same mechanism. In "Rethinking Mixture-of-Agents" (Li et al. 2025), aggregating several samples from the single strongest model (Self-MoA) beat mixing six different models by a reported 6.6 points on AlpacaEval 2.0. The authors found a trade-off between the diversity and the quality of proposals: adding diverse but weaker proposals lowered the result. An aggregator that merges text inherits the average quality of what it reads, so weak proposals dilute strong ones. The same paper notes that aggregation is limited by the aggregator's context length as the number of outputs grows, which is another reason eight long proposals plus critiques overwhelm a single merge prompt.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  C["8 proposals<br/>plus critiques"] --> M{"Aggregator<br/>prompt"}
+  M -- "combine these" --> P["Patchwork summary,<br/>no better than best"]
+  M -- "adjudicate" --> D["List disagreements"]
+  D --> V["Resolve each with<br/>evidence or checks"]
+  V --> F["Edit the strongest base<br/>with justified changes"]
+          </div>
+          <div class="diagram-caption">A merge prompt yields a summary; an adjudication prompt forces decisions where the proposals disagree.</div>
+        </div>
+
+        <h2 id="better-approach">4. Turning the aggregator into a judge</h2>
+        <p>The direction is to move from passive merging to explicit conflict adjudication.</p>
+        <h3 id="select-first">A. Select before you synthesise</h3>
+        <p>Use a verifier, tests or a reranker to rank the proposals, and give the aggregator the strongest one as its base. Weak proposals contribute only specific, checkable points, not prose.</p>
+
+        <h3 id="conflicts">B. Make disagreement the unit of work</h3>
+        <p>Ask the aggregator to list where proposals disagree and what each critique objects to, then decide each point with a stated reason. Where possible, settle disputes by execution, such as running the code or recomputing the number, instead of by which argument sounds better.</p>
+
+        <h3 id="edits">C. Constrain the output to justified edits</h3>
+        <p>The final answer is the base proposal plus edits, each linked to the disagreement or critique that motivated it. Unjustified changes are rejected. This keeps the copy rate meaningful: copying is fine when it comes from the chosen base, and every change has a reason.</p>
+<pre><code class="language-python">ranked = rank(proposals, verifier)
+base = ranked[0]
+issues = extract_disagreements(proposals, critiques)
+decisions = [adjudicate(issue, evidence=run_checks(issue)) for issue in issues]
+final = apply_edits(base, [d.edit for d in decisions if d.justified])</code></pre>
+
+        <h3 id="gate">D. Keep the gain under watch</h3>
+        <p>Track synthesis gain per task type. Where it stays near zero, drop the aggregator and ship the selected proposal: the pipeline becomes cheaper with no loss of quality.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Selection has a ceiling too</div>
+          <p>Selection can never beat the best proposal, and a weak verifier picks the wrong one. Synthesis is worth its cost only on tasks where proposals hold complementary correct pieces, which is exactly what the synthesis-gain measurement reveals.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>An aggregator told to "combine the best parts" summarises, and summaries concatenate, so quality stalls at the best single proposal. Compare the aggregator against oracle selection and a simple vote or reranker to measure synthesis gain, and trace output sentences to sources to measure the copy rate. Published work on Mixture-of-Agents finds proposal quality matters more than diversity, with single-model Self-MoA beating a six-model mix by a reported 6.6 points. Rebuild the aggregator as a judge: rank first, list disagreements, resolve them with evidence, and allow only justified edits to the best base. See the <a href="scaling-agent-systems-multi-agent-topologies.html">multi-agent topologies note</a> and the <a href="autogen-multi-agent-conversation.html">AutoGen note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why aggregation concatenates</a></li>
+          <li class="toc-sub"><a href="#measure">Diagnose with numbers</a></li>
+          <li class="toc-sub"><a href="#background">What published work suggests</a></li>
+          <li><a href="#better-approach">4. Aggregator as judge</a></li>
+          <li class="toc-sub"><a href="#select-first">Select before synthesising</a></li>
+          <li class="toc-sub"><a href="#conflicts">Disagreement as the unit</a></li>
+          <li class="toc-sub"><a href="#edits">Justified edits only</a></li>
+          <li class="toc-sub"><a href="#gate">Keep the gain under watch</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-divergent-vs-convergent-topologies.html">Divergent vs Convergent Multi-Agent Trees: Why the Org Chart Loses Information</a></li>
+          <li><a href="agent-refinement-chain-fan-out.html">Why a Chain of Refiner Agents Stops Improving, and Why to Fan Out Instead</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

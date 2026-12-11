@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Regularising Automated Workflow Optimisation: Complexity Creep and Forgetting — System Design Notes</title>
+  <meta name="description" content="Why automated agent workflow optimisation triples code length and breaks simple tasks, how complexity creep, overfitting and forgetting appear in code, and what regularisation means for a harness.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Regularising Automated Workflow Optimisa</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Harness and self-improvement</span>
+      <h1 class="article-header-title">Regularising Automated Workflow Optimisation: Complexity Creep and Forgetting</h1>
+      <p class="article-subtitle">An LLM that rewrites a workflow from failures is training it; without regularisation the code grows, overfits and forgets.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When an LLM repeatedly rewrites an agent's workflow based on benchmark failures, the harness is the model and the optimisation tasks are the training set. Without regularisation you get the familiar failure modes of weight training, expressed as code: <strong>complexity creep</strong> (the workflow triples in length), <strong>harness overfitting</strong> (gains do not transfer) and <strong>harness-level forgetting</strong> (simple tasks it used to solve now fail). Regularisation for a harness means frozen invariants, held-out and regression evaluation, and an explicit price on complexity.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Automated workflow optimisation:</strong> methods in which an LLM proposes changes to an agent's prompts and control-flow code and keeps those that score better, such as ADAS (Hu et al. 2024) and AFlow (Zhang et al. 2024).</li>
+            <li><strong>Regularisation:</strong> in ML, anything that discourages a model from fitting its training data too closely, for example a penalty on weight size.</li>
+            <li><strong>Catastrophic forgetting:</strong> losing earlier abilities while learning new ones.</li>
+            <li><strong>Regression suite:</strong> a fixed set of tasks the system already handled, re-run after each change to detect breakage.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>After several rounds of automated workflow optimisation, an agent's code is three times longer. It scores very well on the optimisation set but now fails simple tasks it used to handle easily. This note looks at what went wrong, and at what "regularisation" can mean when there are no weights to penalise.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual reading is that the optimiser made one bad edit: roll it back and run more iterations. More iterations make it worse, because the problem is not a single edit but the shape of the optimisation loop itself, which only ever adds.</p>
+
+        <h2 id="how-it-works">3. Three failure modes, now in code</h2>
+        <h3 id="creep">A. Complexity creep</h3>
+        <p>The optimiser sees a failure and adds something to address it: a step, a branch, a retry, a special-case prompt. It rarely deletes anything, so the workflow grows every round. Each addition makes the target tasks pass while making the workflow larger, harder to reason about and more brittle on cases nobody tested. A software analogy: a developer who silences every failing test with one more special-case <code>if</code> gets a green build and a codebase that breaks on the next unseen input.</p>
+        <h3 id="overfit">B. Harness overfitting</h3>
+        <p>The additions are tuned to the specific failures in the optimisation set. They do not transfer, and the bloated workflow often does worse on new hard tasks too, not only on easy ones. Extra steps also add tokens, latency and new ways to fail.</p>
+        <h3 id="forgetting">C. Harness-level forgetting</h3>
+        <p>Nobody re-tested old capabilities. The optimiser only saw current failures, so it had no reason to protect behaviour that was already working.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Weight training</th><th>Harness optimisation</th></tr></thead>
+            <tbody>
+              <tr><td>Parameters</td><td>Prompts, steps, branches, tool code</td></tr>
+              <tr><td>Training set</td><td>Optimisation tasks and their failure traces</td></tr>
+              <tr><td>Overfitting</td><td>Special cases for specific failing tasks</td></tr>
+              <tr><td>Forgetting</td><td>Old capabilities silently broken</td></tr>
+              <tr><td>Weight decay</td><td>A cost on length, steps and tokens</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="better-approach">4. What regularisation means for a harness</h2>
+        <h3 id="invariants">A. Frozen invariants</h3>
+        <p>Extract the core behaviours that must survive and inject them into the optimiser's prompt every round: these steps do not move, these capabilities stay.</p>
+        <p>The remaining measures are standard machine-learning hygiene translated to workflows.</p>
+        <h3 id="held-out">B. Held-out acceptance</h3>
+        <p>Split tasks into an optimisation set the optimiser sees and a validation set it never sees. Accept a change only if it improves the validation score by more than run-to-run noise, not just the optimisation score.</p>
+        <h3 id="regression">C. A regression suite of easy tasks</h3>
+        <p>Keep the simple tasks the original workflow solved and require every proposed workflow to pass them. This turns forgetting from a silent failure into a rejected change.</p>
+        <h3 id="complexity">D. A price on complexity</h3>
+        <p>Score proposals on accuracy minus a penalty for code length, number of steps or tokens per task, or set a hard budget. Explicitly allow, and periodically request, proposals that delete or merge steps, and keep a deletion if it holds accuracy.</p>
+<pre><code class="language-python">def accept(proposal, current):
+    if not passes(proposal, regression_suite):
+        return False
+    gain = score(proposal, validation) - score(current, validation)
+    cost = LAMBDA * (size(proposal) - size(current))
+    return gain - cost &gt; NOISE_MARGIN</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The validation set wears out too</div>
+          <p>If every round is judged on the same validation tasks, the loop slowly overfits them as well. Refresh or rotate them, and keep a final test set that is checked rarely.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>An LLM that rewrites a workflow from benchmark failures is training the harness, and without regularisation it reproduces overfitting and forgetting in code form: a workflow that only grows, gains that do not transfer, and simple tasks that quietly break. Regularise by freezing core invariants in the optimiser's prompt, accepting changes only on held-out improvement above noise, requiring a regression suite of easy tasks, and charging for length and steps while inviting deletions. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Three failure modes</a></li>
+          <li class="toc-sub"><a href="#creep">Complexity creep</a></li>
+          <li class="toc-sub"><a href="#overfit">Harness overfitting</a></li>
+          <li class="toc-sub"><a href="#forgetting">Harness-level forgetting</a></li>
+          <li><a href="#better-approach">4. Regularising a harness</a></li>
+          <li class="toc-sub"><a href="#invariants">Frozen invariants</a></li>
+          <li class="toc-sub"><a href="#held-out">Held-out acceptance</a></li>
+          <li class="toc-sub"><a href="#regression">Regression suite</a></li>
+          <li class="toc-sub"><a href="#complexity">A price on complexity</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-evolved-harness-objective-pivot.html">Reusing a Self-Evolved Agent Harness After an Objective Pivot</a></li>
+          <li><a href="agent-self-modified-selection-meta-overfitting.html">Self-Modified Parent Selection: Evaluating Changes to How an Agent Improves</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

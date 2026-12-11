@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Near-Duplicate Leakage in Code Model Evaluation — System Design Notes</title>
+  <meta name="description" content="How forks, vendored libraries, near-duplicates, copied solutions and sibling files leak across random code splits, and how MinHash deduplication, group-aware and time-based splits and similarity audits fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Near-Duplicate Leakage in Code Model Eva</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Evaluation and benchmarks</span>
+      <h1 class="article-header-title">Near-Duplicate Leakage in Code Model Evaluation</h1>
+      <p class="article-subtitle">A random file-level split of GitHub code puts near-copies of test files in training, so gains often measure memorisation rather than generalisation.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>If a code model's test set is a random 5% of files scraped from GitHub, a big jump on it should first raise suspicion about the split, not excitement about the model. GitHub is among the most duplicated corpora on the internet, so a random <strong>file-level split</strong> almost guarantees <strong>near-duplicate leakage</strong>: the test set is partly inside the training set. Near-deduplicate before splitting, split by duplicate cluster and by time, and trust a gain only if it holds on test examples with no near-twin in training.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Data leakage:</strong> information from the test set reaching training, so the score measures recall of seen data rather than generalisation.</li>
+            <li><strong>Near-duplicate:</strong> two files that are almost identical, differing only in small edits such as a header or a renamed variable.</li>
+            <li><strong>MinHash + LSH:</strong> MinHash compresses each document into a short signature whose overlap estimates the Jaccard similarity of their token sets; locality-sensitive hashing (LSH) buckets similar signatures so near-duplicates can be found without comparing every pair.</li>
+            <li><strong>Group-aware split:</strong> a split where all members of a group (a repository family or duplicate cluster) go to the same side.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team scrapes GitHub, holds out a random 5% of files as a test set, and its new code model posts a big jump on that set. Before anything is announced, the construction of the split itself deserves the first look.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The reflex is to worry about overfitting: inspect the training curves and add regularisation. That is the wrong diagnosis. The model did not overfit its training set in the usual sense. The test set is <em>part of</em> the training set, so a high score there is exactly what memorisation would produce.</p>
+
+        <h2 id="how-it-works">3. How code duplicates leak across a random split</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Source of leakage</th><th>How it crosses the split</th></tr></thead>
+            <tbody>
+              <tr><td>Forks</td><td>A popular repository can have thousands of forks. The same file sits at different paths; one copy lands in train, another in test.</td></tr>
+              <tr><td>Vendored libraries</td><td>The same library code is checked into thousands of repositories under <code>vendor/</code>, <code>third_party/</code> or <code>node_modules/</code>.</td></tr>
+              <tr><td>Near-duplicates</td><td>Files that differ only by a licence header, a renamed variable or a version bump.</td></tr>
+              <tr><td>Copied solutions</td><td>The same answer to a popular coding problem pasted into countless repositories.</td></tr>
+              <tr><td>Sibling files</td><td>Even with no forks, files from one repository share helpers, identifiers and style. Train on <code>models.py</code>, test on <code>utils.py</code>, and the model already knows the API.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Exact hashing only catches byte-identical copies, so it misses most of these.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  R["Scraped files"] --> D["MinHash + LSH<br/>near-dedup"]
+  D --> G["Group by fork network<br/>or duplicate cluster"]
+  G --> T{"Created before<br/>time cutoff?"}
+  T -- "yes" --> TR["Train"]
+  T -- "no" --> TE["Test"]
+  TE --> A["Bucket test items by<br/>similarity to train"]
+          </div>
+          <div class="diagram-caption">Deduplicate, keep groups together, split by time, then audit where the gain comes from.</div>
+        </div>
+
+        <h2 id="better-approach">4. Building a split that measures generalisation</h2>
+        <h3 id="dedup">A. Near-deduplicate before splitting</h3>
+        <p>Use MinHash with LSH to collapse near-identical files into clusters. Pick a similarity threshold, keep one representative or keep the whole cluster together, but never let members straddle the split.</p>
+
+        <h3 id="group-split">B. Use a group-aware split</h3>
+        <p>Split by fork network or duplicate cluster, not by file and not even by repository. Every copy of a file must land on the same side.</p>
+
+        <h3 id="time-split">C. Split by time</h3>
+        <p>Train on code written before a cutoff and test on repositories created after it. That mirrors how the model will actually be used: on code it has not seen yet.</p>
+
+        <h3 id="audit">D. Audit the win</h3>
+        <p>For each test example, find its nearest neighbour in the training set and bucket examples by that similarity. If the gain lives in the high-overlap bucket, the improvement is memorisation, not capability.</p>
+<pre><code class="language-python">sims = [max_jaccard(minhash(x), train_index) for x in test_set]
+for bucket in [(0.0, 0.3), (0.3, 0.7), (0.7, 1.0)]:
+    subset = [x for x, s in zip(test_set, sims) if bucket[0] &lt;= s &lt; bucket[1]]
+    print(bucket, score(new_model, subset) - score(old_model, subset))</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">A caveat</div>
+          <p>A time-based split can still leak: new repositories often vendor old libraries or copy older code. Run deduplication against the whole training set even after a time split.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Splitting scraped code at random by file largely tests what the model has already seen. Forks, vendored libraries, near-duplicates, copied solutions and sibling files from the same repository all put near-copies of test files into training. Near-deduplicate with MinHash and LSH first, split by fork network or duplicate cluster and by time, and break results down by similarity to the training set; trust a jump only if it holds where test examples have no near-twin in training. See <a href="public-ai-evals-lessons.html">lessons from public AI evals</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. How duplicates leak</a></li>
+          <li><a href="#better-approach">4. A better split</a></li>
+          <li class="toc-sub"><a href="#dedup">Near-deduplicate before splitting</a></li>
+          <li class="toc-sub"><a href="#group-split">Use a group-aware split</a></li>
+          <li class="toc-sub"><a href="#time-split">Split by time</a></li>
+          <li class="toc-sub"><a href="#audit">Audit the win</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-execution-benchmark-decay.html">When Execution-Based Coding Benchmarks Decay</a></li>
+          <li><a href="agent-skill-evaluation-from-real-outcomes.html">Measuring a Code-Review Skill by What Humans Did With It</a></li>
+          <li><a href="public-ai-evals-lessons.html">Lessons from 12 Agent Evals</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

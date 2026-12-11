@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Memory Retrieval: When Higher Recall Lowers Answer Accuracy — System Design Notes</title>
+  <meta name="description" content="Why retrieving more memories can make an agent answer worse, how to separate retrieval misses from utilisation misses with conditional accuracy, and how reranking, recency ranking and memory paging fix the reader.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Memory Retrieval</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Context and memory</span>
+      <h1 class="article-header-title">Agent Memory Retrieval: When Higher Recall Lowers Answer Accuracy</h1>
+      <p class="article-subtitle">If raising top-k lifts recall but lowers accuracy, the reader is the bottleneck, and a better embedder only brings harder distractors.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An agent answers questions about past sessions badly. Raising memory retrieval from top-5 to top-50 makes recall of the correct memory jump, yet answer accuracy drops. That pattern says the retriever is no longer the bottleneck; the <strong>reader</strong> is. The right memory is reaching the context and the model cannot use it. A better embedding model makes this worse by pulling in harder distractors. Measure retrieval misses and utilisation misses separately, then retrieve wide and pass narrow.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Recall@k:</strong> the fraction of questions for which the needed memory appears among the k retrieved items.</li>
+            <li><strong>Reader:</strong> the LLM that receives the retrieved memories and writes the answer.</li>
+            <li><strong>Cross-encoder reranker:</strong> a model that reads the query and one stored item together and scores their match. More accurate than comparing embeddings, but too slow to run over a whole store, so it is applied to a shortlist.</li>
+            <li><strong>Lost in the middle:</strong> the finding (Liu et al. 2023) that models use information at the start and end of a long input better than information in the middle.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent keeps getting questions about earlier sessions wrong. The team raises top-k from 5 to 50. Recall of the correct memory jumps, but answer accuracy falls. The proposal on the table is a better embedding model, fine-tuned on the team's own data.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Blaming the embeddings fixes the one component that is already working. Recall went up, so the right memory is now in the prompt. Accuracy went down, so the model is failing to pick it out. The LoCoMo benchmark for very long-term conversational memory (Maharana et al. 2024) is reported to show the same shape: retrieving more memory raised recall but lowered question-answering accuracy.</p>
+
+        <h2 id="how-it-works">3. Why fifty memories hurt</h2>
+        <ul>
+          <li><strong>Context dilution:</strong> one useful memory competes with 49 distractors for the model's attention.</li>
+          <li><strong>Stale facts:</strong> "flight on Tuesday" and "moved to Thursday" sit almost on top of each other in embedding space, so both are retrieved and the model must work out which is current.</li>
+          <li><strong>Lost in the middle:</strong> the right memory may land at position 23 of 50, where models attend least.</li>
+        </ul>
+        <p>A sharper embedder intensifies all three. It is better at finding things that look like the answer: the outdated version of the fact, the near-duplicate, the other session on the same topic. Getting the culprit into the line-up does not help if he is standing next to three near-identical brothers; a sharper photograph does not help the witness choose.</p>
+
+        <h3 id="two-misses">Separate the two kinds of failure</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Failure</th><th>What happened</th><th>What fixes it</th></tr></thead>
+            <tbody>
+              <tr><td>Retrieval miss</td><td>The right memory never reached the context</td><td>Retriever, indexing, query rewriting</td></tr>
+              <tr><td>Utilisation miss</td><td>The right memory was in the context and the answer was still wrong</td><td>What and how much goes into the context</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Track <strong>conditional accuracy</strong>, the accuracy on questions where the right memory was retrieved. If it falls as k grows, the bottleneck is the reader. Plot overall accuracy against k as well and look for the knee, the point after which extra items stop helping.</p>
+<pre><code class="language-python">for k in [3, 5, 10, 20, 50]:
+    hits = [q for q in eval_set if q.gold_id in retrieve(q, k)]
+    recall = len(hits) / len(eval_set)
+    cond_acc = mean(correct(answer(q, k)) for q in hits)
+    print(k, recall, cond_acc)   # falling cond_acc means a reader problem</code></pre>
+
+        <h2 id="better-approach">4. Fixing what goes into the context</h2>
+        <h3 id="rerank">A. Retrieve wide, rerank narrow</h3>
+        <p>Pull 50 items for recall, rerank them with a cross-encoder, and pass only the top 5 to the model. Recall comes from the wide stage; precision comes from the narrow one.</p>
+
+        <h3 id="rank-signals">B. Rank on more than similarity</h3>
+        <p>Add recency and importance to the score, so the newest version of a fact beats the stale one and a critical instruction beats small talk with similar wording.</p>
+
+        <h3 id="merge">C. Resolve outdated facts at write time</h3>
+        <p>When a new memory updates an old one ("moved to Thursday"), merge or invalidate the old entry when writing, so only the current fact is retrievable.</p>
+
+        <h3 id="paging">D. Let the agent page through memory</h3>
+        <p>Instead of a fixed top-k dump, give the agent memory search and read tools, as in MemGPT (Packer et al. 2023), which treats the context window like main memory and pages data in and out of external storage. The agent can then ask a follow-up query when the first results are ambiguous.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Do not trade one miss for the other</div>
+          <p>Cutting k back to 5 without a reranker brings the retrieval misses back. Report both miss types on every change, so a gain on one is not hiding a loss on the other.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Recall says whether the memory reached the model; accuracy says whether the model could use it. When recall rises and accuracy falls with larger k, stop tuning the retriever: distractors, stale near-duplicates and lost-in-the-middle effects are overwhelming the reader. Split retrieval misses from utilisation misses, track conditional accuracy and the accuracy-versus-k knee, and fix the context: retrieve wide and rerank narrow, rank on recency and importance, merge outdated facts at write time, and let the agent page through memory with tools. See <a href="production-rag-indexing-observability.html">production RAG indexing and observability</a> and <a href="embedding-models-rag-retrieval.html">embedding models for RAG</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why fifty memories hurt</a></li>
+          <li class="toc-sub"><a href="#two-misses">Two kinds of failure</a></li>
+          <li><a href="#better-approach">4. Fixing the context</a></li>
+          <li class="toc-sub"><a href="#rerank">Retrieve wide, rerank narrow</a></li>
+          <li class="toc-sub"><a href="#rank-signals">Rank beyond similarity</a></li>
+          <li class="toc-sub"><a href="#merge">Resolve stale facts on write</a></li>
+          <li class="toc-sub"><a href="#paging">Page through memory</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-memory-reflection-three-factor-retrieval.html">Agent Memory Beyond Similarity Search: Reflection and Three-Factor Retrieval</a></li>
+          <li><a href="agent-long-context-window-pruning.html">Long-Context Agents: It Fits Is Not the Same as It Works</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

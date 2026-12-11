@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>17 AI Engineering Concepts: Training, Generation and Retrieval — System Design Notes</title>
+  <meta name="description" content="Seventeen AI engineering concepts explained plainly: self-supervised learning, pretraining, RLHF, autoregressive generation, inference, quantisation, context windows, structured outputs, hallucination and grounding, diffusion, vector search, hybrid retrieval, reranking, chunking, MCP, in-context learning and LoRA.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>AI Engineering Concepts I</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Systems · Concepts</span>
+      <h1 class="article-header-title">17 AI Engineering Concepts: Training, Generation and Retrieval</h1>
+      <p class="article-subtitle">Pretraining, RLHF, next-token generation, quantisation, context windows, structured outputs, vector and hybrid search, reranking, chunking, MCP and LoRA, each with an analogy, a common mistake and why it matters.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>16 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>You do not need to master every AI term before building with language models, but knowing how the core ideas work changes the decisions you make. This note covers 17 of them, from how models are trained (pretraining, self-supervised learning, RLHF), to how they generate output (next-token prediction, inference, quantisation, context windows, structured outputs, hallucination and grounding, diffusion), how they reach outside data (vector search, hybrid retrieval, reranking, chunking, MCP) and how they are adapted cheaply (in-context learning, LoRA). For each: what it is, how it works, an analogy, the common mistake and why it matters.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">How to read this note</div>
+          <p>Each concept follows the same pattern: a one-line definition, a concrete example of how it works, then <strong>Analogy</strong>, <strong>Common mistake</strong> and <strong>Why it matters</strong>. The concepts are grouped by where they sit in the life of a model: training, generation, retrieval and adaptation. Related deep dives: <a href="embedding-models-rag-retrieval.html">embedding models</a>, <a href="production-rag-indexing-observability.html">RAG in production</a> and <a href="llm-powered-autonomous-agents.html">LLM agents</a>.</p>
+        </div>
+
+        <h2 id="training">1. How models are trained</h2>
+
+        <h3 id="self-supervised">Self-supervised learning</h3>
+        <p><strong>What it is:</strong> training where the labels come from the data itself, so no human has to annotate anything.</p>
+        <p>Take the sentence "The cat sat on the mat". Hide "mat" and ask the model to predict it: the sentence already contains the answer. Other versions hide random words in the middle (masked language modelling, used by BERT), or teach a model that two views of the same image belong together and views of different images do not (contrastive learning, used for many embedding models). Because any text, image or audio can be turned into such puzzles, models can learn from enormous unlabelled datasets.</p>
+        <p><strong>Analogy:</strong> learning a language by covering words in a book and guessing them, then checking the page.</p>
+        <p><strong>Common mistake:</strong> assuming "no labels" means "no data work". The model learns whatever patterns the data contains, including duplicates, errors and bias, so the raw collection still needs curation.</p>
+        <p><strong>Why it matters:</strong> it is what made large-scale pretraining possible. Hand-labelling trillions of tokens would be impossible.</p>
+
+        <h3 id="pretraining">Pretraining</h3>
+        <p><strong>What it is:</strong> the first, largest training stage, in which a model learns broad patterns from a huge dataset before any specialised training.</p>
+        <p>For a typical generative language model, pretraining is self-supervised next-token prediction repeated over trillions of tokens. Each wrong prediction produces an error signal that nudges the model's weights. Over many examples, the model picks up grammar, facts, coding patterns and reasoning habits. Other kinds of models pretrain on different puzzles, such as filling in masked parts of the input.</p>
+        <p><strong>Analogy:</strong> a broad general education before a specialised course. The foundation covers many subjects; later training points those abilities at a particular job.</p>
+        <p><strong>Common mistake:</strong> assuming a pretrained model is a ready-made assistant. A model trained only to continue text may continue your question with more questions. Instruction tuning, RLHF and application design shape how it answers requests.</p>
+        <p><strong>Why it matters:</strong> pretraining provides the capabilities that every later stage reuses. Its data decides what the model knows well and where its knowledge has gaps or a cut-off date.</p>
+
+        <h3 id="rlhf">Reinforcement learning from human feedback (RLHF)</h3>
+        <p><strong>What it is:</strong> using human judgments to steer further training towards the responses people prefer.</p>
+        <p>Reviewers see two answers to the same prompt and pick the better one, judging qualities such as helpfulness and how well each follows the instructions. Those comparisons train a <strong>reward model</strong> that scores any response. The language model is then trained further, with reinforcement learning, to produce responses that score higher. Variants such as Direct Preference Optimization (DPO) skip the separate reward model and learn from the preference pairs directly.</p>
+        <p><strong>Analogy:</strong> a coach reviewing practice runs. The athlete improves in whatever direction the coach rewards, so the coach had better reward the right things.</p>
+        <p><strong>Common mistake:</strong> treating the answer reviewers liked best as an answer someone checked. A fluent, confident reply with a small factual slip can win the comparison, and the model then learns to sound convincing. Check accuracy separately from tone and helpfulness.</p>
+        <p><strong>Why it matters:</strong> RLHF is a large part of what turns a raw pretrained model into a useful assistant. The feedback criteria decide which behaviours it learns to favour.</p>
+
+        <h2 id="generation">2. How models generate</h2>
+
+        <h3 id="autoregressive">Autoregressive generation and next-token prediction</h3>
+        <p><strong>What it is:</strong> producing output one token at a time, where each new token is predicted from the prompt plus every token generated so far.</p>
+        <p>At each step the model outputs a probability for every token in its vocabulary. A <strong>sampling</strong> rule picks one: always the most likely (greedy), or a random draw shaped by <strong>temperature</strong> (higher means more varied) and <strong>top-p</strong> (only consider the smallest set of tokens whose probabilities add up to p). The chosen token is appended, and the loop repeats until an end token or a length limit.</p>
+        <p><strong>Analogy:</strong> writing a sentence in pen, one word at a time, without being able to go back and cross anything out.</p>
+        <p><strong>Common mistake:</strong> expecting the model to revise what it already wrote. An early wrong token stays and everything after it builds on it. Ask the model to reason first and answer last, or run a second pass that checks the output.</p>
+        <p><strong>Why it matters:</strong> it explains why response time grows with output length, why streaming is possible, and why the same prompt can produce different answers.</p>
+
+        <h3 id="inference">Inference</h3>
+        <p><strong>What it is:</strong> running a trained model to produce outputs, as opposed to training it.</p>
+        <p>A language model's inference has two phases. <strong>Prefill</strong> processes the whole prompt at once and is limited by raw computing power. <strong>Decode</strong> then generates the answer token by token and is limited mostly by memory bandwidth, because each step reads the model's weights again. Two numbers describe the user's experience: <strong>time to first token</strong> (mostly prefill) and <strong>tokens per second</strong> (decode speed).</p>
+        <p><strong>Analogy:</strong> training is writing the cookbook; inference is cooking from it every time a customer orders.</p>
+        <p><strong>Common mistake:</strong> budgeting only for training. For a popular product, inference runs millions of times a day and usually costs far more over the model's life.</p>
+        <p><strong>Why it matters:</strong> latency, cost per request and how many users one GPU can serve are all inference properties. The <a href="ai-engineering-concepts-production.html">production concepts note</a> covers the main ways to make it faster: KV cache, speculative decoding and continuous batching.</p>
+
+        <h3 id="quantization">Quantisation</h3>
+        <p><strong>What it is:</strong> storing a model's numbers with fewer bits, which cuts memory at the cost of some precision.</p>
+        <p>Weights are usually trained in 16-bit formats. Quantisation converts them to 8-bit or 4-bit integers (or small floating-point formats), with scale factors that map the small integers back to approximate real values. A model quantised from 16 to 4 bits needs roughly a quarter of the memory for its weights, so a model that needed two GPUs may fit on one.</p>
+        <p><strong>Analogy:</strong> recording measurements to the nearest centimetre instead of the nearest millimetre. You keep less detail; whether that matters depends on the job.</p>
+        <p><strong>Common mistake:</strong> assuming a quantised model is always faster and just as good. Speed depends on whether the hardware and software support the format, and quality loss varies by model, method and task. Test both quality and latency on your own workload.</p>
+        <p><strong>Why it matters:</strong> it lets larger models run on smaller or cheaper hardware, including laptops and phones.</p>
+
+        <h3 id="context-windows">Context windows and long-context models</h3>
+        <p><strong>What it is:</strong> the maximum number of tokens a model can consider at once; long-context models raise that limit to hundreds of thousands of tokens or more.</p>
+        <p>Everything shares the window: system instructions, conversation history, retrieved documents, tool results, and the answer being generated. The application decides what goes in and how much room to leave for the reply. Long-context models use techniques such as adjusted position encodings and more efficient attention to stretch the limit.</p>
+        <p><strong>Analogy:</strong> a desk covered in reference pages. A bigger desk holds more pages, but you still have to notice the right detail and connect the right passages.</p>
+        <p><strong>Common mistake:</strong> equating "it fits in the window" with "the model will use all of it". Accuracy often drops for facts buried in the middle of long inputs. Test with questions whose answers sit in different parts of the document, and retrieve focused passages when full-document answers get unreliable.</p>
+        <p><strong>Why it matters:</strong> the window caps what a single request can handle, and every token in it adds cost and latency. <a href="titans-learning-to-memorize-at-test-time.html">Titans</a> shows one research direction for going beyond it.</p>
+
+        <h3 id="structured-outputs">Structured outputs and constrained decoding</h3>
+        <p><strong>What it is:</strong> making the model's output follow an exact format, such as a JSON schema, by restricting which tokens it may generate.</p>
+        <p>The schema defines field names, value types and allowed choices. At each step, <strong>constrained decoding</strong> masks out every token that would break the format, so the model can only pick valid continuations. The result always parses:</p>
+<pre><code class="language-json">{
+  "category": "billing",
+  "priority": "high",
+  "order_id": null
+}</code></pre>
+        <p><strong>Analogy:</strong> a form with fixed fields and drop-down menus. It controls where information goes and which options exist, but not whether the chosen option is right.</p>
+        <p><strong>Common mistake:</strong> taking a well-formed response for a right one. A response can satisfy every schema rule and still put the ticket in the wrong category. Validate the values, and handle refusals and incomplete answers separately.</p>
+        <p><strong>Why it matters:</strong> it removes fragile parsing code and makes model output safe to feed into other software. It solves formatting, not accuracy.</p>
+
+        <h3 id="hallucination">Hallucination, factuality and grounding</h3>
+        <p><strong>What it is:</strong> a hallucination is content presented as true that is false or unsupported. <strong>Factuality</strong> is about whether a claim is correct; <strong>grounding</strong> ties an answer to specific evidence.</p>
+        <p>An assistant gives a confident answer with three citations. One source does not exist; another exists but does not support the claim. The answer looks well researched, but its appearance says nothing about its accuracy. A grounded answer is built from supplied or retrieved material, yet it can still repeat an error if that material is outdated or wrong.</p>
+        <p><strong>Analogy:</strong> a report with footnotes. Footnotes let you trace claims, but you still have to check that the sources exist and say what the report claims.</p>
+        <p><strong>Common mistake:</strong> assuming that an answer with citations has already been checked. Verify that each cited source exists and supports the sentence, and give the system an explicit way to say "not enough evidence" instead of filling gaps with guesses.</p>
+        <p><strong>Why it matters:</strong> separating these ideas tells you where to fix an error: better documents, better retrieval, or stricter checks on the final answer.</p>
+
+        <h3 id="diffusion">Diffusion models</h3>
+        <p><strong>What it is:</strong> generative models that create an output, usually an image, audio or video, by starting from random noise and removing it step by step.</p>
+        <p>In training, real images have increasing amounts of noise added, and the model learns to predict the noise that was added at each level. To generate, the process runs backwards: begin with pure noise and, over many steps, remove part of the noise the model predicts, guided by a text prompt. <strong>Latent diffusion</strong> (Rombach et al. 2022), the basis of Stable Diffusion, runs this process in the compressed latent space of an autoencoder rather than on raw pixels, which makes it much cheaper; the decoder turns the final latent back into an image.</p>
+        <p><strong>Analogy:</strong> a sculptor who starts with a rough block and refines it over many passes until a figure appears.</p>
+        <p><strong>Common mistake:</strong> ignoring the step count. More denoising steps usually mean better quality but slower generation; samplers and distilled models trade these off, and the right point depends on your latency budget.</p>
+        <p><strong>Why it matters:</strong> diffusion powers most modern image, video and audio generation, and it works differently from the token-by-token generation of language models.</p>
+
+        <h2 id="retrieval">3. How models reach outside data</h2>
+
+        <h3 id="vector-search">Vector search and approximate nearest neighbours (ANN)</h3>
+        <p><strong>What it is:</strong> finding items whose embeddings are closest to a query's embedding. ANN methods trade a little accuracy for much faster search.</p>
+        <p>The question is converted into an embedding and compared with the embeddings of millions of documents. <strong>Exact</strong> search compares against every vector and is guaranteed to find the true nearest ones, but is slow at scale. <strong>Approximate</strong> search uses an index, such as HNSW (a layered graph) or IVF (clusters), to inspect only promising regions. How much accuracy is lost depends on the index and its settings.</p>
+        <p><strong>Analogy:</strong> a librarian who points you to the likely shelves. You search a small area instead of every book, and occasionally miss a useful book elsewhere.</p>
+        <p><strong>Common mistake:</strong> choosing the fastest index settings without measuring recall. A fast search that keeps missing the right document is useless. Compare retrieval quality, latency and memory together.</p>
+        <p><strong>Why it matters:</strong> exact search suits small collections that need the true nearest matches; ANN is what makes retrieval over millions or billions of items practical.</p>
+
+        <h3 id="hybrid">Hybrid retrieval</h3>
+        <p><strong>What it is:</strong> combining keyword search (usually BM25) with vector search, so a query benefits from both exact matches and matches by meaning.</p>
+        <p>Run both searches, then merge the ranked lists. A common merge is <strong>Reciprocal Rank Fusion (RRF)</strong>, which ignores the raw scores (they are on different scales) and uses only ranks:</p>
+        <p>$$\text{RRF}(d) = \sum_{r \in \text{rankers}} \frac{1}{k + \text{rank}_r(d)}, \quad k \approx 60$$</p>
+        <p>A document near the top of either list scores well, and one near the top of both scores best.</p>
+        <p><strong>Analogy:</strong> asking two experts, one who knows the exact terms and one who understands the topic, then favouring the answers both recommend.</p>
+        <p><strong>Common mistake:</strong> adding raw BM25 and cosine scores together. They are on different scales, so one method silently dominates. Fuse by rank, or normalise first.</p>
+        <p><strong>Why it matters:</strong> vector search misses exact identifiers such as error codes, product SKUs and names; keyword search misses paraphrases. Hybrid retrieval covers both, and is a common default in production RAG.</p>
+
+        <h3 id="reranking">Retrieval reranking</h3>
+        <p><strong>What it is:</strong> a second, more accurate scoring pass over the top results of a fast first search.</p>
+        <p>The first stage, using embeddings or BM25, retrieves perhaps 50 to 100 candidates quickly. A <strong>reranker</strong>, usually a cross-encoder, then reads the query and each candidate <em>together</em> and scores how well they match. Because it sees both texts at once, it catches relevance that separate embeddings miss. The top few after reranking go to the model.</p>
+        <p><strong>Analogy:</strong> a recruiter skims 100 CVs for keywords, then a hiring manager reads the best 20 carefully.</p>
+        <p><strong>Common mistake:</strong> reranking too many or too few candidates. Reranking thousands is slow and costly; reranking five cannot recover documents the first stage missed. Measure recall of the first stage at the cut-off you choose.</p>
+        <p><strong>Why it matters:</strong> reranking is often the cheapest single improvement to retrieval quality, because it fixes ordering without re-indexing anything.</p>
+
+        <h3 id="chunking">Chunking and document segmentation</h3>
+        <p><strong>What it is:</strong> splitting documents into smaller pieces before embedding them, so each piece can be retrieved on its own.</p>
+        <p>Chunks that are too large blur several topics into one vector; chunks that are too small lose the context needed to understand them. Common approaches: fixed size with overlap (for example 500 tokens with 50 overlapping), splitting on structure (headings, paragraphs, code blocks), semantic chunking (split where the topic changes), and parent-child retrieval (search small chunks, but send the larger section they belong to).</p>
+        <p><strong>Analogy:</strong> cutting a textbook into index cards. Each card must make sense on its own, or the student who pulls it will be confused.</p>
+        <p><strong>Common mistake:</strong> splitting blindly by character count, which cuts tables mid-row, code mid-function and sentences mid-thought. Respect the document's structure, and keep titles or section names with each chunk.</p>
+        <p><strong>Why it matters:</strong> retrieval can only return what the chunks contain. Bad chunking caps quality no matter how good the embedding model is. See the <a href="embedding-models-rag-retrieval.html">embedding models note</a> for more strategies.</p>
+
+        <h3 id="mcp">Model Context Protocol (MCP)</h3>
+        <p><strong>What it is:</strong> an open standard for connecting AI applications to external tools and data sources.</p>
+        <p>An <strong>MCP server</strong> exposes capabilities, such as searching documents or looking up a ticket. The AI application runs an <strong>MCP client</strong> that discovers those capabilities and exchanges requests and results with the server, in one shared format. A server written once works with any compatible application.</p>
+        <p><strong>Analogy:</strong> a standard plug. It saves custom wiring for every device, but plugging something in does not give it permission to do everything.</p>
+        <p><strong>Common mistake:</strong> trusting an MCP server automatically. A server can expose sensitive data or powerful actions. Review what it offers, limit permissions, and require approval for risky actions.</p>
+        <p><strong>Why it matters:</strong> it cuts integration work across tools and applications. The <a href="uber-mcp-gateway-management-platform.html">Uber MCP gateway note</a> shows how one company manages MCP at scale.</p>
+
+        <h2 id="adaptation">4. How models are adapted</h2>
+
+        <h3 id="in-context">In-context learning</h3>
+        <p><strong>What it is:</strong> a model picking up a task from instructions or examples in its prompt, without any change to its weights.</p>
+        <p>Show two examples before the real input:</p>
+<pre><code class="language-text">"My card was charged twice"        → Billing
+"The page crashes when I sign in"  → Technical
+"I can't download my invoice"      → ?</code></pre>
+        <p>The examples show the categories and the output format, and the model follows the pattern. No training run happens. Remove the examples from a later request and the model no longer has them.</p>
+        <p><strong>Analogy:</strong> filling in a form after looking at a completed sample.</p>
+        <p><strong>Common mistake:</strong> using only obvious examples. If every billing example contains the word "invoice", the model may learn the word rather than the category. Include varied wording and hard cases, and test on separate examples.</p>
+        <p><strong>Why it matters:</strong> it is the fastest way to try a task or format before investing in fine-tuning.</p>
+
+        <h3 id="peft">Parameter-efficient fine-tuning (PEFT) and LoRA</h3>
+        <p><strong>What it is:</strong> adapting a model by training only a small number of parameters, or a small set of added ones. <strong>LoRA</strong> (low-rank adaptation) is the most common method.</p>
+        <p>Full fine-tuning updates every weight. LoRA (Hu et al. 2021) freezes the original weights and, for selected layers, trains two thin matrices whose product represents the change to that layer: the layer computes with $W + BA$, where $B$ is $d \times r$, $A$ is $r \times k$ and the rank $r$ is small (often 8 to 64). Their combined size is a tiny fraction of the original. The result is saved as an <strong>adapter</strong> that runs alongside the base model or is merged into its weights. One base model can serve many adapters, one per task or customer.</p>
+        <p><strong>Analogy:</strong> a company handbook with a short supplement for each department. The main handbook stays the same; each supplement adapts it to one role.</p>
+        <p><strong>Common mistake:</strong> assuming an adapter works with any model. It is tied to the exact base model and layers it was trained on. Keep versions matched and test the combination on held-out examples.</p>
+        <p><strong>Why it matters:</strong> it makes specialised models cheap to train and store. The base model still needs its full memory and compute at inference time.</p>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Models learn broad patterns in <strong>pretraining</strong>, made possible by <strong>self-supervised</strong> puzzles, and are shaped into assistants with <strong>RLHF</strong>. They generate <strong>autoregressively</strong>, one token at a time, during <strong>inference</strong>, whose cost <strong>quantisation</strong> reduces, within a <strong>context window</strong> that is not used perfectly; <strong>structured outputs</strong> fix the format but not the facts, and <strong>grounding</strong> ties answers to evidence. <strong>Diffusion</strong> generates images and audio by removing noise. To use outside data, systems <strong>chunk</strong> documents, search them with <strong>vector search</strong> and <strong>hybrid retrieval</strong>, fix the order with <strong>reranking</strong>, and connect tools through <strong>MCP</strong>. To specialise a model, start with <strong>in-context examples</strong> and move to <strong>LoRA</strong> when needed. In every case, the common mistake is mistaking a property that looks right (a citation, a valid schema, a long window, a fast index) for one that has been checked.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#training">1. How models are trained</a></li>
+          <li class="toc-sub"><a href="#self-supervised">Self-supervised learning</a></li>
+          <li class="toc-sub"><a href="#pretraining">Pretraining</a></li>
+          <li class="toc-sub"><a href="#rlhf">RLHF</a></li>
+          <li><a href="#generation">2. How models generate</a></li>
+          <li class="toc-sub"><a href="#autoregressive">Next-token generation</a></li>
+          <li class="toc-sub"><a href="#inference">Inference</a></li>
+          <li class="toc-sub"><a href="#quantization">Quantisation</a></li>
+          <li class="toc-sub"><a href="#context-windows">Context windows</a></li>
+          <li class="toc-sub"><a href="#structured-outputs">Structured outputs</a></li>
+          <li class="toc-sub"><a href="#hallucination">Hallucination and grounding</a></li>
+          <li class="toc-sub"><a href="#diffusion">Diffusion models</a></li>
+          <li><a href="#retrieval">3. Reaching outside data</a></li>
+          <li class="toc-sub"><a href="#vector-search">Vector search and ANN</a></li>
+          <li class="toc-sub"><a href="#hybrid">Hybrid retrieval</a></li>
+          <li class="toc-sub"><a href="#reranking">Reranking</a></li>
+          <li class="toc-sub"><a href="#chunking">Chunking</a></li>
+          <li class="toc-sub"><a href="#mcp">MCP</a></li>
+          <li><a href="#adaptation">4. Adapting models</a></li>
+          <li class="toc-sub"><a href="#in-context">In-context learning</a></li>
+          <li class="toc-sub"><a href="#peft">PEFT and LoRA</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+          <li><a href="embedding-models-rag-retrieval.html">Embedding Models for AI Apps</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

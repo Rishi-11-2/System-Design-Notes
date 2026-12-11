@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Harness Overfitting in Agent Fine-Tuning — System Design Notes</title>
+  <meta name="description" content="Why an agent fine-tuned on trajectories from one harness collapses in another, how teacher forcing compounds the error, and how the Agent Data Protocol, multi-harness data and cross-harness evals fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Harness Overfitting in Agent Fine-Tuning</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Harness Overfitting in Agent Fine-Tuning</h1>
+      <p class="article-subtitle">SFT on single-harness trajectories teaches the harness's dialect along with the task, so the agent collapses elsewhere; fix it with harness-neutral data.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An agent fine-tuned on 50K trajectories collected through one harness can collapse when run in a different harness on the same kind of task, with the same weights. Supervised fine-tuning (SFT) copies every assistant action in the recordings, so the model learns the <strong>harness's dialect</strong> (tool syntax, action space, observation format, context conventions, habits) along with the task. This is <strong>harness overfitting</strong>, and the fix is in the data: harness-neutral storage, multi-harness rendering and cross-harness evaluation.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Agent harness:</strong> the software around the model that defines its tools, formats observations, manages context and runs the loop.</li>
+            <li><strong>Teacher forcing:</strong> training each step to predict the recorded next action given the recorded history, never the model's own earlier outputs.</li>
+            <li><strong>Off-distribution:</strong> inputs unlike anything seen during training, where the model's behaviour is unreliable.</li>
+            <li><strong>Agent Data Protocol (ADP):</strong> a lightweight standard format for agent trajectories, proposed in 2025, so datasets can be converted once and rendered out to many training frameworks.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent is fine-tuned on 50K trajectories, all collected through one agent harness. A customer runs it in a different harness on the same kind of task, and performance collapses. Same weights, same task. The interesting part is what the model actually learned.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The first guess is that the new harness has a different system prompt, so tweak the prompt, add a few examples, maybe collect more data from the same source. The cause sits in what the model was trained on, so no amount of prompt editing reaches it. More data from the same harness only deepens the same habits.</p>
+
+        <h2 id="how-it-works">3. What SFT actually imitates</h2>
+        <p>The SFT loss rewards reproducing every assistant action in the recording. Alongside "how to fix the bug", the model therefore learns everything about how that one harness expresses the work:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>What was learned</th><th>Example</th><th>What breaks in a new harness</th></tr></thead>
+            <tbody>
+              <tr><td>Tool-call syntax</td><td>The exact schema one harness parses</td><td>Malformed or hallucinated calls</td></tr>
+              <tr><td>Action space</td><td>Bash plus one particular file-edit primitive</td><td>The learned moves no longer exist</td></tr>
+              <tr><td>Observation format</td><td>Truncation style; raw HTML versus an accessibility tree</td><td>States the model was never conditioned on</td></tr>
+              <tr><td>Context conventions</td><td>System prompt, long-history handling, how a turn ends</td><td>Confusion about where it is in the loop</td></tr>
+              <tr><td>Habits</td><td>Commentary, repeated commands, one way of solving</td><td>Rigid behaviour that no longer fits</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 id="collapse">Why it collapses rather than degrades</h3>
+        <p>Under teacher forcing, training only grades the next action on prefixes recorded in the original harness. In the new harness, the first unfamiliar observation pushes the model off-distribution, its next action is slightly wrong, and that error feeds into every later step. Low training loss promises nothing about states the model never visited.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  O["Unfamiliar observation<br/>in harness B"] --> A1["Slightly wrong action"]
+  A1 --> O2["Even less familiar<br/>state"]
+  O2 --> A2["Worse action"]
+  A2 --> F["Run collapses"]
+          </div>
+          <div class="diagram-caption">Errors compound because the model was never trained on its own mistakes.</div>
+        </div>
+
+        <h2 id="better-approach">4. Fixing it in the data</h2>
+        <h3 id="multi-harness">A. Collect across several harnesses</h3>
+        <p>Only by seeing the same task expressed through different conventions can the model separate the task from the conventions.</p>
+
+        <h3 id="neutral">B. Store data harness-neutral</h3>
+        <p>Use an interlingua format such as the Agent Data Protocol: convert each dataset once into a standard schema, keep both HTML and accessibility-tree observations, then render out to each target harness. With N datasets and M harnesses, that is N+M converters instead of N×M. The ADP authors unified 13 existing agent datasets this way.</p>
+<pre><code class="language-python">neutral = [to_adp(d) for d in datasets]              # N converters
+for harness in target_harnesses:                      # M renderers
+    train_data += [render(t, harness) for t in neutral]</code></pre>
+
+        <h3 id="mix">C. Mix diverse task sources</h3>
+        <p>Mixtures beat single-source training, even on the source domain's own benchmark.</p>
+
+        <h3 id="cross-eval">D. Evaluate in harnesses you did not train on</h3>
+        <p>Keep at least one held-out harness in the eval suite. Read published numbers carefully too, since some report the best result across several harnesses.</p>
+
+        <h3 id="template">E. Match the serving template exactly</h3>
+        <p>A mismatched chat template at serving time is the same bug at the token level.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The trade-off</div>
+          <p>If the model will only ever run in one harness, specialising to it can be a deliberate choice. The mistake is shipping a harness-specific model while claiming general agent capability.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>SFT on single-harness trajectories teaches the harness's tool syntax, action space, observation format, context conventions and habits along with the task, and teacher forcing means one unfamiliar observation can snowball into collapse. Prompt tweaks cannot undo that. Collect across harnesses, store trajectories in a neutral format such as the Agent Data Protocol and render them to each target (N+M converters, not N×M), mix task sources, evaluate in harnesses held out from training, and match the serving template exactly. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. What SFT imitates</a></li>
+          <li class="toc-sub"><a href="#collapse">Why it collapses rather than degrades</a></li>
+          <li><a href="#better-approach">4. Fixing it in the data</a></li>
+          <li class="toc-sub"><a href="#multi-harness">Collect across several harnesses</a></li>
+          <li class="toc-sub"><a href="#neutral">Store data harness-neutral</a></li>
+          <li class="toc-sub"><a href="#mix">Mix diverse task sources</a></li>
+          <li class="toc-sub"><a href="#cross-eval">Evaluate in harnesses you did not train on</a></li>
+          <li class="toc-sub"><a href="#template">Match the serving template exactly</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-vlm-judge-as-rl-reward.html">VLM Judges as RL Rewards for Computer-Use Agents</a></li>
+          <li><a href="agent-rest-em-vs-policy-gradient.html">Rejection-Sampling Fine-Tuning vs Policy Gradient: Where ReST-EM Hits a Ceiling</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

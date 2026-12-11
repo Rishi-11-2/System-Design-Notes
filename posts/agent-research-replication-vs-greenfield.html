@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Research Agents: Why Replication Success Doesn't Predict Greenfield Studies — System Design Notes</title>
+  <meta name="description" content="Why an agent that replicates a published study may still fail at new research from a brief: the design, expert prompt and correctness oracle all disappear, and how design checkpoints and separate evals help.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Research Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Evaluation and benchmarks</span>
+      <h1 class="article-header-title">Research Agents: Why Replication Success Doesn't Predict Greenfield Studies</h1>
+      <p class="article-subtitle">Replication tests execution against a specification with an answer key; a new study from a short brief tests judgement with no oracle.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A research agent that successfully replicates a published study has shown it can <strong>execute</strong> a fully specified method. Running a new study from a one-paragraph brief tests something else: <strong>judgement</strong> about what to study and how, with no answer key to check against. In a replication, the paper supplies the design, a long expert prompt supplies the tacit knowledge, and the original results act as an oracle. A greenfield brief removes all three, so the first success says little about the second task. Evidence from Agents4Science and from executed LLM research ideas points the same way.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Replication study:</strong> re-running a published study's method, often on new data, to see whether its findings hold.</li>
+            <li><strong>Greenfield study:</strong> research started from scratch, where the research question, variables, model and checks all have to be chosen.</li>
+            <li><strong>Task underspecification:</strong> a brief that leaves the most consequential choices unmade, so the agent settles them with whatever generic default seems plausible.</li>
+            <li><strong>Oracle availability:</strong> whether a task has a cheap, independent way to tell right from wrong.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent applies a published paper's exact methodology to fresh election data, guided by a long prompt written in the style of an academic advisor, and the replication goes well. Product now wants the same agent to run new studies from a one-paragraph brief. The first success turns out to be a weak predictor of the second, and the reasons are specific.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"Greenfield is harder, so use a stronger model and a better prompt" is true and not useful. It does not identify <em>what</em> got harder, so it cannot guide what to build or how to evaluate. The real change is that, in the replication, the hardest part of the research was done before the agent wrote any code.</p>
+
+        <h2 id="how-it-works">3. Three supports a replication quietly provides</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Support</th><th>Replication</th><th>Greenfield from a brief</th></tr></thead>
+            <tbody>
+              <tr><td>Study design</td><td>Given by the original paper</td><td>Must be invented</td></tr>
+              <tr><td>Expert judgement</td><td>Written into the long advisor prompt</td><td>Absent; one paragraph</td></tr>
+              <tr><td>Correctness check</td><td>Compare with the published results</td><td>No reference to compare with</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 id="spec">The specification was the answer key</h3>
+        <p>The original paper had already fixed the research question, the variables, the statistical model and the robustness checks. The agent's job was execution: load, clean, run, write. In a greenfield study, choosing those things <em>is</em> the job.</p>
+
+        <h3 id="prompt">The long prompt was compressed expertise</h3>
+        <p>The advisor-style prompt was not extra context. It encoded a senior researcher's unwritten know-how: which quantities matter, which pitfalls to steer around, and when the work counts as finished. A one-paragraph brief strips that layer out, so the agent must now produce the judgement it was previously handed.</p>
+
+        <h3 id="oracle">The oracle disappears</h3>
+        <p>A replication checks itself: do the estimates land near the original, and does the effect point the same way? A new study has no such reference. Mistakes no longer announce themselves; a badly designed study still yields a tidy, convincing table. It is like a cook who recreates a signature dish perfectly from a new supplier's ingredients: impressive, but no evidence they can design next season's menu.</p>
+
+        <h3 id="evidence">What the evidence shows</h3>
+        <ul>
+          <li><strong>Agents4Science 2025</strong>, a conference where an AI system had to be the primary author, received 315 submissions and accepted 48. Its organisers report that human involvement was highest in hypothesis development and experimental design, while AI worked more autonomously on analysis and writing. Fully AI-driven papers made up 23.3% of submissions but 14.9% of accepted papers, which the organisers read as a sign that stronger work tended to involve more human input.</li>
+          <li><strong>"The Ideation-Execution Gap"</strong> (Si, Hashimoto and Yang 2025) had 43 expert researchers each spend over 100 hours executing randomly assigned ideas. LLM-generated ideas had scored higher than human ideas before execution, then lost significantly more score on every metric once executed, and on many metrics the ranking flipped in favour of human ideas.</li>
+        </ul>
+
+        <h2 id="better-approach">4. Building for greenfield work</h2>
+        <h3 id="execution">A. Keep the agent on execution</h3>
+        <p>Use it where it has proven itself: carrying out a specified design quickly and reproducibly.</p>
+
+        <h3 id="checkpoint">B. Add a design checkpoint</h3>
+        <p>The agent proposes the research question, hypotheses, method and failure criteria in a short design document. A domain expert approves or edits it before any compute is spent. This restores the judgement layer and creates a reference to check the results against.</p>
+
+        <h3 id="eval">C. Build a greenfield evaluation set</h3>
+        <p>Do not extrapolate from a replication benchmark. Evaluate design quality directly, for example by having experts score proposed designs, or by seeding briefs where the obvious default design is known to be wrong.</p>
+
+        <h3 id="artifact">D. Treat the advisor prompt as a product artefact</h3>
+        <p>Capture it, version it and reuse it. It is the most valuable part of the replication setup, and much of it transfers to new studies in the same field.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Plausible is not correct</div>
+          <p>Without an oracle, review effort has to move upstream to the design, because a polished final report is no evidence the study asked the right question in the right way.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A replication tests execution against a specification with an answer key; a greenfield study tests judgement with no oracle. The original paper supplied the design, the long prompt supplied expert knowledge, and the published results supplied a correctness check, and a one-paragraph brief removes all three. Agents4Science found human input concentrated in ideation and design, and executed LLM research ideas lost their pre-execution lead over human ideas. Keep the agent on execution, add an expert-approved design checkpoint, build a separate greenfield evaluation, and version the advisor prompt. See the <a href="public-ai-evals-lessons.html">AI evals lessons note</a> and the <a href="llm-powered-autonomous-agents.html">autonomous agents note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Three hidden supports</a></li>
+          <li class="toc-sub"><a href="#spec">The spec was the answer key</a></li>
+          <li class="toc-sub"><a href="#prompt">The prompt was expertise</a></li>
+          <li class="toc-sub"><a href="#oracle">The oracle disappears</a></li>
+          <li class="toc-sub"><a href="#evidence">What the evidence shows</a></li>
+          <li><a href="#better-approach">4. Building for greenfield</a></li>
+          <li class="toc-sub"><a href="#execution">Keep the agent on execution</a></li>
+          <li class="toc-sub"><a href="#checkpoint">Add a design checkpoint</a></li>
+          <li class="toc-sub"><a href="#eval">A greenfield eval set</a></li>
+          <li class="toc-sub"><a href="#artifact">Version the advisor prompt</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-llm-judge-selectivity-vs-validity.html">Closed-Loop AI Review: Selectivity Is Not Validity</a></li>
+          <li><a href="agent-stateful-eval-codebase-entropy.html">Stateful Evaluation for Coding Agents: Measuring Codebase Entropy Over Many Tasks</a></li>
+          <li><a href="public-ai-evals-lessons.html">Lessons from 12 Agent Evals</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

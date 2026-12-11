@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Measuring a Code-Review Skill by What Humans Did With It — System Design Notes</title>
+  <meta name="description" content="How to build a production feedback loop for an agent&#x27;s code-review skill: outcome labels on real PRs, failure clustering, versioned skill diffs, baseline gating, and precision paired with a missed-bug recall proxy.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Measuring a Code-Review Skill by What Hu</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Evaluation and benchmarks</span>
+      <h1 class="article-header-title">Measuring a Code-Review Skill by What Humans Did With It</h1>
+      <p class="article-subtitle">A skill with no outcome signal is a hypothesis; label review comments by real outcomes, mine patterns, and gate versioned edits against a no-skill baseline.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Until a skill is measured against outcomes it is only an untested assumption, and benchmarks such as SkillsBench show skills can hurt performance on some tasks. For a code-review skill, the ground truth is what humans <em>did</em> with each comment. Label comments as addressed, ignored or pushed back; aggregate across hundreds of PRs to find failure patterns; ship targeted, versioned edits gated against a no-skill baseline. Because acceptance rate alone is easy to game, track <strong>precision</strong> and a <strong>recall proxy</strong> for missed bugs together.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>LLM judge:</strong> a model used to label or score outputs in place of a human rater.</li>
+            <li><strong>Comment acceptance rate:</strong> the share of an automated reviewer's comments that the PR author acted on.</li>
+            <li><strong>Goodhart's law:</strong> when a measure becomes a target, it stops being a good measure, because the system learns to move the number rather than the thing it stood for.</li>
+            <li><strong>Held-out set:</strong> examples kept aside and never used to tune the system, so they give an honest score.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team shipped a code-review skill for its coding agent six months ago, and nobody knows whether it helps. What is needed is a production feedback loop that measures the skill's quality from real pull requests and turns that evidence into concrete edits to the skill.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual plan is to have an LLM judge score each review, then ask a model to improve the prompt. A judge rating comments on their own measures how persuasive they read, which says little about whether authors changed their code because of them. The assumption that "we wrote it, so it helps" is not evidence either; an unmeasured <code>SKILL.md</code> still costs context on every call, whether or not it earns its place.</p>
+
+        <h2 id="how-it-works">3. Outcome signals and how they can be gamed</h2>
+        <p>Every review comment has an observable outcome. After a comment is posted, the PR's later diff shows whether the author changed the code it pointed at, ignored it, or replied to argue. A judge reading the comment together with the following diff can label it <strong>addressed</strong>, <strong>ignored</strong> or <strong>pushed back</strong>. That is a far more grounded label than "is this a good comment?".</p>
+        <p>The natural core metric is comment acceptance rate. But it has an obvious exploit: an agent that posts two trivial nits per PR can reach 100% acceptance while catching zero bugs. So it has to be paired with something that measures what was missed:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Metric</th><th>Definition</th><th>What it catches</th></tr></thead>
+            <tbody>
+              <tr><td>Precision</td><td>Accepted comments ÷ posted comments</td><td>Noisy, ignored suggestions</td></tr>
+              <tr><td>Recall proxy</td><td>Reverts, hotfixes and bugs later traced to code the review saw but did not flag</td><td>A reviewer that stays quiet to look accurate</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h2 id="better-approach">4. A closed loop for skill quality</h2>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  C["Review comments<br/>on real PRs"] --> L["Judge labels: addressed,<br/>ignored, pushed back"]
+  L --> G["Cluster failure modes<br/>over many PRs"]
+  G --> E["Model proposes<br/>SKILL.md diff"]
+  E --> H["Human approves,<br/>version bumped"]
+  H --> R["Replay on held-out PRs<br/>vs current and no skill"]
+  R --> C
+          </div>
+          <div class="diagram-caption">Evidence from real outcomes drives small, gated, versioned edits.</div>
+        </div>
+
+        <h3 id="instrument">A. Instrument the ground truth</h3>
+        <p>Run a judge over the PR diff after each comment and label the outcome. Store the label with the comment, the skill version and the repository.</p>
+
+        <h3 id="aggregate">B. Aggregate before concluding</h3>
+        <p>One PR is an anecdote; hundreds or thousands are a signal. Give the labelled comments to a reasoning model to cluster failure modes. Typical clusters look like: suggestions that ignore repository conventions get ignored; nits on generated files get dismissed; flags for missing tests get fixed.</p>
+
+        <h3 id="diff">C. Ship a diff, not a rewrite</h3>
+        <p>Have the model propose targeted <code>SKILL.md</code> edits: add a rule, cut a noisy section, or move rarely used guidance into a <code>references/</code> file. A human approves the diff and the skill is versioned like code.</p>
+
+        <h3 id="gate">D. Gate every version</h3>
+        <p>Replay each new version on held-out PRs against the current version and a no-skill baseline, and compare both precision and the recall proxy.</p>
+<pre><code class="language-python">for version in [no_skill, current, proposed]:
+    scores[version] = replay(held_out_prs, skill=version)
+promote = (scores[proposed].precision &gt;= scores[current].precision
+           and scores[proposed].missed_bugs &lt;= scores[current].missed_bugs)</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Audit the judge</div>
+          <p>The labeller is a model too. Sample its labels against human judgement regularly; a noisy judge quietly corrupts every edit made downstream of it.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Treat every skill as an assumption to be tested against real outcomes. Label each review comment by what the author did with it, aggregate over many PRs to cluster failure modes, have a model propose small <code>SKILL.md</code> diffs that a human approves and versions, and promote a version only if it beats both the current version and a no-skill baseline on held-out PRs. Track precision alongside a recall proxy built from reverts, hotfixes and later bugs, because acceptance rate alone rewards trivial nits, and audit the judge doing the labelling. See <a href="public-ai-evals-lessons.html">lessons from public AI evals</a> and the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Outcome signals</a></li>
+          <li><a href="#better-approach">4. A closed loop</a></li>
+          <li class="toc-sub"><a href="#instrument">Instrument the ground truth</a></li>
+          <li class="toc-sub"><a href="#aggregate">Aggregate before concluding</a></li>
+          <li class="toc-sub"><a href="#diff">Ship a diff, not a rewrite</a></li>
+          <li class="toc-sub"><a href="#gate">Gate every version</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-code-eval-near-duplicate-leakage.html">Near-Duplicate Leakage in Code Model Evaluation</a></li>
+          <li><a href="agent-execution-benchmark-decay.html">When Execution-Based Coding Benchmarks Decay</a></li>
+          <li><a href="public-ai-evals-lessons.html">Lessons from 12 Agent Evals</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

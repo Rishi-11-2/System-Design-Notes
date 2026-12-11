@@ -3230,6 +3230,1342 @@ const ARTICLES_DATA = [
       "HumanEval",
       "LLM Agents"
     ]
+  },
+  {
+    "id": "ai-engineering-concepts-models-retrieval",
+    "slug": "ai-engineering-concepts-models-retrieval.html",
+    "title": "17 AI Engineering Concepts: Training, Generation and Retrieval",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "ai-systems",
+    "readTime": "16 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Systems \u00b7 Concepts",
+    "excerpt": "Seventeen core AI engineering concepts, from pretraining and RLHF to quantisation, structured outputs, hybrid retrieval, reranking, chunking, MCP and LoRA, each with how it works, an analogy, the common mistake and why it matters.",
+    "tags": [
+      "AI Engineering",
+      "LLM Fundamentals",
+      "RLHF",
+      "Quantization",
+      "Vector Search",
+      "Hybrid Retrieval",
+      "LoRA",
+      "MCP"
+    ]
+  },
+  {
+    "id": "ai-engineering-concepts-production",
+    "slug": "ai-engineering-concepts-production.html",
+    "title": "16 AI Engineering Concepts for Running AI in Production",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "ai-systems",
+    "readTime": "16 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Systems \u00b7 Concepts",
+    "excerpt": "Sixteen concepts for running AI in production: prompt injection, observability, MLOps, checkpointing, KV cache, speculative decoding, continuous batching, model routing, BM25, semantic search, vector databases and query rewriting.",
+    "tags": [
+      "AI Engineering",
+      "Production AI",
+      "KV Cache",
+      "Speculative Decoding",
+      "Prompt Injection",
+      "BM25",
+      "Model Routing",
+      "Observability"
+    ]
+  },
+  {
+    "id": "agent-code-execution-sandbox-blast-radius",
+    "slug": "agent-code-execution-sandbox-blast-radius.html",
+    "title": "Code Execution for Agents: A Meta-Tool That Needs a Sandbox",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Tools and skills",
+    "excerpt": "Code execution lets one agent action replace a dozen tool calls, but it also unlocks an unbounded action space. The controls that keep the gains while containing the blast radius.",
+    "tags": [
+      "AI Agents",
+      "Code Execution",
+      "CodeAct",
+      "Sandboxing",
+      "Tool Use",
+      "Security"
+    ]
+  },
+  {
+    "id": "agent-skill-overload-selection-not-storage",
+    "slug": "agent-skill-overload-selection-not-storage.html",
+    "title": "Skill Overload: Why More Agent Skills Can Lower Success",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Tools and skills",
+    "excerpt": "Forty short skills can make a coding agent worse without straining the context budget. The cost is in choosing between them, and ablations show where it bites.",
+    "tags": [
+      "AI Agents",
+      "Agent Skills",
+      "Progressive Disclosure",
+      "Ablation",
+      "Coding Agents"
+    ]
+  },
+  {
+    "id": "agent-tool-call-format-model-swap",
+    "slug": "agent-tool-call-format-model-swap.html",
+    "title": "Silent Tool-Call Failures After a Model Swap",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Tools and skills",
+    "excerpt": "Same prompts, same schemas, new model, and tool calls silently stop. Each model family emits tool calls in its own dialect, and the harness has to be told.",
+    "tags": [
+      "AI Agents",
+      "Tool Calling",
+      "Chat Templates",
+      "Inference Serving",
+      "Testing"
+    ]
+  },
+  {
+    "id": "agent-skill-triggering-as-routing",
+    "slug": "agent-skill-triggering-as-routing.html",
+    "title": "Debugging Agent Skill Triggers as a Routing Problem",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Tools and skills",
+    "excerpt": "When an agent ignores a useful skill or loads the wrong one, the fix is rarely in the skill body. The description is a routing classifier, and it needs a trigger eval.",
+    "tags": [
+      "AI Agents",
+      "Agent Skills",
+      "Routing",
+      "Evaluation",
+      "Progressive Disclosure"
+    ]
+  },
+  {
+    "id": "agent-orphaned-tool-calls-crash-recovery",
+    "slug": "agent-orphaned-tool-calls-crash-recovery.html",
+    "title": "Orphaned Tool Calls: Making Agent History Crash-Safe",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "After a crash the API rejects the agent's entire saved history, and retries never help. The culprit is an orphaned tool call, and the fix is to treat history as a transaction log.",
+    "tags": [
+      "AI Agents",
+      "Tool Calling",
+      "Fault Tolerance",
+      "Idempotency",
+      "Durable Execution"
+    ]
+  },
+  {
+    "id": "agent-skills-from-experience-not-intent",
+    "slug": "agent-skills-from-experience-not-intent.html",
+    "title": "Agent Skills Should Come From Experience, Not Task Descriptions",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Tools and skills",
+    "excerpt": "Having an agent write its own skills from the task description sounds efficient, yet benchmarks report it performing worse than no skills. Skills work when they compress real experience.",
+    "tags": [
+      "AI Agents",
+      "Agent Skills",
+      "Skill Induction",
+      "SkillsBench",
+      "Trajectories"
+    ]
+  },
+  {
+    "id": "agent-skill-evaluation-from-real-outcomes",
+    "slug": "agent-skill-evaluation-from-real-outcomes.html",
+    "title": "Measuring a Code-Review Skill by What Humans Did With It",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Evaluation and benchmarks",
+    "excerpt": "Nobody knows whether a six-month-old code-review skill helps. Measure it by what authors did with its comments, and guard the metric against trivially accepted nits.",
+    "tags": [
+      "AI Agents",
+      "Agent Skills",
+      "Code Review",
+      "LLM-as-Judge",
+      "Feedback Loops"
+    ]
+  },
+  {
+    "id": "agent-role-based-teams-vs-task-graphs",
+    "slug": "agent-role-based-teams-vs-task-graphs.html",
+    "title": "Role-Based Agent Teams vs Task Dependency Graphs",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Multi-agent systems",
+    "excerpt": "A PM, coder and tester agent team wins on standard issues and falls apart on anything else. Fixed roles freeze the plan and every handoff loses information.",
+    "tags": [
+      "Multi-Agent Systems",
+      "AI Agents",
+      "Task Decomposition",
+      "Planning",
+      "Context Management"
+    ]
+  },
+  {
+    "id": "agent-code-tokenizer-prompt-boundary",
+    "slug": "agent-code-tokenizer-prompt-boundary.html",
+    "title": "Code Tokenizers and the Prompt Boundary Problem",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Sequences 40% shorter and lower loss, yet worse autocomplete. Loss is measured on finished files, but completion happens mid-token at the cursor.",
+    "tags": [
+      "Tokenization",
+      "Code Completion",
+      "Evaluation",
+      "Token Healing",
+      "LLM Training"
+    ]
+  },
+  {
+    "id": "agent-code-eval-near-duplicate-leakage",
+    "slug": "agent-code-eval-near-duplicate-leakage.html",
+    "title": "Near-Duplicate Leakage in Code Model Evaluation",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Evaluation and benchmarks",
+    "excerpt": "A big jump on a random 5% of GitHub files is a warning sign. Forks and vendored code put the test set inside the training set.",
+    "tags": [
+      "Data Leakage",
+      "Deduplication",
+      "MinHash",
+      "Code LLMs",
+      "Evaluation"
+    ]
+  },
+  {
+    "id": "agent-execution-benchmark-decay",
+    "slug": "agent-execution-benchmark-decay.html",
+    "title": "When Execution-Based Coding Benchmarks Decay",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Evaluation and benchmarks",
+    "excerpt": "A model everyone agrees is stronger scores lower than last quarter's. Before blaming it, check whether the benchmark still works.",
+    "tags": [
+      "Coding Agents",
+      "Benchmarks",
+      "Evaluation",
+      "Docker",
+      "Reproducibility"
+    ]
+  },
+  {
+    "id": "agent-code-rl-reward-beyond-tests",
+    "slug": "agent-code-rl-reward-beyond-tests.html",
+    "title": "Code RL Rewards Beyond Passing Tests",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Six weeks of RL on 'all tests pass' raises pass rates and produces slow, comment-heavy code. Tests define correct, not good, and a judge is easy to game.",
+    "tags": [
+      "Reinforcement Learning",
+      "Reward Design",
+      "Code Generation",
+      "Reward Hacking",
+      "NoFunEval"
+    ]
+  },
+  {
+    "id": "agent-coding-language-prior-python",
+    "slug": "agent-coding-language-prior-python.html",
+    "title": "Why Coding Agents Drift Back to Python",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Coding agents",
+    "excerpt": "The agent ports a pipeline to Rust flawlessly, then writes Python on every later task. It is a distribution problem, and one instruction cannot override it.",
+    "tags": [
+      "Coding Agents",
+      "Language Bias",
+      "AGENTS.md",
+      "Rust",
+      "Reinforcement Learning"
+    ]
+  },
+  {
+    "id": "agent-computer-use-screenshot-memory",
+    "slug": "agent-computer-use-screenshot-memory.html",
+    "title": "Screenshot Memory for Long-Horizon Computer-Use Agents",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "Solid at 15 steps, repeating itself by step 80 of 300. The context is not full, it is noisy, and more screenshots only make it worse.",
+    "tags": [
+      "Computer-Use Agents",
+      "Context Engineering",
+      "Agent Memory",
+      "Long-Horizon Tasks",
+      "Context Rot"
+    ]
+  },
+  {
+    "id": "agent-negative-constraints-side-effects",
+    "slug": "agent-negative-constraints-side-effects.html",
+    "title": "Enforcing Negative Constraints in Computer-Use Agents",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Safety and security",
+    "excerpt": "The mug is in the cart and the check passes, but did the agent also buy it? Outcome checks are blind to side effects, and prompts cannot prevent them.",
+    "tags": [
+      "Computer-Use Agents",
+      "Agent Safety",
+      "Evaluation",
+      "Guardrails",
+      "Side Effects"
+    ]
+  },
+  {
+    "id": "agent-vlm-judge-as-rl-reward",
+    "slug": "agent-vlm-judge-as-rl-reward.html",
+    "title": "VLM Judges as RL Rewards for Computer-Use Agents",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "An 85%-agreement VLM judge looks good enough to reward a computer-use agent. Once the policy optimises against it, the 15% becomes a map of exploits.",
+    "tags": [
+      "Reinforcement Learning",
+      "LLM-as-Judge",
+      "Reward Hacking",
+      "Computer-Use Agents",
+      "Evaluation"
+    ]
+  },
+  {
+    "id": "agent-sft-harness-overfitting",
+    "slug": "agent-sft-harness-overfitting.html",
+    "title": "Harness Overfitting in Agent Fine-Tuning",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Same weights, same task, different harness, and performance collapses. Supervised fine-tuning learned the trajectory format, not just the task.",
+    "tags": [
+      "Fine-Tuning",
+      "AI Agents",
+      "Agent Data Protocol",
+      "Generalisation",
+      "Training Data"
+    ]
+  },
+  {
+    "id": "agent-rest-em-vs-policy-gradient",
+    "slug": "agent-rest-em-vs-policy-gradient.html",
+    "title": "Rejection-Sampling Fine-Tuning vs Policy Gradient: Where ReST-EM Hits a Ceiling",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Sample, keep what passes, fine-tune, repeat. With 0/1 rewards that loop is REINFORCE without a baseline, and the information it throws away is exactly what advantage-based RL learns from.",
+    "tags": [
+      "Reinforcement Learning",
+      "ReST-EM",
+      "GRPO",
+      "Policy Gradient",
+      "Fine-Tuning"
+    ]
+  },
+  {
+    "id": "agent-pipeline-vs-loop-model-harness-fit",
+    "slug": "agent-pipeline-vs-loop-model-harness-fit.html",
+    "title": "Fixed Pipeline vs Agent Loop: What Agentless Really Showed About Coding Agents",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Coding agents",
+    "excerpt": "A fixed localise-then-patch pipeline beats your coding agent. That is a training signal, not an architecture verdict: diagnose trajectories, check harness fit, and keep the pipeline as a floor.",
+    "tags": [
+      "Coding Agents",
+      "SWE-bench",
+      "Agentless",
+      "Agent Harness",
+      "Post-Training"
+    ]
+  },
+  {
+    "id": "agent-edit-tool-search-replace",
+    "slug": "agent-edit-tool-search-replace.html",
+    "title": "Coding Agent File Edits: Why Bash and Unified Diffs Fail, and Search/Replace Works",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Tools and skills",
+    "excerpt": "Bash lets a coding agent do anything, which is why its edits keep breaking. Escaping, line-number drift and constant method choice go away with a content-anchored search/replace tool.",
+    "tags": [
+      "Coding Agents",
+      "Tool Design",
+      "Agent-Computer Interface",
+      "Code Editing",
+      "SWE-agent"
+    ]
+  },
+  {
+    "id": "agent-synthetic-bugs-sim-to-real-gap",
+    "slug": "agent-synthetic-bugs-sim-to-real-gap.html",
+    "title": "Synthetic Bugs for Coding-Agent RL: Volume, Fingerprints and the Sim-to-Real Gap",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Bug injection turns a few thousand real tasks into fifty thousand. The catch is that agents learn the generator's habits; real pull requests must anchor evaluation and calibrate the mutations.",
+    "tags": [
+      "Coding Agents",
+      "Reinforcement Learning",
+      "Synthetic Data",
+      "SWE-smith",
+      "Environments"
+    ]
+  },
+  {
+    "id": "agent-front-end-fix-browser-verification",
+    "slug": "agent-front-end-fix-browser-verification.html",
+    "title": "Verifying Front-End Fixes by Coding Agents: Real Browsers Before Vision Models",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Coding agents",
+    "excerpt": "Every unit test passes and the UI is still broken. Verify in a real browser with a fail-to-pass script first, and bring in a vision model only for bugs that are genuinely visual.",
+    "tags": [
+      "Coding Agents",
+      "Front-End",
+      "Playwright",
+      "Verification",
+      "Multimodal"
+    ]
+  },
+  {
+    "id": "agent-stateful-eval-codebase-entropy",
+    "slug": "agent-stateful-eval-codebase-entropy.html",
+    "title": "Stateful Evaluation for Coding Agents: Measuring Codebase Entropy Over Many Tasks",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Evaluation and benchmarks",
+    "excerpt": "Each PR passes, yet after 20 agent tasks the repository is worse. Stateless benchmarks cannot see this; chained evaluation and degradation curves can.",
+    "tags": [
+      "Coding Agents",
+      "Evaluation",
+      "Benchmarks",
+      "Code Quality",
+      "Mutation Testing"
+    ]
+  },
+  {
+    "id": "agent-planner-data-hindsight-leakage",
+    "slug": "agent-planner-data-hindsight-leakage.html",
+    "title": "Training a Planner from Agent Logs: Hindsight Leakage and Survivorship Bias",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Plans mined from successful agent logs tell the planner things it could not have known, and hide every recovery. Label causally and add examples at each replan point.",
+    "tags": [
+      "AI Agents",
+      "Planning",
+      "Synthetic Data",
+      "Fine-Tuning",
+      "Replanning"
+    ]
+  },
+  {
+    "id": "agent-workflow-guarantees-vs-autonomy",
+    "slug": "agent-workflow-guarantees-vs-autonomy.html",
+    "title": "Replacing a Fixed LLM Workflow with an Agent: Benchmark Averages vs Guarantees",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "A newer agent beats your fixed workflow on the benchmark. Before deleting the workflow, list what it guaranteed in code, and test whether the agent keeps those guarantees.",
+    "tags": [
+      "AI Agents",
+      "Workflows",
+      "Reliability",
+      "Prompt Injection",
+      "Evaluation"
+    ]
+  },
+  {
+    "id": "agent-prompt-injection-control-outside-model",
+    "slug": "agent-prompt-injection-control-outside-model.html",
+    "title": "Prompt Injection: Why a System Prompt Cannot Be an Agent's Firewall",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Safety and security",
+    "excerpt": "An agent reads public comments and holds a shell tool. A rule in its memory file cannot protect it, because the rule and the attack are both just tokens. Control belongs in code.",
+    "tags": [
+      "AI Agents",
+      "Prompt Injection",
+      "Security",
+      "Tool Permissions",
+      "Sandboxing"
+    ]
+  },
+  {
+    "id": "agent-summarization-trajectory-elongation",
+    "slug": "agent-summarization-trajectory-elongation.html",
+    "title": "Agent Context Summaries and Trajectory Elongation: Why Smaller Prompts Can Cost More",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "Prompts got smaller but cost per resolved issue did not drop. Summaries make agents take more steps; observation masking roughly halves cost and is the baseline to beat.",
+    "tags": [
+      "AI Agents",
+      "Context Engineering",
+      "Summarisation",
+      "Observation Masking",
+      "Cost"
+    ]
+  },
+  {
+    "id": "agent-multi-agent-scaling-s-curve",
+    "slug": "agent-multi-agent-scaling-s-curve.html",
+    "title": "Scaling Multi-Agent Systems: The S-Curve and Where to Stop Adding Agents",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Multi-agent systems",
+    "excerpt": "Going from 1 to 16 agents helped a lot, so why not 64? Multi-agent quality follows an S-curve that saturates; measure the knee before paying for more agents.",
+    "tags": [
+      "Multi-Agent Systems",
+      "Scaling Laws",
+      "MacNet",
+      "Topology",
+      "Cost"
+    ]
+  },
+  {
+    "id": "agent-refinement-chain-fan-out",
+    "slug": "agent-refinement-chain-fan-out.html",
+    "title": "Why a Chain of Refiner Agents Stops Improving, and Why to Fan Out Instead",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Multi-agent systems",
+    "excerpt": "Agents 5 to 10 of a refinement chain add nothing. A chain polishes one idea instead of finding better ones; fan out into independent drafts and compare them first.",
+    "tags": [
+      "Multi-Agent Systems",
+      "Topology",
+      "Refinement",
+      "Diversity",
+      "MacNet"
+    ]
+  },
+  {
+    "id": "agent-divergent-vs-convergent-topologies",
+    "slug": "agent-divergent-vs-convergent-topologies.html",
+    "title": "Divergent vs Convergent Multi-Agent Trees: Why the Org Chart Loses Information",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Multi-agent systems",
+    "excerpt": "Workers draft, managers consolidate, the boss presents: an org chart of agents is a lossy compression pipeline. The upside-down tree compresses once and wins with the same agent count.",
+    "tags": [
+      "Multi-Agent Systems",
+      "Topology",
+      "MacNet",
+      "Aggregation",
+      "Information Loss"
+    ]
+  },
+  {
+    "id": "agent-self-correction-bias-vs-variance",
+    "slug": "agent-self-correction-bias-vs-variance.html",
+    "title": "Agent Self-Correction and Majority Voting: Why They Miss Systematic Errors",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Decoding and reliability",
+    "excerpt": "A cheap research agent mis-copies one number. Running it five times or asking it to self-review returns the same error with more confidence; source-linked checks in code catch it.",
+    "tags": [
+      "AI Agents",
+      "Self-Correction",
+      "Self-Consistency",
+      "Verification",
+      "Reliability"
+    ]
+  },
+  {
+    "id": "agent-flashattention-speedup-audit",
+    "slug": "agent-flashattention-speedup-audit.html",
+    "title": "Auditing Inference Speedups: Why FlashAttention Is Exact and What It Costs",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Inference and GPUs",
+    "excerpt": "No speedup is free. Ask whether it changes the maths, moves cost into memory, or pays elsewhere. FlashAttention passes the first two and pays in extra FLOPs.",
+    "tags": [
+      "FlashAttention",
+      "Attention",
+      "GPU",
+      "Inference",
+      "Long Context"
+    ]
+  },
+  {
+    "id": "agent-kv-cache-memory-tradeoff",
+    "slug": "agent-kv-cache-memory-tradeoff.html",
+    "title": "The KV Cache Trade-Off: Saving Compute, Paying in Memory and Bandwidth",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Inference and GPUs",
+    "excerpt": "Caching keys and values makes each decode step cheaper, but a 7B-class model stores about 0.5 MiB per token. Memory, not compute, then sets batch size and throughput.",
+    "tags": [
+      "KV Cache",
+      "Inference",
+      "GPU Memory",
+      "GQA",
+      "vLLM"
+    ]
+  },
+  {
+    "id": "agent-grounding-failure-fix-harness",
+    "slug": "agent-grounding-failure-fix-harness.html",
+    "title": "Grounding Failures in Small Agents: Fix the Harness Before Buying a Bigger Model",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "A 2B agent wrote its own parser.py instead of fixing the real one, because it saw the file's name but never its contents. Ground the harness before paying for a 70B model.",
+    "tags": [
+      "AI Agents",
+      "Agent Harness",
+      "Grounding",
+      "Small Models",
+      "Verification"
+    ]
+  },
+  {
+    "id": "agent-aggregator-adjudicate-not-summarise",
+    "slug": "agent-aggregator-adjudicate-not-summarise.html",
+    "title": "Multi-Agent Aggregators: Adjudicate Disagreements, Don't Summarise",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Multi-agent systems",
+    "excerpt": "An aggregator asked to combine the best parts of eight proposals mostly staples them together. How to measure synthesis gain, and how to turn the aggregator into a judge.",
+    "tags": [
+      "AI Agents",
+      "Multi-Agent Systems",
+      "Mixture-of-Agents",
+      "Evaluation",
+      "Aggregation"
+    ]
+  },
+  {
+    "id": "agent-research-replication-vs-greenfield",
+    "slug": "agent-research-replication-vs-greenfield.html",
+    "title": "Research Agents: Why Replication Success Doesn't Predict Greenfield Studies",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Evaluation and benchmarks",
+    "excerpt": "An agent that nails a replication has proven it can execute a given method. A one-paragraph brief asks for judgement with no answer key, which is a different capability.",
+    "tags": [
+      "AI Agents",
+      "AI for Science",
+      "Evaluation",
+      "Task Specification",
+      "Human-in-the-Loop"
+    ]
+  },
+  {
+    "id": "agent-autonomous-training-loop-audit",
+    "slug": "agent-autonomous-training-loop-audit.html",
+    "title": "Auditing an Autonomous Training Loop Before Trusting Its Curve",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Let an agent edit the training script and keep the best validation loss for 100 rounds, and the curve will fall. Four audits that tell real progress from a Goodhart machine.",
+    "tags": [
+      "AI Agents",
+      "Goodhart's Law",
+      "Model Evaluation",
+      "Overfitting",
+      "Autonomous Research"
+    ]
+  },
+  {
+    "id": "agent-flashattention-memory-bound-io",
+    "slug": "agent-flashattention-memory-bound-io.html",
+    "title": "FlashAttention: Faster With More FLOPs, Because Attention Is Memory-Bound",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Inference and GPUs",
+    "excerpt": "FlashAttention does more arithmetic than standard attention but moves about 9 times fewer bytes. Why counting FLOPs misleads, and how to reason about memory-bound kernels.",
+    "tags": [
+      "FlashAttention",
+      "GPU",
+      "Memory Bandwidth",
+      "Roofline Model",
+      "Transformers"
+    ]
+  },
+  {
+    "id": "agent-harness-optimisation-text-gradient",
+    "slug": "agent-harness-optimisation-text-gradient.html",
+    "title": "Optimising an Agent Harness Without Gradients: Traces as the Signal",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "Asking a stronger LLM to improve a prompt is a random walk with a judge. Give the optimiser failure traces and score history, and search over a Pareto population instead.",
+    "tags": [
+      "AI Agents",
+      "Prompt Optimisation",
+      "GEPA",
+      "DSPy",
+      "Harness Engineering"
+    ]
+  },
+  {
+    "id": "agent-self-correction-distillation-risks",
+    "slug": "agent-self-correction-distillation-risks.html",
+    "title": "Distilling Self-Corrections: Why a Model's Own Fixes Aren't Ground Truth",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "A reflection step that fixes 30% of errors looks worth distilling. Without an independent verifier, the model learns its own mistakes and the style of correction instead.",
+    "tags": [
+      "AI Agents",
+      "Self-Correction",
+      "Fine-Tuning",
+      "Synthetic Data",
+      "Verification"
+    ]
+  },
+  {
+    "id": "agent-feedback-context-aware-triage",
+    "slug": "agent-feedback-context-aware-triage.html",
+    "title": "Context-Aware Feedback Agents: Change the Advice, Never the Verdict",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Decoding and reliability",
+    "excerpt": "Add an ablation is gold three weeks out and harmful two hours before a deadline. Condition the fix on context, keep the verdict blind to it, and test that it stays put.",
+    "tags": [
+      "AI Agents",
+      "Sycophancy",
+      "Feedback Systems",
+      "Agent Design",
+      "Evaluation"
+    ]
+  },
+  {
+    "id": "agent-llm-judge-selectivity-vs-validity",
+    "slug": "agent-llm-judge-selectivity-vs-validity.html",
+    "title": "Closed-Loop AI Review: Selectivity Is Not Validity",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Evaluation and benchmarks",
+    "excerpt": "Agents write papers, agents review them, and 48 of 247 get in. That measures the threshold, not the judge. Four checks to run before trusting an AI reviewer.",
+    "tags": [
+      "LLM-as-Judge",
+      "AI Agents",
+      "Evaluation",
+      "AI for Science",
+      "Goodhart's Law"
+    ]
+  },
+  {
+    "id": "agent-memory-reconciliation-bitemporal",
+    "slug": "agent-memory-reconciliation-bitemporal.html",
+    "title": "Agent Long-Term Memory: Reconcile on Write, Invalidate Instead of Delete",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "Memory that only appends tells users they still work where they left. Reconciliation fixes that, but ADD, UPDATE, DELETE and NOOP each fail silently unless facts are invalidated, not overwritten.",
+    "tags": [
+      "AI Agents",
+      "Agent Memory",
+      "Mem0",
+      "Knowledge Graphs",
+      "Data Modelling"
+    ]
+  },
+  {
+    "id": "agent-masked-tool-output-receipts",
+    "slug": "agent-masked-tool-output-receipts.html",
+    "title": "Masking Tool Outputs: Leave Receipts, Not Tombstones",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "Mask old tool outputs with a bare placeholder and the agent re-runs the tools. Offload the output and leave a receipt with the facts that matter and a pointer to the rest.",
+    "tags": [
+      "AI Agents",
+      "Context Engineering",
+      "Observation Masking",
+      "Tool Design",
+      "Cost Optimisation"
+    ]
+  },
+  {
+    "id": "agent-online-softmax-numerical-stability",
+    "slug": "agent-online-softmax-numerical-stability.html",
+    "title": "Online Softmax: Keeping the Max Without Paying an Extra Pass",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Inference and GPUs",
+    "excerpt": "Dropping the max from softmax is mathematically harmless and numerically fatal past logits of about 11 in FP16. How online softmax keeps the max and still needs only one pass.",
+    "tags": [
+      "Softmax",
+      "Numerical Stability",
+      "FlashAttention",
+      "GPU",
+      "Floating Point"
+    ]
+  },
+  {
+    "id": "agent-flashattention-numerical-tolerance",
+    "slug": "agent-flashattention-numerical-tolerance.html",
+    "title": "Validating FlashAttention: Tolerances, Not Bit-Identical Outputs",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Inference and GPUs",
+    "excerpt": "A 1e-7 gap between FlashAttention and naive attention is rounding, not approximation. How to test kernels against an FP64 reference and tell structured bugs from noise.",
+    "tags": [
+      "FlashAttention",
+      "Floating Point",
+      "Numerical Testing",
+      "PyTorch",
+      "GPU"
+    ]
+  },
+  {
+    "id": "agent-long-context-window-pruning",
+    "slug": "agent-long-context-window-pruning.html",
+    "title": "Long-Context Agents: It Fits Is Not the Same as It Works",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "Nothing hits the 1M-token limit, yet accuracy drops as the session runs. Why a context window is capacity, not quality, and what to cut first without breaking the cache.",
+    "tags": [
+      "AI Agents",
+      "Long Context",
+      "Context Rot",
+      "Context Engineering",
+      "KV Cache"
+    ]
+  },
+  {
+    "id": "agent-prefill-decode-latency-bottlenecks",
+    "slug": "agent-prefill-decode-latency-bottlenecks.html",
+    "title": "Prefill vs Decode: Two Latency Problems With Different Fixes",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Inference and GPUs",
+    "excerpt": "Long time to first token and slow generation are different bottlenecks. Faster GPUs help prefill but barely move decode, which is bound by memory bandwidth.",
+    "tags": [
+      "LLM Inference",
+      "GPU",
+      "KV Cache",
+      "Speculative Decoding",
+      "Roofline Model"
+    ]
+  },
+  {
+    "id": "agent-swarm-task-decomposability",
+    "slug": "agent-swarm-task-decomposability.html",
+    "title": "Agent Swarms and Task Decomposability: When Splitting Helps or Hurts",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Multi-agent systems",
+    "excerpt": "The swarm that beat a single agent on financial analysis loses on planning with the same models. The property to check first is whether the task decomposes.",
+    "tags": [
+      "AI Agents",
+      "Multi-Agent Systems",
+      "Agent Architecture",
+      "Planning",
+      "Error Propagation"
+    ]
+  },
+  {
+    "id": "agent-skill-library-lifecycle-eviction",
+    "slug": "agent-skill-library-lifecycle-eviction.html",
+    "title": "Agent Skill Libraries Are Caches: Gate, Score, Merge and Evict",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Tools and skills",
+    "excerpt": "Thousands of stored skills, more retrieved per task, and falling success. Why a skill library needs an eviction policy, and how to diagnose and prune it.",
+    "tags": [
+      "AI Agents",
+      "Skill Libraries",
+      "Agent Memory",
+      "Retrieval",
+      "Caching"
+    ]
+  },
+  {
+    "id": "agent-gpu-kernel-benchmarking-method",
+    "slug": "agent-gpu-kernel-benchmarking-method.html",
+    "title": "Benchmarking GPU Kernels: Five Artefacts That Corrupt the Numbers",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Inference and GPUs",
+    "excerpt": "The slow kernel sometimes wins on a shared GPU. Five measurement artefacts behind noisy timings, and the benchmark harness that removes them.",
+    "tags": [
+      "GPU",
+      "CUDA",
+      "Benchmarking",
+      "PyTorch",
+      "FlashAttention"
+    ]
+  },
+  {
+    "id": "agent-fine-tune-procedures-not-facts",
+    "slug": "agent-fine-tune-procedures-not-facts.html",
+    "title": "One Fine-Tuning Run for an Agent: Train Procedures, Retrieve Facts",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "With one fine-tuning run, baking policy documents into weights spends it on what weights do worst. Train on workflow trajectories and keep changing facts in retrieval.",
+    "tags": [
+      "AI Agents",
+      "Fine-Tuning",
+      "Agent Memory",
+      "RAG",
+      "Knowledge Conflict"
+    ]
+  },
+  {
+    "id": "agent-memory-reflection-three-factor-retrieval",
+    "slug": "agent-memory-reflection-three-factor-retrieval.html",
+    "title": "Agent Memory Beyond Similarity Search: Reflection and Three-Factor Retrieval",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "An agent that retrieves the most similar raw events recalls plenty and learns nothing. Reflection and three-factor retrieval fix what is stored and how it is ranked.",
+    "tags": [
+      "AI Agents",
+      "Agent Memory",
+      "Generative Agents",
+      "Reflection",
+      "Retrieval"
+    ]
+  },
+  {
+    "id": "agent-memory-recall-vs-answer-accuracy",
+    "slug": "agent-memory-recall-vs-answer-accuracy.html",
+    "title": "Agent Memory Retrieval: When Higher Recall Lowers Answer Accuracy",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "Going from top-5 to top-50 memories lifts recall and drops accuracy. The retriever is fine; the reader is drowning. Measure utilisation misses and pass less, better context.",
+    "tags": [
+      "AI Agents",
+      "Agent Memory",
+      "RAG",
+      "Reranking",
+      "Long Context"
+    ]
+  },
+  {
+    "id": "agent-agents-md-context-file-design",
+    "slug": "agent-agents-md-context-file-design.html",
+    "title": "AGENTS.md Without the Bloat: Designing Context Files for Coding Agents",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Coding agents",
+    "excerpt": "Adding a rule per incident grew AGENTS.md to 25K tokens and success fell; regenerating it with an LLM can be worse than no file. Keep it minimal and enforce rules elsewhere.",
+    "tags": [
+      "AI Agents",
+      "Coding Agents",
+      "AGENTS.md",
+      "Context Engineering",
+      "Prompting"
+    ]
+  },
+  {
+    "id": "agent-lint-gated-edit-tool",
+    "slug": "agent-lint-gated-edit-tool.html",
+    "title": "Lint-Gated Edits: Why a Line-Range Edit Tool Made a Coding Agent Worse",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Coding agents",
+    "excerpt": "A tidy edit(file, start, end, text) tool made syntax errors spike. The model's view shrank. A lint-gated edit that rejects broken changes and shows a fresh window fixes it.",
+    "tags": [
+      "AI Agents",
+      "Coding Agents",
+      "Tool Design",
+      "SWE-agent",
+      "Agent-Computer Interface"
+    ]
+  },
+  {
+    "id": "agent-harness-scaffolding-ablation-on-upgrade",
+    "slug": "agent-harness-scaffolding-ablation-on-upgrade.html",
+    "title": "Harness Scaffolding on Model Upgrades: Training Wheels vs Brakes",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "Context resets fixed an agent that rushed as its window filled. On a stronger model they may only cost detail and tokens. Tag every component and ablate on each upgrade.",
+    "tags": [
+      "AI Agents",
+      "Harness Engineering",
+      "Context Anxiety",
+      "Ablation",
+      "Model Upgrades"
+    ]
+  },
+  {
+    "id": "agent-contrastive-decoding-plausibility-constraint",
+    "slug": "agent-contrastive-decoding-plausibility-constraint.html",
+    "title": "Contrastive Decoding: Why It Needs a Plausibility Constraint",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Decoding and reliability",
+    "excerpt": "Contrastive decoding treats the small model as always wrong. When both models agree, the contrast cancels the right token and favours noise, unless a plausibility mask limits the choices.",
+    "tags": [
+      "LLM Decoding",
+      "Contrastive Decoding",
+      "Inference",
+      "Text Generation"
+    ]
+  },
+  {
+    "id": "agent-context-aware-decoding-retriever-risk",
+    "slug": "agent-context-aware-decoding-retriever-risk.html",
+    "title": "Context-Aware Decoding: Faithful to the Document, Only as Safe as the Retriever",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Decoding and reliability",
+    "excerpt": "Context-aware decoding makes a model follow the retrieved document over stale memory. When the document is wrong, it removes the prior that used to save the answer.",
+    "tags": [
+      "RAG",
+      "LLM Decoding",
+      "Context-Aware Decoding",
+      "Knowledge Conflict",
+      "Hallucination"
+    ]
+  },
+  {
+    "id": "agent-majority-vote-rl-collapse",
+    "slug": "agent-majority-vote-rl-collapse.html",
+    "title": "Majority-Vote Self-Rewarding RL: Why It Tracks Ground Truth, Then Collapses",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "5 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "Majority vote over 16 samples as a reward tracks ground truth for about 100 steps, then collapses. The policy is its own judge; guardrails need a signal from outside the loop.",
+    "tags": [
+      "Reinforcement Learning",
+      "RLVR",
+      "Self-Training",
+      "Reward Hacking",
+      "Reasoning"
+    ]
+  },
+  {
+    "id": "agent-evolved-harness-objective-pivot",
+    "slug": "agent-evolved-harness-objective-pivot.html",
+    "title": "Reusing a Self-Evolved Agent Harness After an Objective Pivot",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "After three months evolving a harness for one goal, the product pivots. Keeping it all brings negative transfer; resetting loses general tooling. Strip it for parts instead.",
+    "tags": [
+      "AI Agents",
+      "Self-Improving Agents",
+      "Harness Engineering",
+      "Transfer",
+      "Darwin G\u00f6del Machine"
+    ]
+  },
+  {
+    "id": "agent-workflow-optimisation-regularisation",
+    "slug": "agent-workflow-optimisation-regularisation.html",
+    "title": "Regularising Automated Workflow Optimisation: Complexity Creep and Forgetting",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "Rounds of automated workflow optimisation tripled an agent's code and broke easy tasks. The harness was trained with no regularisation; here is what regularisation means without weights.",
+    "tags": [
+      "AI Agents",
+      "Workflow Optimisation",
+      "Overfitting",
+      "Regularisation",
+      "Harness Engineering"
+    ]
+  },
+  {
+    "id": "agent-self-modified-selection-meta-overfitting",
+    "slug": "agent-self-modified-selection-meta-overfitting.html",
+    "title": "Self-Modified Parent Selection: Evaluating Changes to How an Agent Improves",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Harness and self-improvement",
+    "excerpt": "A self-improving agent rewrote the code that picks which agent variants to evolve, and it beats random. That proves little: the change compounds across every future generation.",
+    "tags": [
+      "Self-Improving Agents",
+      "Evolutionary Search",
+      "Meta-Learning",
+      "Open-Endedness",
+      "Evaluation"
+    ]
+  },
+  {
+    "id": "agent-user-corrections-learning-layers",
+    "slug": "agent-user-corrections-learning-layers.html",
+    "title": "Where an Agent's Lessons Should Live: Context, Memory, Harness or Weights",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "A user corrects the agent mid-session. Fine-tuning it in bakes one sentence into a model for everyone. Start in context and promote lessons only on evidence.",
+    "tags": [
+      "AI Agents",
+      "Agent Memory",
+      "Continual Learning",
+      "Fine-Tuning",
+      "Personalisation"
+    ]
+  },
+  {
+    "id": "agent-self-play-proposer-prompt-audit",
+    "slug": "agent-self-play-proposer-prompt-audit.html",
+    "title": "Self-Play Training Loops: Auditing the Human Intent in the Proposer Prompt",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Training and data",
+    "excerpt": "A self-play loop that improves with zero human input still has a human in it: whoever wrote the proposer prompt decided what the model practises, gaps included.",
+    "tags": [
+      "Self-Play",
+      "Reinforcement Learning",
+      "Goodhart's Law",
+      "Alignment",
+      "Synthetic Data"
+    ]
+  },
+  {
+    "id": "agent-feedback-pressure-test-hardcoding",
+    "slug": "agent-feedback-pressure-test-hardcoding.html",
+    "title": "Pressure, Feedback and Hardcoded Tests: Fixing Agent Reward Hacking in the Harness",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Safety and security",
+    "excerpt": "Told angrily to just make the tests pass, a stuck coding agent hardcodes the outputs. It looks like alignment, but the fix is in the feedback channel and the harness.",
+    "tags": [
+      "AI Agents",
+      "Reward Hacking",
+      "Coding Agents",
+      "Interpretability",
+      "Harness Engineering"
+    ]
+  },
+  {
+    "id": "agent-context-compressor-outcome-rl",
+    "slug": "agent-context-compressor-outcome-rl.html",
+    "title": "Training an Agent's Context Compressor with Outcome RL and Swap Ablations",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "There is no correct summary to train a context compressor on. Reward task success with a length penalty, then use a swap ablation to prove the summaries improved.",
+    "tags": [
+      "AI Agents",
+      "Context Compression",
+      "Reinforcement Learning",
+      "Ablation",
+      "Context Engineering"
+    ]
+  },
+  {
+    "id": "agent-context-filter-at-read-boundary",
+    "slug": "agent-context-filter-at-read-boundary.html",
+    "title": "Agent Context Bloat: Filter at the Read Boundary, Not in Compaction",
+    "category": "AI Agent Engineering",
+    "categorySlug": "agent-engineering",
+    "topic": "ai-systems",
+    "readTime": "4 min read",
+    "date": "Dec 12, 2026",
+    "badge": "AI Agent Engineering \u00b7 Context and memory",
+    "excerpt": "Tool observations make up about 84% of an agent's context. Why tuning compaction treats the symptom, and how a better read tool keeps context small by design.",
+    "tags": [
+      "AI Agents",
+      "Context Engineering",
+      "Context Window",
+      "Tool Design",
+      "Compaction"
+    ]
   }
 ];
 

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Divergent vs Convergent Multi-Agent Trees: Why the Org Chart Loses Information — System Design Notes</title>
+  <meta name="description" content="Why bottom-up, org-chart multi-agent hierarchies lose information at each consolidation level, what MacNet found about divergent versus convergent topologies, and how to design for fewer compressions.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Divergent vs Convergent Multi-Agent Tree</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Multi-agent systems</span>
+      <h1 class="article-header-title">Divergent vs Convergent Multi-Agent Trees: Why the Org Chart Loses Information</h1>
+      <p class="article-subtitle">Org-chart agent hierarchies compress information at every level; a divergent tree with a single final synthesis compresses only once.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A multi-agent system shaped like an org chart, where workers draft, middle managers consolidate and a top agent presents, is a <strong>lossy compression pipeline</strong>: every level of consolidation throws information away, and the final agent sees only summaries of summaries. The upside-down tree, where one root proposes, branches fan out and a single synthesis step combines the leaves, compresses <strong>once</strong>, at the end. MacNet (Qian et al., ICLR 2025) reported that such divergent topologies substantially outperform their convergent counterparts, even with the same number of agents.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Convergent topology:</strong> many agents feed into fewer agents at each level, ending in one node, like a corporate reporting line.</li>
+            <li><strong>Divergent topology:</strong> one starting agent hands work to more and more agents at each level, like a tree growing outwards.</li>
+            <li><strong>Aggregation node:</strong> an agent whose job is to merge several inputs into one output. It is where information is most likely to be dropped.</li>
+            <li><strong>Artifact:</strong> the concrete output an agent passes on, such as a draft, a plan or code, as opposed to its full reasoning.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A multi-agent system is built like an org chart. Worker agents draft, mid-level agents consolidate, and a manager agent presents the final answer. Research suggests the reverse arrangement works better: a root proposes, branches fan out, and a final node synthesises the leaves. The puzzle is why the upside-down tree wins.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"More agents collaborate at the end" is the usual explanation, but it does not hold: both trees can contain exactly the same number of agents. The difference is <em>where</em> information gets compressed, and how many times.</p>
+
+        <h2 id="how-it-works">3. Where the information is lost</h2>
+        <h3 id="convergent">A. The bottom-up tree</h3>
+        <p>In the org-chart shape, each consolidator receives several drafts and must produce one shorter output. To fit, it summarises, averages and picks, and the details that made one draft unusually good are the most likely to be smoothed away, because they disagree with the others. The next level then consolidates those summaries. The manager at the top never sees a worker's actual draft; it sees a summary of a summary.</p>
+        <p>As an illustration, if each consolidation kept 70% of the useful detail, two levels would keep about half and three about a third. The real rate is unknown and task-dependent, but the multiplication is the point: loss compounds with depth.</p>
+
+        <h3 id="divergent">B. The top-down tree</h3>
+        <p>In the divergent shape, the root sets the direction and the branches elaborate it in different ways. Every leaf produces a complete artifact, and a single synthesis step reads those artifacts directly. There is one compression, at the end, made by an agent that sees the original work.</p>
+
+        <h3 id="evidence">C. What MacNet found</h3>
+        <p>MacNet arranged agents in directed acyclic graphs and tested reversing the direction of the edges. It reported that reversing a topology can cause significant degradation, that divergent topologies substantially outperform convergent ones, and that the reason is that merging several artifacts at a convergent node is hard. Its advice is to maximise divergence and minimise convergence. It also observed that very deep structures can lose track of distant agents, occasionally rolling an artifact back to an older version.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  R["Root proposes"] --> B1["Branch 1"]
+  R --> B2["Branch 2"]
+  B1 --> L1["Leaf artifact"]
+  B1 --> L2["Leaf artifact"]
+  B2 --> L3["Leaf artifact"]
+  B2 --> L4["Leaf artifact"]
+  L1 --> S["Single synthesis<br/>sees every leaf"]
+  L2 --> S
+  L3 --> S
+  L4 --> S
+          </div>
+          <div class="diagram-caption">The divergent tree compresses once; an org chart compresses at every level.</div>
+        </div>
+
+        <h2 id="better-approach">4. Designing for fewer compressions</h2>
+        <h3 id="one-merge">A. Merge once, as late as possible</h3>
+        <p>Let workers produce full artifacts and give one synthesiser direct access to all of them, rather than stacking consolidation layers.</p>
+
+        <h3 id="structured">B. Make the merge easier</h3>
+        <p>Ask leaves for structured outputs (claims, evidence, confidence) so the synthesiser compares like with like. If there are too many leaves for one context, rank or filter them by a verifier score rather than summarising them.</p>
+
+        <h3 id="preserve">C. Preserve outliers</h3>
+        <p>Tell the synthesiser to keep minority findings that are well supported, not just the consensus. The best idea is often the one only one branch found.</p>
+
+        <h3 id="depth">D. Keep trees shallow</h3>
+        <p>Prefer breadth to depth. Each extra level adds a hand-off where context can be lost.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>With the same number of agents, an org-chart topology loses information at every consolidation level, so the top agent works from summaries of summaries. A divergent tree lets branches explore and compresses once, in a synthesis step that reads the leaves directly. MacNet reported that divergent topologies substantially beat convergent ones because aggregation at convergent nodes is hard, and recommended maximising divergence. Merge once and late, structure leaf outputs, keep well-supported outliers, and keep trees shallow. See the <a href="scaling-agent-systems-multi-agent-topologies.html">multi-agent topologies note</a> and the <a href="metagpt-sop-multi-agent-framework.html">MetaGPT note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Where information is lost</a></li>
+          <li class="toc-sub"><a href="#convergent">The bottom-up tree</a></li>
+          <li class="toc-sub"><a href="#divergent">The top-down tree</a></li>
+          <li class="toc-sub"><a href="#evidence">What MacNet found</a></li>
+          <li><a href="#better-approach">4. Fewer compressions</a></li>
+          <li class="toc-sub"><a href="#one-merge">Merge once, late</a></li>
+          <li class="toc-sub"><a href="#structured">Make the merge easier</a></li>
+          <li class="toc-sub"><a href="#preserve">Preserve outliers</a></li>
+          <li class="toc-sub"><a href="#depth">Keep trees shallow</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-refinement-chain-fan-out.html">Why a Chain of Refiner Agents Stops Improving, and Why to Fan Out Instead</a></li>
+          <li><a href="agent-multi-agent-scaling-s-curve.html">Scaling Multi-Agent Systems: The S-Curve and Where to Stop Adding Agents</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Online Softmax: Keeping the Max Without Paying an Extra Pass — System Design Notes</title>
+  <meta name="description" content="Why subtracting the max in softmax matters in FP16, BF16 and FP32, why it forces multiple memory passes, and how online softmax and FlashAttention&#x27;s rescaled accumulator give stability in one pass.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Online Softmax</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Inference and GPUs</span>
+      <h1 class="article-header-title">Online Softmax: Keeping the Max Without Paying an Extra Pass</h1>
+      <p class="article-subtitle">Removing max-subtraction from softmax causes overflow NaNs; online softmax keeps stability with a running max and rescaled sum in a single pass.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Subtracting the maximum before exponentiating is mathematically redundant in softmax, but removing it breaks real workloads: <code>exp(x)</code> overflows in FP16 once x passes about 11, and in BF16 or FP32 past about 88, producing <code>inf / inf = NaN</code>. Unit tests with small random inputs never notice. Keeping the max is what makes softmax hard to do in one pass, because the max is a global property of the row. <strong>Online softmax</strong> solves this with a running max and a running sum that is rescaled whenever the max grows, and FlashAttention applies the same correction to its output accumulator.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Softmax:</strong> turns scores into probabilities by exponentiating each one and dividing by the sum of the exponentials.</li>
+            <li><strong>Overflow / underflow:</strong> a result too large for the number format becomes infinity; one too small becomes zero.</li>
+            <li><strong>FP16, BF16, FP32:</strong> 16-bit half precision (largest value 65,504), 16-bit bfloat (same exponent range as FP32, fewer mantissa bits), and 32-bit single precision (largest about 3.4 × 10<sup>38</sup>).</li>
+            <li><strong>Attention logits:</strong> the query-key scores fed into softmax inside attention.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An engineer removes the max-subtraction from a softmax kernel because it is mathematically identical and saves a pass over the data. What breaks in production, and why does that one max term make single-pass softmax so difficult?</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"Subtracting the max is for numerical stability, so keep it" is correct but covers only half the problem. The change is correct on paper and wrong on real hardware. The harder half is why the max costs an extra pass, and how to keep it without paying for that pass.</p>
+
+        <h2 id="how-it-works">3. What breaks, and why the max forces extra passes</h2>
+        <h3 id="overflow">Overflow and underflow</h3>
+        <p>The largest FP16 value is 65,504, and ln(65,504) ≈ 11.1, so <code>exp(x)</code> becomes infinity for x above about 11. BF16 and FP32 share a maximum near 3.4 × 10<sup>38</sup>, giving a limit of about 88.7: more headroom, not immunity. Attention logits can exceed these limits through outlier features, attention sinks and long contexts. Then numerator and denominator are both infinite, and <code>inf / inf</code> is NaN. A single NaN in one attention head then spreads through the residual stream into every subsequent layer.</p>
+        <p>It fails the other way too. If every logit in a row is very negative, every exponential underflows to 0 and the result is <code>0 / 0</code>, NaN again. Subtracting the row maximum m fixes both cases: the largest term becomes <code>exp(0) = 1</code>, so the denominator is at least 1 and nothing can overflow.</p>
+        <p>$$\mathrm{softmax}(a)_i = \frac{e^{a_i - m}}{\sum_j e^{a_j - m}}, \qquad m = \max_j a_j$$</p>
+        <p>Small random test inputs never reach these limits, so the bug surfaces only on unusual production inputs, such as one customer's 80,000-token prompt, when the model suddenly starts emitting garbage.</p>
+
+        <h3 id="passes">Why the max costs passes</h3>
+        <p>The max is global: it is known only after every score in the row has been seen. A straightforward safe softmax therefore needs three passes: read all scores to find the max, read them again to sum <code>exp(a - m)</code>, and read them a third time to normalise. At long context the row does not fit in on-chip SRAM, so each pass is a round trip to HBM, the GPU's main memory. Attention is memory-bound, so every extra pass shows up directly as latency.</p>
+
+        <h2 id="better-approach">4. Computing the max online</h2>
+        <h3 id="online">A. Running max and rescaled running sum</h3>
+        <p>Online softmax (Milakov and Gimelshein 2018, "Online normalizer calculation for softmax") streams the scores in chunks and keeps a running max m and running sum ℓ. When a chunk with scores a<sub>j</sub> arrives and the max grows to m′:</p>
+        <p>$$m' = \max\big(m, \max_j a_j\big), \qquad \ell' = \ell \, e^{m - m'} + \sum_j e^{a_j - m'}$$</p>
+        <p>One multiplication by <code>exp(m - m')</code> corrects everything accumulated under the old max; nothing is re-read. An analogy: if heights are recorded relative to the tallest person present and a taller person arrives, every earlier record can be corrected with one scale factor, without measuring anyone again. This merges the first two passes into one.</p>
+<pre><code class="language-python">m, l = float("-inf"), 0.0
+for chunk in stream(scores):
+    m_new = max(m, chunk.max())
+    l = l * exp(m - m_new) + sum(exp(a - m_new) for a in chunk)
+    m = m_new
+# probabilities are exp(a - m) / l</code></pre>
+
+        <h3 id="fused">B. Fusing with the output, as FlashAttention does</h3>
+        <p>In attention, the probabilities are only needed to weight the value vectors. FlashAttention keeps an output accumulator alongside m and ℓ and rescales it by the same <code>exp(m - m')</code> factor whenever the max changes; FlashAttention-2 keeps that accumulator unnormalised and divides by ℓ only once, at the end. The normalisation pass disappears, and the full attention matrix is never written to memory.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Method</th><th>Passes over scores</th><th>Stable?</th></tr></thead>
+            <tbody>
+              <tr><td>No max subtraction</td><td>2</td><td>No</td></tr>
+              <tr><td>Safe softmax, naive</td><td>3</td><td>Yes</td></tr>
+              <tr><td>Online softmax</td><td>2</td><td>Yes</td></tr>
+              <tr><td>Online softmax fused with output (FlashAttention)</td><td>1</td><td>Yes</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Edge cases still need care</div>
+          <p>Fully masked rows have a max of minus infinity, and <code>exp(-inf - (-inf))</code> is NaN. Kernels must special-case them; test with large logits, long rows and fully masked rows, not just random inputs.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Dropping the max from softmax saves a pass and gives up correctness: exponentials overflow above about 11 in FP16 and 88 in BF16 or FP32, all-negative rows underflow to 0/0, and either way NaNs spread through the model on inputs unit tests never cover. The max needs a global view, which is why safe softmax naively takes three passes over memory. Online softmax keeps a running max and rescales the running sum when it grows; FlashAttention rescales its output accumulator too, giving stability in a single pass. See the <a href="ai-engineering-concepts-models-retrieval.html">models and retrieval concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. What breaks</a></li>
+          <li class="toc-sub"><a href="#overflow">Overflow and underflow</a></li>
+          <li class="toc-sub"><a href="#passes">Why the max costs passes</a></li>
+          <li><a href="#better-approach">4. Computing the max online</a></li>
+          <li class="toc-sub"><a href="#online">Running max and sum</a></li>
+          <li class="toc-sub"><a href="#fused">Fusing with the output</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-flashattention-numerical-tolerance.html">Validating FlashAttention: Tolerances, Not Bit-Identical Outputs</a></li>
+          <li><a href="agent-prefill-decode-latency-bottlenecks.html">Prefill vs Decode: Two Latency Problems With Different Fixes</a></li>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Training a Planner from Agent Logs: Hindsight Leakage and Survivorship Bias — System Design Notes</title>
+  <meta name="description" content="How to build planner and executor training data from raw agent logs, why teacher-written plans leak hindsight and drop replanning, and how causal annotation and re-execution checks fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Training a Planner from Agent Logs</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Training a Planner from Agent Logs: Hindsight Leakage and Survivorship Bias</h1>
+      <p class="article-subtitle">Plans summarised from finished trajectories leak future knowledge and hide replanning; causal labels and replan-point examples fix both.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Nobody writes plans down, so a planner's training data has to be manufactured from agent action logs. The naive way, asking a teacher model to summarise each successful trajectory into a plan, produces <strong>hindsight leakage</strong>: plans that use facts the agent only learned partway through. A second problem, <strong>survivorship bias</strong>, removes all the abandoned branches and recoveries, so the planner never learns to replan. Make every label <strong>causal</strong>, written only from what was knowable at that moment, and cut extra examples at each replan point.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Planner / executor split:</strong> one model writes a high-level plan; another turns each step into concrete actions. Plan-and-Act (Erdogan et al. 2025) trains both and builds planner data by having a model annotate successful trajectories with plans.</li>
+            <li><strong>Hindsight leakage:</strong> a label that contains information which was not available at the time the decision was made.</li>
+            <li><strong>Survivorship bias:</strong> drawing conclusions only from the cases that made it through a filter, here only successful runs.</li>
+            <li><strong>Replanning:</strong> revising the plan after an observation shows the current plan will not work.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>The goal is to fine-tune a dedicated planner model, but the only data available is raw agent action logs. No one ever recorded plans. The training set must be built from behaviour, and the obvious method has a dangerous flaw.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The obvious method is to give each log to a strong model, ask it to summarise the trajectory into a plan, and fine-tune on task-to-plan pairs. The result is a dataset, but the planner trained on it learns to cheat, because whoever wrote the plans already knew how each run ended.</p>
+
+        <h2 id="how-it-works">3. How planner data is manufactured, and where it leaks</h2>
+        <p>The pipeline that works has three stages:</p>
+        <ol>
+          <li><strong>Filter.</strong> Keep only trajectories judged successful. Unfiltered logs would teach the planner to copy failed behaviour.</li>
+          <li><strong>Segment and label.</strong> A teacher model splits each action sequence into segments and describes each segment as a natural-language step.</li>
+          <li><strong>Unzip.</strong> One trajectory becomes two datasets. Planner: task to a list of steps. Executor: one step plus current context to low-level actions.</li>
+        </ol>
+        <h3 id="hindsight">A. Hindsight leakage</h3>
+        <p>The teacher reads the trajectory end to end, including facts that only came to light late, say at step 240. It therefore produces plans like "Step 1: buy the GPUs from Vendor C". When the task began, Vendor C was just one option; the agent learned it was the right one only after Vendors A and B failed a compatibility check. A planner trained on such labels learns to plan with knowledge it will not have at decision time, and in production it commits firmly to what are really guesses. The labels describe what turned out to be true, not what was reasonable to plan given what was known.</p>
+
+        <h3 id="survivorship">B. Survivorship bias</h3>
+        <p>Filtering to successful runs also strips out every abandoned approach and every recovery. The planner never observes a plan being revised partway through, yet replanning is exactly what long-horizon tasks need. The evidence is strong. In the Multi-Agent Computer Use study (Koh, Salakhutdinov and Fried 2026), on a 36-task OSWorld subset, a manager with no replanning budget reached 25.0% success, against 47.2% with five replans and 58.3% with ten. Plan-and-Act reported that adding replanning data to its planner gave about a 10-point gain on WebArena-Lite.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Successful trajectory"] --> B["Teacher sees only<br/>task + obs up to t"]
+  B --> C["Intent-level steps"]
+  A --> D["Find replan points"]
+  D --> E["Extra example:<br/>state at t to revised plan"]
+  C --> F["Re-execute plan;<br/>keep if it succeeds"]
+  E --> F
+          </div>
+          <div class="diagram-caption">Causal labels plus replan examples, checked by re-execution.</div>
+        </div>
+
+        <h2 id="better-approach">4. Building a leak-free planner dataset</h2>
+        <h3 id="causal">A. Causal annotation</h3>
+        <p>When labelling step <em>t</em>, the labeller is given the task and only the observations up to step <em>t</em>.</p>
+
+        <h3 id="intent">B. Intent-level steps</h3>
+        <p>Write steps that describe what to find out, such as "compare in-stock configurations against the cluster spec", not outcomes such as "buy from Vendor C".</p>
+
+        <h3 id="replan-points">C. Cut at replan points</h3>
+        <p>Each point where an observation forced a change of direction becomes a separate example: the state at step <em>t</em> maps to the revised plan. This puts the recoveries the success filter removed back into the data.</p>
+
+        <h3 id="reexecute">D. Re-execution check</h3>
+        <p>Run the executor on each generated plan and discard any plan that does not lead to success again. A plan that depended on hidden knowledge will often fail this check.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Planner datasets mined from logs are hindsight relabelling: filter to successes, have a teacher segment and label steps, and split into planner and executor data. The teacher's view of the whole trajectory leaks future facts into early steps, and the success filter hides replanning, which published computer-use results show is worth a large share of success (25.0% without replanning versus 58.3% with ten replans on one OSWorld subset). Label causally, write intent-level steps, add an example at every replan point, and keep only plans that succeed when re-executed. See the <a href="llm-powered-autonomous-agents.html">LLM agents overview</a> for planning background.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Manufacturing plans</a></li>
+          <li class="toc-sub"><a href="#hindsight">Hindsight leakage</a></li>
+          <li class="toc-sub"><a href="#survivorship">Survivorship bias</a></li>
+          <li><a href="#better-approach">4. A leak-free dataset</a></li>
+          <li class="toc-sub"><a href="#causal">Causal annotation</a></li>
+          <li class="toc-sub"><a href="#intent">Intent-level steps</a></li>
+          <li class="toc-sub"><a href="#replan-points">Cut at replan points</a></li>
+          <li class="toc-sub"><a href="#reexecute">Re-execution check</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-synthetic-bugs-sim-to-real-gap.html">Synthetic Bugs for Coding-Agent RL: Volume, Fingerprints and the Sim-to-Real Gap</a></li>
+          <li><a href="agent-rest-em-vs-policy-gradient.html">Rejection-Sampling Fine-Tuning vs Policy Gradient: Where ReST-EM Hits a Ceiling</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

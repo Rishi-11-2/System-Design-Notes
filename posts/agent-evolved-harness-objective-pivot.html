@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reusing a Self-Evolved Agent Harness After an Objective Pivot — System Design Notes</title>
+  <meta name="description" content="What a months-evolved agent harness contains, why keeping or resetting it whole both fail when the objective changes, and how to classify, ablate and re-evolve from the transferable core.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Reusing a Self-Evolved Agent Harness Aft</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Harness and self-improvement</span>
+      <h1 class="article-header-title">Reusing a Self-Evolved Agent Harness After an Objective Pivot</h1>
+      <p class="article-subtitle">Neither keep nor reset: strip an evolved harness for transferable parts, test on the new objective, and re-evolve from the core.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When a harness has been self-evolved for three months towards one objective and the product pivots to another, keeping all of it and resetting all of it both fail predictably. Keeping everything carries objective-specific tuning that causes <strong>negative transfer</strong>; resetting throws away general capabilities such as better file-reading and edit tools. An evolved harness is a mixture of parts with different transfer value, so the right move is to <strong>strip it for parts</strong>: classify each component, test on the new objective, and restart evolution from the transferable core.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Self-evolving harness:</strong> an agent whose prompts, tools and workflow code are repeatedly modified by an LLM and kept when they score better on an objective.</li>
+            <li><strong>Negative transfer:</strong> when something learned for one task makes performance on another task worse than starting fresh.</li>
+            <li><strong>Provenance:</strong> a record of when, why and in response to what each component was added.</li>
+            <li><strong>Archive:</strong> the population of past agent versions kept by open-ended search methods, from which new variants are derived.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent has spent three months evolving its own harness to maximise objective A. The product now pivots to objective B. The choice seems to be between keeping the evolved harness and resetting to the baseline.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"Keep it, three months of optimisation is too valuable" and "reset it, it was tuned for a different goal" are the two extremes. Both treat the harness as a single unit. In practice some evolved parts are useful for nearly any goal while others are tuned so specifically to the old goal that they now get in the way; an all-or-nothing choice either discards the first group or keeps the second.</p>
+
+        <h2 id="how-it-works">3. What is inside an evolved harness</h2>
+        <p>The first category is clear-cut. The remaining ones describe common patterns in harness evolution generally.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Category</th><th>Examples</th><th>Likely transfer</th></tr></thead>
+            <tbody>
+              <tr><td>Transferable capabilities</td><td>Reading files by line range, a cleaner edit tool, solid error handling, sound memory read and write</td><td>High: help almost any objective</td></tr>
+              <tr><td>Objective-specific strategy</td><td>Prompts, plans and decomposition tuned to how A is scored</td><td>Low, sometimes negative</td></tr>
+              <tr><td>Evaluation-specific patches</td><td>Special cases and retries added to fix particular failing tasks in A's evaluation set</td><td>Negative: extra code and context with no benefit</td></tr>
+              <tr><td>Accumulated knowledge</td><td>Memories, skills and examples learned while working on A</td><td>Mixed: depends on overlap between A and B</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Published work on self-improving coding agents supports the split. The Darwin Gödel Machine (Zhang et al. 2025) evolved its own code and raised SWE-bench performance from 20.0% to 50.0% and Polyglot from 14.2% to 30.7%. Many of the discovered changes were general tooling, such as better editing tools and long-context management, and the authors reported that agents evolved on one benchmark also beat the base agent on the other (the best SWE-bench-evolved agent scored 28.9% on Polyglot against the base agent's 14.2%). General capabilities travel; tuning for a specific scorer does not.</p>
+
+        <h2 id="better-approach">4. Stripping the harness for parts</h2>
+        <h3 id="inventory">A. Inventory components with provenance</h3>
+        <p>List every change the evolution made and why it was kept: which tasks it fixed, which score it moved. A harness with no provenance has to be reverse-engineered through ablation.</p>
+
+        <h3 id="classify">B. Classify by what each part depends on</h3>
+        <p>A part that depends only on the environment (the file system, the tools, the codebase) is likely worth keeping. A part that encodes A's scoring rules or particular test cases is likely worth removing.</p>
+
+        <h3 id="ablate">C. Measure on B, not on A</h3>
+        <p>Build an evaluation for objective B first. Then compare at least three configurations on it: the original baseline, the full evolved harness, and the stripped core. The stripped core should beat the baseline; if the full evolved harness beats the core, some objective-specific parts transfer after all and can be added back one at a time.</p>
+<pre><code class="language-python">configs = {"baseline": base, "evolved": evolved,
+           "core": evolved.keep(tags=["tooling", "error-handling", "memory-io"])}
+for name, h in configs.items():
+    print(name, evaluate(h, objective_b_suite, seeds=5))</code></pre>
+
+        <h3 id="restart">D. Restart evolution from the core, keep the archive</h3>
+        <p>Seed the new search with the stripped core, not the full harness, so B's evolution does not have to undo A's tuning. Keep the old archive: an ancestor that looked weak under A may be a better starting point for B.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Accumulated memory is the hardest part</div>
+          <p>Tools are easy to judge. Memories and skills gathered under A may hold true facts about the codebase alongside habits that only made sense for A. Review them before reuse, or let them be re-earned under B.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>An evolved harness mixes transferable capabilities, objective-specific strategy, evaluation-specific patches and accumulated knowledge. On a pivot, keeping all of it causes negative transfer and resetting all of it throws away general tooling, which published work on self-improving agents reports does transfer. Inventory each component with its provenance, classify it by whether it depends on the environment or on the old objective, compare baseline, full and stripped harnesses on the new objective, and restart evolution from the stripped core while keeping the archive. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Inside an evolved harness</a></li>
+          <li><a href="#better-approach">4. Stripping for parts</a></li>
+          <li class="toc-sub"><a href="#inventory">Inventory with provenance</a></li>
+          <li class="toc-sub"><a href="#classify">Classify dependencies</a></li>
+          <li class="toc-sub"><a href="#ablate">Measure on the new goal</a></li>
+          <li class="toc-sub"><a href="#restart">Restart from the core</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-workflow-optimisation-regularisation.html">Regularising Automated Workflow Optimisation: Complexity Creep and Forgetting</a></li>
+          <li><a href="agent-self-modified-selection-meta-overfitting.html">Self-Modified Parent Selection: Evaluating Changes to How an Agent Improves</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

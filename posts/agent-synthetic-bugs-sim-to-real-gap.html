@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Synthetic Bugs for Coding-Agent RL: Volume, Fingerprints and the Sim-to-Real Gap — System Design Notes</title>
+  <meta name="description" content="How mutation pipelines create RL environments for bug-fixing agents, why agents learn the generator&#x27;s fingerprint, and how real pull requests calibrate, filter and evaluate synthetic tasks.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Synthetic Bugs for Coding-Agent RL</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Synthetic Bugs for Coding-Agent RL: Volume, Fingerprints and the Sim-to-Real Gap</h1>
+      <p class="article-subtitle">Injected bugs give unlimited training environments, but agents learn the generator's fingerprint unless real pull requests anchor and calibrate it.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Training a bug-fixing agent with RL needs tens of thousands of runnable environments, and real pull requests supply only a few thousand. Injecting bugs into healthy repositories gives unlimited volume, but synthetic bugs are not "low quality" so much as <strong>easy to recognise</strong>: the agent learns the generator's fingerprint instead of how to debug. Use real PRs as the anchor for evaluation and for calibrating the generator, and treat the <strong>sim-to-real gap</strong> as the signal for when more synthetic data stops helping.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Runnable environment:</strong> a repository snapshot with its dependencies installed, a task description and tests that decide whether a fix worked.</li>
+            <li><strong>Mutation / bug injection:</strong> deliberately breaking working code, for example flipping a condition or deleting a guard, so that some existing tests start failing.</li>
+            <li><strong>Fail-to-pass and pass-to-pass tests:</strong> in SWE-bench-style tasks, fail-to-pass tests must go from failing to passing after the fix; pass-to-pass tests must keep passing, so the fix breaks nothing else.</li>
+            <li><strong>Sim-to-real gap:</strong> the difference between performance on simulated training tasks and on the real distribution you care about, a term borrowed from robotics.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A repository-level bug-fixing agent needs around 50,000 runnable environments for reinforcement learning. Mining real pull requests yields about 3,000. Injecting bugs into healthy repositories yields as many as you like. The real decision is what goes wrong with the synthetic ones, and how to combine the two sources.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual plan is "synthetic data is lower quality, so mix in some real data, maybe 80/20". That names a ratio, not a risk. It does not say what the synthetic tasks teach that real ones do not, so it gives no way to tell whether the mix is working.</p>
+
+        <h2 id="how-it-works">3. How mutation pipelines work, and what they leak</h2>
+        <p>A mutation pipeline is simple:</p>
+        <ol>
+          <li>Take a healthy repository where the tests pass.</li>
+          <li>Mutate the code: flip a condition, delete a guard, swap an operator.</li>
+          <li>Run the existing tests and record which ones now fail.</li>
+          <li>Those failing tests become the reward for the fix.</li>
+        </ol>
+        <p>It is cheap, scalable and verifiable. SWE-smith (Yang et al. 2025) used this kind of approach to build about 50,000 task instances from 128 GitHub repositories, an order of magnitude more than earlier datasets. But generated tasks carry tells. An agent trained mostly on them gets good at spotting how the generator breaks code, which is not the same skill as debugging code that humans broke. It learns the generator's fingerprint in four ways:</p>
+        <ul>
+          <li><strong>Bug shape.</strong> Mutations usually touch one line in one file, one hop from a failing test. Real issues span files, configuration, API contracts and missing behaviour.</li>
+          <li><strong>Issue text.</strong> Real users describe symptoms, such as "retries hangs when set to 0". If the issue text is generated from the diff, it can leak the location or the fix.</li>
+          <li><strong>Coverage bias.</strong> A bug can only be planted where a test will catch it, so the agent never practises in the under-tested code where real bugs tend to live.</li>
+          <li><strong>Shortcut learning.</strong> The agent learns "find the line that looks odd and revert it". That works on synthetic tasks and fails on real pull requests.</li>
+        </ul>
+        <p>The symptom is distinctive: synthetic reward keeps climbing while the resolve rate on real tasks stays flat.</p>
+
+        <h2 id="better-approach">4. How to combine real and synthetic data</h2>
+        <h3 id="anchor">A. Real PRs are the anchor, not the volume</h3>
+        <p>Keep a held-out set of real pull requests for evaluation, and measure progress there rather than on synthetic tasks.</p>
+
+        <h3 id="calibrate">B. Calibrate the generator on real fixes</h3>
+        <p>Profile real fixes (how many files they touch, which kinds of bug they address, how large the diffs are) and adjust the mutation mix until synthetic tasks look similar.</p>
+
+        <h3 id="issue-text">C. Write issues from behaviour, not from the diff</h3>
+        <p>Describe the observable symptom and hide the cause. In an ablation, the SWE-smith authors report that model-written issue text trained about as well as the original issue text, while issue text that exposed the failing test hurt, because the agent then skipped writing its own reproduction. The thing to guard against is text that reveals the location, the fix or the evaluation criteria.</p>
+
+        <h3 id="compound">D. Compound the bugs</h3>
+        <p>Stack several mutations across files to break the one-line-fix pattern.</p>
+
+        <h3 id="difficulty">E. Filter by difficulty</h3>
+        <p>Remove tasks with a 0% or 100% solve rate for the current model. Under group-based RL such as GRPO, a group where every sample gets the same reward has zero advantage, so it contributes no learning signal and only costs compute.</p>
+
+        <h3 id="validate">F. Validate every environment</h3>
+        <p>Require both fail-to-pass and pass-to-pass tests, so a fix that causes a regression elsewhere receives no reward.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Bug injection can supply 50,000 or more environments where mined pull requests give about 3,000, but the agent can learn the generator's habits: one-line bugs, leaky issue text, only well-tested code, and "revert the odd line" shortcuts. Synthetic tasks give volume; real ones give the distribution. Use real PRs to evaluate and to calibrate the mutations, write issues from symptoms, compound bugs across files, filter out always- and never-solved tasks, and validate with fail-to-pass and pass-to-pass tests. Watch the gap between synthetic reward and real resolve rate. See the <a href="public-ai-evals-lessons.html">AI evals lessons note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Mutation pipelines and their tells</a></li>
+          <li><a href="#better-approach">4. Combining real and synthetic</a></li>
+          <li class="toc-sub"><a href="#anchor">Real PRs as the anchor</a></li>
+          <li class="toc-sub"><a href="#calibrate">Calibrate the generator</a></li>
+          <li class="toc-sub"><a href="#issue-text">Issues from behaviour</a></li>
+          <li class="toc-sub"><a href="#compound">Compound the bugs</a></li>
+          <li class="toc-sub"><a href="#difficulty">Filter by difficulty</a></li>
+          <li class="toc-sub"><a href="#validate">Validate every environment</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-rest-em-vs-policy-gradient.html">Rejection-Sampling Fine-Tuning vs Policy Gradient: Where ReST-EM Hits a Ceiling</a></li>
+          <li><a href="agent-planner-data-hindsight-leakage.html">Training a Planner from Agent Logs: Hindsight Leakage and Survivorship Bias</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

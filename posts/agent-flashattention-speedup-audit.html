@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Auditing Inference Speedups: Why FlashAttention Is Exact and What It Costs — System Design Notes</title>
+  <meta name="description" content="A three-check audit for inference speedups, why approximate attention often fails it, and how FlashAttention&#x27;s tiling, online softmax and recomputation keep attention exact and memory linear.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Auditing Inference Speedups</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Inference and GPUs</span>
+      <h1 class="article-header-title">Auditing Inference Speedups: Why FlashAttention Is Exact and What It Costs</h1>
+      <p class="article-subtitle">Every speedup trades something away; FlashAttention keeps attention exact and memory linear, paying instead with extra FLOPs and specialised kernels.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>No inference speedup is free; it trades away something, and the job is to find out what before production does. A useful audit asks three things: does it <strong>change the maths</strong>, does it <strong>move the cost into memory</strong>, and where does the cost go instead? Most long-context speedups fail the first check because they approximate attention. <strong>FlashAttention</strong> (Dao et al. 2022) computes exact attention and uses memory linear in sequence length, so it passes the first two. Its price is extra arithmetic, from recomputation, and hardware-specific kernels.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Self-attention:</strong> each token's output is a weighted average of all value vectors, with weights from a softmax over query-key scores. Naively this builds an <em>N</em> by <em>N</em> score matrix for <em>N</em> tokens.</li>
+            <li><strong>HBM and SRAM:</strong> a GPU's large but relatively slow main memory, and its small, very fast on-chip memory.</li>
+            <li><strong>Memory-bound:</strong> an operation whose speed is limited by moving data, not by arithmetic.</li>
+            <li><strong>Tiling:</strong> splitting matrices into blocks small enough to fit in fast memory and processing them one block at a time.</li>
+            <li><strong>FLOPs:</strong> floating-point operations, the usual measure of arithmetic work.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team wants to ship a new inference speedup for a long-context agent. Every speedup has a hidden cost, so the work is to identify which cost this one carries, and to understand why FlashAttention passes checks that most other methods fail.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual plan is to benchmark latency and memory, and to describe FlashAttention as "just a faster kernel". That is a benchmark, not an audit. A latency benchmark shows the gain; it does not show what was given up, such as accuracy on your data, memory headroom, or portability.</p>
+
+        <h2 id="how-it-works">3. A three-check audit, and how FlashAttention fares</h2>
+        <h3 id="check-math">A. Does it change the maths? (approximation cost)</h3>
+        <p>A large family of speedups replaces attention with something cheaper that only approximates it: sparse patterns that skip some token pairs, low-rank projections, kernel-based linear attention. The model then runs on a different operation from the one it was trained with, and quality hinges on how closely the substitute matches on your inputs, often worst on exactly the long-range lookups a long-context agent needs. FlashAttention computes exact attention. Results can differ from a standard implementation only in floating-point rounding, because sums happen in a different order.</p>
+
+        <h3 id="check-memory">B. Does it move the cost into memory?</h3>
+        <p>Some speedups save compute by storing more: caches, extra model weights, precomputed tables. On a GPU already full of weights and KV cache, that can cut batch size and throughput. FlashAttention goes the other way. It never materialises the <em>N</em> by <em>N</em> score matrix, so attention memory grows linearly with sequence length instead of quadratically.</p>
+
+        <h3 id="check-elsewhere">C. Where does the cost go instead?</h3>
+        <p>FlashAttention's insight is that standard attention is memory-bound: most time is spent writing the score matrix to HBM and reading it back. It loads blocks of queries, keys and values into SRAM, computes partial results there, and combines them with an <strong>online softmax</strong> that keeps a running maximum <em>m</em> and running sum <em>l</em> per row. When a new block arrives with scores <em>s</em>:</p>
+        <p>$$m' = \max(m, \max_j s_j), \qquad l' = e^{m - m'}\, l + \sum_j e^{s_j - m'}$$</p>
+        <p>The partial output is rescaled by the same factor, so the final result equals ordinary softmax attention. For training, the backward pass needs the attention weights; instead of storing them, FlashAttention keeps only the per-row statistics and <strong>recomputes</strong> the weights block by block. That means more FLOPs, but far fewer slow memory accesses, so wall-clock time still falls. The original paper reported a 15% end-to-end training speedup on BERT-large against the MLPerf 1.1 record, 3 times on GPT-2 at 1K sequence length against a Hugging Face baseline, and 2.4 times on Long Range Arena.</p>
+        <p>So FlashAttention pays in arithmetic, which is cheap on modern GPUs, and in engineering: it is a set of hand-tuned kernels for particular GPU generations and head sizes, with later versions (FlashAttention-2 and -3) tuned for newer hardware.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Check</th><th>Typical approximate method</th><th>FlashAttention</th></tr></thead>
+            <tbody>
+              <tr><td>Changes the maths?</td><td>Yes; quality depends on data</td><td>No; exact up to rounding</td></tr>
+              <tr><td>Moves cost into memory?</td><td>Sometimes</td><td>No; memory linear in length</td></tr>
+              <tr><td>Where the cost goes</td><td>Accuracy</td><td>Extra FLOPs, kernel and hardware specificity</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="better-approach">4. Running the audit in practice</h2>
+        <h3 id="audit-accuracy">A. Test accuracy on your own long inputs</h3>
+        <p>For any approximate method, evaluate retrieval from deep in long contexts on your own tasks, not only on a general benchmark.</p>
+
+        <h3 id="audit-memory">B. Measure memory at production batch size</h3>
+        <p>Check peak memory with realistic batches and sequence lengths, since a method that saves compute but adds memory can lower total throughput.</p>
+
+        <h3 id="audit-portability">C. Check the hardware and numerics</h3>
+        <p>Confirm kernel support for your GPUs, head sizes and data types, and expect small numerical differences from the reference implementation when you compare outputs.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Audit a speedup by asking whether it changes the maths, whether it moves cost into memory, and where the cost goes instead. Approximate attention methods usually fail the first check. FlashAttention passes both: it is exact up to rounding, and tiling with an online softmax keeps memory linear in sequence length. It pays with extra FLOPs from recomputation, which is a good trade because attention is memory-bound, and with hardware-specific kernels. See the <a href="ai-engineering-concepts-models-retrieval.html">models and retrieval concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. A three-check audit</a></li>
+          <li class="toc-sub"><a href="#check-math">Does it change the maths?</a></li>
+          <li class="toc-sub"><a href="#check-memory">Does it move cost into memory?</a></li>
+          <li class="toc-sub"><a href="#check-elsewhere">Where does the cost go?</a></li>
+          <li><a href="#better-approach">4. Running the audit</a></li>
+          <li class="toc-sub"><a href="#audit-accuracy">Test accuracy on long inputs</a></li>
+          <li class="toc-sub"><a href="#audit-memory">Measure memory at batch size</a></li>
+          <li class="toc-sub"><a href="#audit-portability">Check hardware and numerics</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-kv-cache-memory-tradeoff.html">The KV Cache Trade-Off: Saving Compute, Paying in Memory and Bandwidth</a></li>
+          <li><a href="agent-flashattention-memory-bound-io.html">FlashAttention: Faster With More FLOPs, Because Attention Is Memory-Bound</a></li>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Long-Term Memory: Reconcile on Write, Invalidate Instead of Delete — System Design Notes</title>
+  <meta name="description" content="Why append-only agent memory returns outdated facts, how Mem0-style reconciliation works, the silent failure mode of each operation, and how bi-temporal invalidation, slot keys and provenance make it safe.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Long-Term Memory</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Context and memory</span>
+      <h1 class="article-header-title">Agent Long-Term Memory: Reconcile on Write, Invalidate Instead of Delete</h1>
+      <p class="article-subtitle">Append-only memory serves stale facts; reconciliation with ADD, UPDATE, DELETE and NOOP helps, but each choice fails silently without bi-temporal records.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>If an agent's long-term memory only appends extracted facts, it is a log, not a profile. The stale fact ("works at X") and the new one ("works at Y") are both retrieved, and the model picks whichever sounds more confident. The fix is a <strong>reconciliation step on the write path</strong>: compare each new fact with similar stored memories and choose ADD, UPDATE, DELETE or NOOP, as in Mem0 (Chhikara et al. 2025). That step is harder than it looks, because every decision has a silent failure mode. Bi-temporal records that invalidate rather than overwrite make the mistakes recoverable and auditable.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Write path / read path:</strong> the processing when a memory is stored versus when it is retrieved for a prompt.</li>
+            <li><strong>Reconciliation:</strong> deciding how a new fact relates to existing ones: new, a replacement, a cancellation or already known.</li>
+            <li><strong>Bi-temporal record:</strong> a fact stored with two time dimensions: when it was true in the world (valid time) and when the system learned or changed it (transaction time).</li>
+            <li><strong>Invalidation:</strong> marking a fact as no longer true from a given time, instead of deleting it.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent's long-term memory tells a user they still work at a company they left three months ago. The memory pipeline extracts facts from conversations and only ever appends them. A reconciliation step is missing, and choosing between update, delete and ignore is harder than it sounds.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"Add UPDATE and DELETE operations and let the LLM decide" names the right operations at the wrong depth. It assumes the LLM always sees the conflicting memory and always reads the new statement correctly. Neither holds in production, and when they fail, the failures are silent: nothing errors, the profile is just wrong.</p>
+
+        <h2 id="how-it-works">3. Reconciliation, and how each decision fails</h2>
+        <p>The write path in the Mem0 pattern is: new message, extract new facts, retrieve the top-K most similar stored memories, and ask an LLM to choose an operation for each fact.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Operation</th><th>Meaning</th><th>Silent failure mode</th></tr></thead>
+            <tbody>
+              <tr><td>ADD</td><td>Genuinely new</td><td>Chosen when the fact should replace an old one, so the contradiction the step was meant to fix survives</td></tr>
+              <tr><td>UPDATE</td><td>Replaces an old fact ("works at X" becomes "works at Y")</td><td>Overwrites a fact that is still true, such as a second job, and loses the history</td></tr>
+              <tr><td>DELETE</td><td>Cancels a fact ("I got laid off")</td><td>Triggered by hypotheticals or other people ("if I got laid off", "my brother was laid off"); irreversible</td></tr>
+              <tr><td>NOOP</td><td>Already known or irrelevant</td><td>Hides a real change when the old fact was not retrieved or looks similar enough</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Three structural issues sit underneath these failure modes; they are general properties of the design, worth checking in any implementation:</p>
+        <ul>
+          <li><strong>Reconciliation only sees what retrieval returns.</strong> "I moved to Berlin" may not be embedded close to "lives in Paris", so the LLM never sees the conflict and adds a second home.</li>
+          <li><strong>Destructive operations erase evidence.</strong> After a wrong UPDATE or DELETE, there is no record of what was there or why it changed.</li>
+          <li><strong>Order matters.</strong> If messages are processed late or out of order, an older statement can overwrite a newer one.</li>
+        </ul>
+        <p>The Mem0 paper reported a 26% relative improvement over a commercial memory baseline on the LOCOMO benchmark with an LLM judge, so reconciliation clearly helps; the failure modes above are about making it safe.</p>
+
+        <h2 id="better-approach">4. Making reconciliation safe and auditable</h2>
+        <h3 id="bitemporal">A. Invalidate, do not overwrite</h3>
+        <p>Store facts with valid-from and valid-to times, plus the time they were recorded. UPDATE closes the old fact's validity and opens a new one; DELETE only closes it. The Zep memory system's Graphiti engine (Rasmussen et al. 2025) works this way: contradicting edges in its knowledge graph are given an invalidation time rather than removed, which allows point-in-time queries and keeps history.</p>
+<pre><code class="language-json">{"subject": "user", "attribute": "employer", "value": "X",
+ "valid_from": "2024-02", "valid_to": "2026-08",
+ "recorded_at": "2026-08-14", "source_message": "msg_8812"}</code></pre>
+
+        <h3 id="keys">B. Find conflicts by key, not only by similarity</h3>
+        <p>Normalise facts into subject and attribute slots where possible (employer, city, manager). A new employer fact then always meets the current one, whatever the wording.</p>
+
+        <h3 id="provenance">C. Keep provenance and gate destructive changes</h3>
+        <p>Record which message caused each change. Require higher confidence, or a confirming question to the user, before invalidating a long-standing fact, and check that the statement is about the user and not hypothetical.</p>
+
+        <h3 id="read-path">D. Read only what is currently valid</h3>
+        <p>Retrieval filters to facts valid now, with the history available on request ("where did I work last year?").</p>
+
+        <h3 id="eval">E. Test the write path directly</h3>
+        <p>Build scenarios for job changes, moves, hypotheticals, third-party statements and out-of-order messages, and assert the resulting profile, not just the final answer.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Cost</div>
+          <p>Reconciliation adds a retrieval and an LLM call to every write. Batching writes and skipping reconciliation for facts with no matching slot keep the overhead manageable.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Append-only memory is a log; read as a profile, it serves stale and new facts side by side. Add reconciliation on the write path, choosing ADD, UPDATE, DELETE or NOOP against similar memories as Mem0 does, but expect silent failures: missed conflicts when retrieval misses the old fact, overwrites of facts that are still true, deletions triggered by hypotheticals, and out-of-order updates. Store facts bi-temporally and invalidate instead of deleting, detect conflicts by attribute keys, record provenance, gate destructive changes, and test the write path with contradiction scenarios. See the <a href="generative-agents-interactive-simulacra.html">generative agents note</a> and the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Reconciliation and its failures</a></li>
+          <li><a href="#better-approach">4. Safe, auditable reconciliation</a></li>
+          <li class="toc-sub"><a href="#bitemporal">Invalidate, don't overwrite</a></li>
+          <li class="toc-sub"><a href="#keys">Conflicts by key</a></li>
+          <li class="toc-sub"><a href="#provenance">Provenance and gating</a></li>
+          <li class="toc-sub"><a href="#read-path">Read what is valid now</a></li>
+          <li class="toc-sub"><a href="#eval">Test the write path</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-masked-tool-output-receipts.html">Masking Tool Outputs: Leave Receipts, Not Tombstones</a></li>
+          <li><a href="agent-long-context-window-pruning.html">Long-Context Agents: It Fits Is Not the Same as It Works</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

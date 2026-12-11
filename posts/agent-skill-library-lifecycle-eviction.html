@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Skill Libraries Are Caches: Gate, Score, Merge and Evict — System Design Notes</title>
+  <meta name="description" content="Why an agent&#x27;s growing skill library lowers success rates, how a top-k sweep separates retrieval, distraction and lifecycle causes, and how write gating, utility scoring, consolidation and eviction fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Skill Libraries Are Caches</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Tools and skills</span>
+      <h1 class="article-header-title">Agent Skill Libraries Are Caches: Gate, Score, Merge and Evict</h1>
+      <p class="article-subtitle">An append-only skill library fills with duplicates, stale and poisoned entries; diagnose with a top-k sweep and manage its full lifecycle.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An agent skill library that grows to thousands of entries without pruning is a cache with no eviction policy. Retrieval pulls in more and more past experience while success rates fall. Retrieval quality, model distraction and library lifecycle all contribute, but the lifecycle is the root cause. Diagnose with a <strong>top-k sweep</strong> on replayed tasks (ReasoningBank found success peaked at one retrieved memory and fell as more were added), then manage the lifecycle: gate writes, track per-skill utility and evict, merge near-duplicates, scope before searching, and regression-test the library.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Skill library:</strong> stored procedures or past experiences an agent retrieves and reuses on new tasks, such as how to search a particular website.</li>
+            <li><strong>Top-k retrieval:</strong> fetching the k stored entries most similar to the current task, usually by embedding similarity.</li>
+            <li><strong>LFU eviction:</strong> "least frequently used", a cache policy that removes the entries used least often.</li>
+            <li><strong>Poisoned write:</strong> a bad entry stored as if it were good, for example a failed run that a judge marked as a success.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>Three months into production, an agent's skill library holds thousands of entries. Retrieval keeps pulling in more past experiences, and success rates keep dropping. Is this a retrieval problem, a distraction problem or a library-lifecycle problem, and how should the library be pruned?</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Upgrading the embedding model and raising top-k so the agent "sees more relevant skills" makes things worse, because the extra retrieved context is itself the source of the damage. The three suspected causes are not alternatives; they compound, and the lifecycle, an append-only library, is underneath the other two.</p>
+
+        <h2 id="how-it-works">3. Diagnosis, and why append-only libraries rot</h2>
+        <h3 id="sweep">Step 1: a top-k sweep</h3>
+        <p>Replay a set of past tasks with k = 1, 3, 5 and 10 and read the pattern:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Observation</th><th>Diagnosis</th></tr></thead>
+            <tbody>
+              <tr><td>Success peaks at small k and falls as k grows</td><td>Distraction</td></tr>
+              <tr><td>The skill that would have solved the task never appears in the top k</td><td>Retrieval</td></tr>
+              <tr><td>Top results contradict each other or refer to interfaces that no longer exist</td><td>Lifecycle</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Published agent-memory work shows the distraction curve. In ReasoningBank (Ouyang et al. 2025), on a web-shopping benchmark with Gemini 2.5 Flash, success was 39.0% with no memory, 49.7% with one retrieved experience, then 46.0%, 45.5% and 44.4% with two, three and four. The authors conclude that relevance and quality matter more than quantity, and that extra experiences can add conflict and noise.</p>
+
+        <h3 id="rot">Step 2: why the library rots</h3>
+        <ul>
+          <li><strong>Near-duplicates:</strong> 40 slightly different "search for a product" skills crowd everything else out of the top k.</li>
+          <li><strong>Stale skills:</strong> the website changed; the skill did not.</li>
+          <li><strong>Poisoned writes:</strong> an LLM judge marked a failed run as a success, and that skill is now retrieved indefinitely.</li>
+          <li><strong>Distractors:</strong> every irrelevant entry is noise the model has to reason past.</li>
+        </ul>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  N["New experience"] --> G{"Write gate:<br/>ADD, UPDATE, DELETE, NOOP"}
+  G --> L["Skill library"]
+  L --> U["Utility tracking:<br/>retrieved, used, success"]
+  U --> E["Evict low utility,<br/>merge duplicates"]
+  E --> L
+  L --> R["Scoped retrieval,<br/>small k"]
+          </div>
+          <div class="diagram-caption">Treat the library as a managed cache: gate what enters, measure what earns its place, evict the rest.</div>
+        </div>
+
+        <h2 id="better-approach">4. Managing the lifecycle</h2>
+        <h3 id="gate">A. Gate writes</h3>
+        <p>Before storing a skill, retrieve similar entries and choose ADD, UPDATE, DELETE or NOOP, the reconciliation pattern from Mem0 (Chhikara et al. 2025). An append-only library is the bug.</p>
+
+        <h3 id="utility">B. Track utility and evict</h3>
+        <p>For each skill, log how often it is retrieved, how often it is actually used, and its success rate when used. Evict low-utility skills, in the spirit of LFU caching. A smaller library means fewer distractors and fewer tokens.</p>
+<pre><code class="language-python">def utility(skill):
+    if skill.times_used &lt; MIN_USES:
+        return None                     # too new to judge
+    return skill.success_when_used * skill.times_used / skill.times_retrieved
+
+evict = [s for s in library if (u := utility(s)) is not None and u &lt; THRESHOLD]</code></pre>
+
+        <h3 id="consolidate">C. Consolidate duplicates</h3>
+        <p>Cluster near-duplicates and merge each cluster into one general skill. Site-specific variants become implementations behind a single abstract interface, so only the relevant one is active. This is the idea behind PolySkill (Yu et al. 2025), which borrows polymorphism from object-oriented design and reports a 31% skill-reuse rate on unseen websites, against under 18% for earlier methods.</p>
+
+        <h3 id="scope">D. Scope before searching</h3>
+        <p>Filter by domain or site metadata first, then run embedding retrieval over that subset with a small k.</p>
+
+        <h3 id="regress">E. Regression-test the library</h3>
+        <p>Replay held-out tasks with each skill on and off. A skill that does not move the metric does not earn its context tokens.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Do not evict on retrieval counts alone</div>
+          <p>A rarely needed skill can be critical for a rare task. Judge utility by success when used, give new skills a grace period, and archive rather than delete so eviction can be reversed.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Agent memory is a cache, not a log. A skill library that only grows fills with near-duplicates, stale skills, poisoned writes and distractors, and retrieving more of it lowers success: in ReasoningBank one retrieved experience scored 49.7% and four scored 44.4%. Diagnose with a top-k sweep on replayed tasks, then gate every write, track retrieval, use and success per skill and evict low-utility entries, merge duplicates behind abstract skills as PolySkill does, scope by metadata before searching, and regression-test the library. See the <a href="voyager-lifelong-learning-agent.html">Voyager note</a> and the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Diagnosis and decay</a></li>
+          <li class="toc-sub"><a href="#sweep">A top-k sweep</a></li>
+          <li class="toc-sub"><a href="#rot">Why libraries rot</a></li>
+          <li><a href="#better-approach">4. Managing the lifecycle</a></li>
+          <li class="toc-sub"><a href="#gate">Gate writes</a></li>
+          <li class="toc-sub"><a href="#utility">Track utility and evict</a></li>
+          <li class="toc-sub"><a href="#consolidate">Consolidate duplicates</a></li>
+          <li class="toc-sub"><a href="#scope">Scope before searching</a></li>
+          <li class="toc-sub"><a href="#regress">Regression-test the library</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-edit-tool-search-replace.html">Coding Agent File Edits: Why Bash and Unified Diffs Fail, and Search/Replace Works</a></li>
+          <li><a href="agent-skills-from-experience-not-intent.html">Agent Skills Should Come From Experience, Not Task Descriptions</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

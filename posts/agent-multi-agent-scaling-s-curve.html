@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scaling Multi-Agent Systems: The S-Curve and Where to Stop Adding Agents — System Design Notes</title>
+  <meta name="description" content="What the collaborative scaling law from MacNet says about adding agents, why quality saturates, and how to measure the knee and decide between more agents and better structure.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Scaling Multi-Agent Systems</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Multi-agent systems</span>
+      <h1 class="article-header-title">Scaling Multi-Agent Systems: The S-Curve and Where to Stop Adding Agents</h1>
+      <p class="article-subtitle">Multi-agent quality grows logistically with agent count and saturates, so past the knee each new agent adds cost but not accuracy.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Adding agents to a multi-agent system does not raise quality in a straight line. Studies that scale agent teams find an <strong>S-shaped curve</strong>: slow start, fast climb, then saturation. MacNet (Qian et al., ICLR 2025) fitted this as a "collaborative scaling law", with most topologies saturating at around a hundred agents; the authors describe 16 nodes (2<sup>4</sup>) as "a reasonable choice". Beyond the knee, extra agents mostly add token spend, latency and coordination work, with little accuracy to show for it. Find the knee on your own tasks before scaling from 16 to 64.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Topology:</strong> the shape of who talks to whom among agents, such as a chain, star, tree or fully connected mesh.</li>
+            <li><strong>MacNet:</strong> a framework that arranges agents as a directed acyclic graph and passes work along its edges in topological order. Its authors scaled it to over a thousand agents.</li>
+            <li><strong>Logistic (S-curve) growth:</strong> growth that is slow at first, rapid in the middle and flat at the top as it approaches a ceiling.</li>
+            <li><strong>Knee:</strong> the point on a curve where extra input starts producing much less extra output.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A single-agent system has plateaued. Moving from 1 to 16 agents gave a large quality jump, and leadership now wants 64. The real decision is what the scaling curve looks like beyond 16, and where to stop.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The intuitive plan is "more agents means more perspectives, so keep adding them until quality stops improving". It is vague and very expensive. Without a model of the curve, you only discover the plateau after paying for it, and you have no way to tell whether a disappointing result came from too few agents or from the wrong structure.</p>
+
+        <h2 id="how-it-works">3. The collaborative scaling law</h2>
+        <p>MacNet varied the number of nodes from 1 to 64 (2<sup>0</sup> to 2<sup>6</sup>). Because agents also sit on edges, a 64-node mesh contains over a thousand agents. Across coding, reasoning and knowledge tasks, normalised quality followed a sigmoid in the logarithm of the node count:</p>
+        <p>$$f(|V|) = \frac{\gamma}{1 + e^{-\beta(\log|V| - \alpha)}} + \delta$$</p>
+        <p>Here <em>|V|</em> is the number of nodes, <em>α</em> sets where the steep part begins, <em>β</em> how steep it is, and <em>γ</em> and <em>δ</em> the height and floor. Two findings matter in practice: gains appear early (the authors note this "collaborative emergence" arrives far sooner than emergent abilities appear when scaling model size), and most topologies saturate at around a hundred agents.</p>
+        <p>Why the curve flattens is a matter of reasoning rather than a single measured cause, but the main forces are clear:</p>
+        <ul>
+          <li><strong>Correlated errors.</strong> Agents built on the same model share blind spots, so new agents increasingly repeat what others already said.</li>
+          <li><strong>Aggregation limits.</strong> Someone has to merge the outputs, and merging many artifacts is harder than producing one.</li>
+          <li><strong>Context growth.</strong> If agents pass full dialogue histories, context grows quadratically with the number of agents. MacNet passes only each agent's final artifact, which keeps growth linear, but the cost still rises with every agent.</li>
+        </ul>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["1 agent:<br/>baseline"] --> B["Few agents:<br/>slow gains"]
+  B --> C["Steep climb:<br/>diverse attempts help"]
+  C --> D["Knee: returns fall"]
+  D --> E["Saturation, about<br/>a hundred agents"]
+          </div>
+          <div class="diagram-caption">The collaborative scaling curve is logistic, not linear.</div>
+        </div>
+
+        <h2 id="better-approach">4. Deciding where to stop</h2>
+        <h3 id="measure-curve">A. Measure your own curve</h3>
+        <p>Run 1, 2, 4, 8, 16 and 32 agents on a held-out set of real tasks, with several runs per point. Doubling is the right step because the curve is shaped in the logarithm of agent count.</p>
+
+        <h3 id="marginal">B. Compare marginal gain with marginal cost</h3>
+        <p>For each doubling, record the quality gain against the extra tokens and latency. Stop when the gain per extra dollar of tokens falls below what you would get from other levers, such as a better model or better tools.</p>
+
+        <h3 id="structure">C. Change structure before size</h3>
+        <p>MacNet found that topology matters as much as count: irregular graphs did better than regular ones, reversing a graph into a convergent layout caused significant degradation, and its layered topology scored below the single-agent chain-of-thought baseline on average quality (0.5629 against 0.5757). If the curve flattens early, try a different topology or more diverse agents before adding more of the same.</p>
+
+        <h3 id="memory">D. Pass artifacts, not transcripts</h3>
+        <p>Whatever the size, send each agent the previous agents' outputs rather than their full conversations, so context cost grows linearly.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The curve is task-specific</div>
+          <p>Where the knee falls depends on the task, the base model and the topology. Published numbers are a prior for planning, not a substitute for measuring on your workload.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Multi-agent quality follows an S-curve in the logarithm of agent count, not a straight line. MacNet's collaborative scaling law showed early gains and saturation at around a hundred agents, with 16 nodes described as a reasonable choice. Beyond the knee, correlated errors, harder aggregation and growing context add cost without accuracy. Measure your own curve by doubling, compare marginal gain with marginal cost, change topology before adding agents, and pass artifacts rather than transcripts. See the <a href="scaling-agent-systems-multi-agent-topologies.html">multi-agent topologies note</a> and the <a href="autogen-multi-agent-conversation.html">AutoGen note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. The collaborative scaling law</a></li>
+          <li><a href="#better-approach">4. Deciding where to stop</a></li>
+          <li class="toc-sub"><a href="#measure-curve">Measure your own curve</a></li>
+          <li class="toc-sub"><a href="#marginal">Marginal gain vs cost</a></li>
+          <li class="toc-sub"><a href="#structure">Change structure before size</a></li>
+          <li class="toc-sub"><a href="#memory">Pass artifacts, not transcripts</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-refinement-chain-fan-out.html">Why a Chain of Refiner Agents Stops Improving, and Why to Fan Out Instead</a></li>
+          <li><a href="agent-divergent-vs-convergent-topologies.html">Divergent vs Convergent Multi-Agent Trees: Why the Org Chart Loses Information</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

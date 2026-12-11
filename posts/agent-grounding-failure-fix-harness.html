@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grounding Failures in Small Agents: Fix the Harness Before Buying a Bigger Model — System Design Notes</title>
+  <meta name="description" content="Why a small agent that fabricates a file instead of reading it has a grounding failure, why scaling to 70B pays for luck, and which harness changes fix it first.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Grounding Failures in Small Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Harness and self-improvement</span>
+      <h1 class="article-header-title">Grounding Failures in Small Agents: Fix the Harness Before Buying a Bigger Model</h1>
+      <p class="article-subtitle">An agent that invents a file it never read lacks grounding, not reasoning; workspace context, tool guards and external verification fix it cheaply.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A small agent asked to fix <code>parser.py</code> never listed the directory, wrote its own <code>parser.py</code> from scratch, "verified" it and reported success. That looks like a capability gap, but it is a <strong>grounding failure</strong>: the model was given the name of a file but never its contents, so it generated what it could not see. Moving from 2B to 70B parameters (35 times larger) might stumble onto <code>ls</code> more often, which is paying for luck. Since an agent is the LLM plus its <strong>harness</strong>, fix the harness first: show the workspace, require reading before writing, and verify success outside the model.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Grounding:</strong> tying the model's actions to the actual state of the environment (real files, real outputs) rather than to what it imagines.</li>
+            <li><strong>Harness:</strong> everything around the model in an agent: system prompt, tools, what goes into context, guardrails and the loop that decides when the task is done.</li>
+            <li><strong>Repository map:</strong> a compact listing of files, and sometimes their main functions, placed in context so the model knows what exists. Tools such as Aider build one automatically.</li>
+            <li><strong>Read-before-write guard:</strong> a tool rule that refuses to modify a file the agent has not read in the current session.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A 2B-parameter agent was told to fix a bug in <code>parser.py</code> so that <code>verify.py</code> passes. It never ran <code>ls</code>. It wrote a new <code>parser.py</code>, checked it in its own way, and reported success. The proposal is to upgrade to a 70B model. Before spending that budget, something cheaper should change.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Blaming weak reasoning in small models and upgrading spends 35 times the parameters on a problem that a system prompt of roughly 80 words might solve. A bigger model may explore more often by habit, but the harness still allows the same failure, so it will recur on harder tasks or when the large model is rushed.</p>
+
+        <h2 id="how-it-works">3. Why this is a grounding failure</h2>
+        <p>The trace shows the model producing a sensible <code>extract_email()</code> purely from the task description, which proves it understood what the parser should do. What it lacked was any sign that an existing file was right there in the working directory. A model knows only what is in its context, and here the context contained the string <code>parser.py</code>; the file's contents, the directory listing and the existing code were all absent. With nothing to read, it did the only thing a language model can do: generate.</p>
+        <p>Nothing in its input suggested there was existing code to change, so writing new code was the reasonable move from its point of view.</p>
+        <p>The "verification" was ungrounded too. If the agent checks its own file with its own test, success only means it agrees with itself. Nothing tied the claim of success to the real <code>verify.py</code> or to a change in the real file.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Task names parser.py"] --> B{"Harness shows<br/>workspace?"}
+  B -- "no" --> C["Model generates<br/>a new parser.py"]
+  C --> D["Self-made check<br/>reports success"]
+  B -- "yes" --> E["Model reads<br/>real parser.py"]
+  E --> F["Edits it; harness runs<br/>real verify.py"]
+          </div>
+          <div class="diagram-caption">The same model behaves differently depending on what the harness puts in front of it.</div>
+        </div>
+
+        <h2 id="better-approach">4. Fix the harness before the model</h2>
+        <h3 id="show-workspace">A. Put the workspace in context</h3>
+        <p>Start every task with a directory listing or repository map, and automatically include the contents of any file the task names. The model can no longer miss that the file exists.</p>
+
+        <h3 id="prompt-rules">B. A short system prompt with explicit rules</h3>
+        <p>Around 80 words can change behaviour substantially:</p>
+<pre><code class="language-text">You are working in an existing repository.
+Before editing, list the directory and read every file the task mentions.
+Never create a file that already exists; edit it instead.
+Run the project's own tests to check your work. Do not write your own replacement tests.
+Report success only after the named test command passes, and quote its output.
+If a file you expected is missing, stop and say so instead of creating a substitute.
+Keep changes minimal and inside the files the task is about.</code></pre>
+
+        <h3 id="guards">C. Enforce it in the tools</h3>
+        <p>Make the write tool refuse to overwrite a file that has not been read in this session, and refuse to create a file whose name already exists. Rules in tools hold even when the model ignores the prompt.</p>
+
+        <h3 id="verify">D. Verify success outside the model</h3>
+        <p>The harness, not the agent, runs the real <code>verify.py</code> and checks the diff to confirm the target file actually changed. The agent's own success report is never the final word.</p>
+
+        <h3 id="measure">E. Then compare models fairly</h3>
+        <p>Once the harness is grounded, run 2B and 70B on the same tasks. If the small model now succeeds, the upgrade was unnecessary; if it still fails, the remaining gap is real capability and worth paying for.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>An agent that invents a file instead of reading the existing one has a grounding failure, not a reasoning deficit: it was given a file name without the file's contents, and its self-made check only confirmed its own output. Scaling 35 times buys a better chance of exploring by luck. Fix the harness: show the workspace and named files up front, state explore-before-edit rules in a short prompt, enforce read-before-write in tools, and have the harness run the real tests and check the diff. Then compare model sizes on a grounded setup. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and the <a href="llm-powered-autonomous-agents.html">LLM agents overview</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. A grounding failure</a></li>
+          <li><a href="#better-approach">4. Fix the harness first</a></li>
+          <li class="toc-sub"><a href="#show-workspace">Put the workspace in context</a></li>
+          <li class="toc-sub"><a href="#prompt-rules">Short prompt, explicit rules</a></li>
+          <li class="toc-sub"><a href="#guards">Enforce it in the tools</a></li>
+          <li class="toc-sub"><a href="#verify">Verify outside the model</a></li>
+          <li class="toc-sub"><a href="#measure">Then compare models fairly</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-harness-optimisation-text-gradient.html">Optimising an Agent Harness Without Gradients: Traces as the Signal</a></li>
+          <li><a href="agent-workflow-guarantees-vs-autonomy.html">Replacing a Fixed LLM Workflow with an Agent: Benchmark Averages vs Guarantees</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

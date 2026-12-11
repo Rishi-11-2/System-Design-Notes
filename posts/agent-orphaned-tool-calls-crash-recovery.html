@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Orphaned Tool Calls: Making Agent History Crash-Safe — System Design Notes</title>
+  <meta name="description" content="Why a resumed agent conversation is rejected after a crash, the tool-call pairing invariant behind it, and how atomic commits, orphan repair and idempotency keys make resumption safe.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Orphaned Tool Calls</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Harness and self-improvement</span>
+      <h1 class="article-header-title">Orphaned Tool Calls: Making Agent History Crash-Safe</h1>
+      <p class="article-subtitle">A crash between saving a tool call and its result leaves an orphan that makes the whole resumed history invalid; treat history as a transaction log.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When a long-running agent crashes and the resumed history is rejected by the API, the history is usually not corrupted but <strong>incomplete</strong>: an assistant message with a tool call was saved, and the process died before its result was. Tool-use APIs require every tool call ID to be answered by a matching result in the very next message, so an <strong>orphaned tool call</strong> invalidates the whole conversation. The remedy is to handle history with database-style discipline: commit calls and results atomically, repair orphans explicitly, and make side-effecting tools idempotent.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>tool_use / tool_result blocks:</strong> in Messages-style APIs, the model's request to call a tool carries an ID, and the harness must reply with a result block that references the same ID.</li>
+            <li><strong>Orphaned tool call:</strong> a recorded tool call with no matching result in the history.</li>
+            <li><strong>Write-ahead log (WAL):</strong> a log where intended changes are written before they are applied, so a crash can be recovered by replaying or rolling back.</li>
+            <li><strong>Idempotency key:</strong> a unique ID sent with a request so that repeating it has the same effect as doing it once.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A long-running agent crashes mid-task. On restart it reloads the saved conversation and calls the API again, and the API rejects the entire history. Nothing looks malformed. Some invariant has been broken, and the goal is both to find it and to make sure no future crash can recreate the same state.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The first instinct is to call the history corrupted and wrap the API call in retries. Retries cannot help: the request is rejected deterministically, so the same history will fail every single time. The fault is in the data, not in a transient network or server condition.</p>
+
+        <h2 id="how-it-works">3. The tool-call pairing invariant</h2>
+        <p>The sequence that produced the bad state is simple:</p>
+        <ol>
+          <li>The model emitted a tool call with an ID.</li>
+          <li>The harness persisted that assistant message to disk.</li>
+          <li>The process died before the tool result was written.</li>
+          <li>On resume, the history holds a call with no matching result.</li>
+        </ol>
+        <p>The API enforces a strict rule: every <code>tool_use</code> block must be answered by a <code>tool_result</code> with the same ID in the next message. Chat-completions-style APIs have the same rule for each <code>tool_call_id</code>. Break it once and the whole history is invalid.</p>
+        <p>This is the classic partial-write problem from databases: each record is individually valid, but the pair that should exist together does not.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Model emits<br/>tool call id_42"] --> B["Assistant message<br/>saved to disk"]
+  B --> C["Process crashes<br/>before the result"]
+  C --> D["Resume: id_42<br/>has no result"]
+  D --> E["API rejects<br/>whole history"]
+          </div>
+          <div class="diagram-caption">Each saved message is valid alone; the pair is what is missing.</div>
+        </div>
+
+        <h2 id="better-approach">4. Three layers that make resumption safe</h2>
+        <h3 id="atomic">A. Atomic turn commits</h3>
+        <p>Treat a tool call and its result as one transaction. Never persist a <code>tool_use</code> on its own. Either buffer it in memory until the result exists and write the pair together, or use a write-ahead log that records the intent and reconcile it on startup.</p>
+
+        <h3 id="repair">B. Repair on resume</h3>
+        <p>If an orphan is found, do not delete it silently; that hides from the model that an action may have happened. Inject a synthetic result marked as an error, saying that execution was interrupted and the outcome is unknown. The model can then check the real state of the world before acting again.</p>
+<pre><code class="language-python">for call in orphaned_tool_calls(history):
+    history.append_tool_result(
+        tool_use_id=call.id,
+        is_error=True,
+        content="Execution interrupted. Outcome unknown. Verify state before retrying.")</code></pre>
+
+        <h3 id="idempotency">C. Idempotency for side effects</h3>
+        <p>This is the hidden trap. Re-running a tool blindly after a crash is harmless for <code>get_weather</code> and a disaster for <code>issue_refund</code>. Side-effecting tools need idempotency keys, and the tool call ID works well as one, so a replayed call cannot charge or refund a customer twice.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Parallel tool calls</div>
+          <p>When the model issues several tool calls in one turn, all their results must come back together in the next message. A single missing ID is enough to invalidate the entire request, so the atomic unit is the whole batch, not each call.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A rejected resume after a crash usually means an orphaned tool call: the call was saved but its result was not, which breaks the rule that every tool call ID gets exactly one matching result in the next message. Retrying cannot fix a deterministic rejection. Handle the history the way a database handles writes: commit each call with its result (or batch, for parallel calls) atomically, repair orphans with an explicit error result saying the outcome is unknown, and give every side-effecting tool an idempotency key such as the call ID. See the <a href="temporal-durable-execution-workflows.html">Temporal durable execution note</a> for the same ideas applied to workflows.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. The pairing invariant</a></li>
+          <li><a href="#better-approach">4. Safe resumption</a></li>
+          <li class="toc-sub"><a href="#atomic">Atomic turn commits</a></li>
+          <li class="toc-sub"><a href="#repair">Repair on resume</a></li>
+          <li class="toc-sub"><a href="#idempotency">Idempotency for side effects</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-workflow-guarantees-vs-autonomy.html">Replacing a Fixed LLM Workflow with an Agent: Benchmark Averages vs Guarantees</a></li>
+          <li><a href="agent-grounding-failure-fix-harness.html">Grounding Failures in Small Agents: Fix the Harness Before Buying a Bigger Model</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

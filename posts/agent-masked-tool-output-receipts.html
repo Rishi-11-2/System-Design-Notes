@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Masking Tool Outputs: Leave Receipts, Not Tombstones — System Design Notes</title>
+  <meta name="description" content="Why masking old tool outputs with an omitted placeholder causes repeated tool calls and trajectory elongation, and how offloaded outputs, structured receipts, ranged reads and call deduplication fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Masking Tool Outputs</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Context and memory</span>
+      <h1 class="article-header-title">Masking Tool Outputs: Leave Receipts, Not Tombstones</h1>
+      <p class="article-subtitle">Replacing old tool outputs with a bare placeholder makes agents re-run tools; offload outputs and leave a compact receipt instead.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Masking old tool outputs saves tokens, but if each one is replaced by "[tool output omitted]", the agent no longer knows what the call returned and sensibly runs it again. Prompts shrink while step counts grow, so cost per task stays flat or rises: <strong>trajectory elongation</strong>. The fault lies not in masking itself but in the placeholder it leaves. Replace <strong>tombstones</strong> with <strong>receipts</strong>: offload the full output to storage, and leave a short record in the prompt that says what was run, what it found, and where the full result lives.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Observation masking:</strong> keeping an agent's actions and reasoning but replacing older tool outputs with a placeholder to save context.</li>
+            <li><strong>Tombstone:</strong> a placeholder that marks that something existed but says nothing about its content.</li>
+            <li><strong>Receipt:</strong> a compact, structured record of a tool call: the call, its outcome, the key facts, and a pointer to the full output.</li>
+            <li><strong>Trajectory elongation:</strong> compression that saves tokens per call but adds calls per task, so total cost does not fall.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>To save tokens, an agent masks old tool outputs. Now it keeps re-running the same expensive tool calls because it cannot remember what they returned. The constraint is to fix this without putting the full outputs back into the prompt.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Two reflexes: summarise the outputs with an LLM instead, or raise the context budget. The second undoes the saving. The first adds summariser calls and, as published experiments on coding agents show, LLM summaries can themselves lengthen trajectories. Both miss the actual bug, which is the information content of the placeholder.</p>
+
+        <h2 id="how-it-works">3. Why a tombstone causes repeat calls</h2>
+        <p>"[tool output omitted]" tells the model that something happened at this step, but not what, or whether it mattered. Faced with a decision that depends on that result, the rational move is to run the tool again. The result:</p>
+        <p>$$\text{cost per task} \approx \overline{\text{tokens per step}} \times \text{steps}$$</p>
+        <p>Masking cuts the first factor; tombstones raise the second. Observation masking itself is a strong baseline: in SWE-bench Verified experiments ("The Complexity Trap", Lindenbauer et al. 2025), keeping the last 10 turns in full and masking older outputs roughly halved cost compared with no context management. The problem appears when the agent needs an old result again and the placeholder gives it nothing to work with.</p>
+        <p>The key distinction is between what the model <em>sees</em> and what it <em>can fetch</em>. Context is the prompt plus anything reachable in storage, and only the prompt is paid for on every turn.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  T["Tool returns<br/>large output"] --> S["Full output saved<br/>to artifact store"]
+  S --> R["Receipt in prompt:<br/>call, key facts, path"]
+  R --> D{"Needs detail<br/>later?"}
+  D -- "no" --> N["Acts on receipt,<br/>no repeat call"]
+  D -- "yes" --> F["Fetches a slice<br/>from the stored file"]
+          </div>
+          <div class="diagram-caption">A receipt keeps the decision-relevant facts in the prompt and makes the rest one cheap fetch away.</div>
+        </div>
+
+        <h2 id="better-approach">4. Replacing tombstones with receipts</h2>
+        <h3 id="offload">A. Offload, do not delete</h3>
+        <p>Write every full tool output to disk or an artifact store, for example <code>logs/step_12.json</code>. Nothing is lost; it just stops costing tokens on every turn.</p>
+
+        <h3 id="receipt">B. Leave a receipt with the facts that drive decisions</h3>
+        <p>The receipt should supply whatever would otherwise trigger a re-run: what was called with which arguments, whether it succeeded, the key results (counts, IDs, error messages, the answer found), how big the full output is, and where it lives.</p>
+<pre><code class="language-text">[step 12] run_tests(path="tests/api") -&gt; FAILED
+  412 passed, 3 failed: test_auth_timeout, test_refresh, test_logout
+  first error: TimeoutError in auth/client.py:88
+  full output: logs/step_12.json (38,000 tokens)</code></pre>
+        <p>Generating the receipt can be cheap and deterministic: most tools return structured data from which status, counts and errors can be extracted without an LLM. Use a small model only for free-text outputs.</p>
+
+        <h3 id="fetch">C. Give the agent a way to read stored outputs</h3>
+        <p>Provide a tool that greps or reads a line range of a stored output. Re-reading the relevant 40 lines of a stored log is far cheaper than re-running the job that produced it.</p>
+
+        <h3 id="dedupe">D. Deduplicate expensive calls in the harness</h3>
+        <p>For deterministic or read-only tools, key results by tool name and arguments. If the agent repeats a call, return the stored receipt with a note that it already ran at step 12, rather than paying again.</p>
+
+        <h3 id="measure">E. Measure steps, not prompt size</h3>
+        <p>Track repeat-call rate, steps per task and cost per completed task before and after the change. Smaller prompts alone are not evidence of savings.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Receipts can mislead too</div>
+          <p>A receipt that leaves out the one detail that mattered gives the agent false confidence. Mark receipts clearly as partial, include the output size, and keep the full output one call away.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Masking old tool outputs is sound, but a bare "[tool output omitted]" makes the agent re-run tools, so prompts shrink while steps grow and cost per task does not fall. Keep masking and change what is left behind: offload full outputs to storage, leave a receipt with the call, outcome, key facts and a pointer, give the agent a ranged read over stored outputs, deduplicate repeated deterministic calls in the harness, and judge the result by steps and cost per completed task. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and the <a href="production-rag-indexing-observability.html">production RAG note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why tombstones cause repeats</a></li>
+          <li><a href="#better-approach">4. Receipts, not tombstones</a></li>
+          <li class="toc-sub"><a href="#offload">Offload, don't delete</a></li>
+          <li class="toc-sub"><a href="#receipt">What a receipt holds</a></li>
+          <li class="toc-sub"><a href="#fetch">Read stored outputs</a></li>
+          <li class="toc-sub"><a href="#dedupe">Deduplicate calls</a></li>
+          <li class="toc-sub"><a href="#measure">Measure steps</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-memory-reconciliation-bitemporal.html">Agent Long-Term Memory: Reconcile on Write, Invalidate Instead of Delete</a></li>
+          <li><a href="agent-long-context-window-pruning.html">Long-Context Agents: It Fits Is Not the Same as It Works</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

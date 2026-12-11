@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Prefill vs Decode: Two Latency Problems With Different Fixes — System Design Notes</title>
+  <meta name="description" content="Why LLM prefill is compute-bound and decode is memory-bandwidth-bound, how to read both on the roofline, and which fixes target TTFT versus TPOT, from prefix caching to speculative decoding and disaggregation.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Prefill vs Decode</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Inference and GPUs</span>
+      <h1 class="article-header-title">Prefill vs Decode: Two Latency Problems With Different Fixes</h1>
+      <p class="article-subtitle">Time to first token is compute-bound and time per token is bandwidth-bound, so faster GPUs fix only half of a slow agent.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>LLM inference has two phases with different bottlenecks. <strong>Prefill</strong> processes the whole prompt in one forward pass, is compute-bound, and sets time to first token (TTFT). <strong>Decode</strong> generates one token at a time, rereading all weights and the growing KV cache for each, is memory-bandwidth-bound, and sets time per output token (TPOT). Faster GPUs with more FLOPs help prefill but barely move decode. Measure each phase against the roofline, then fix TTFT by sending fewer tokens and protecting the prefix cache, and TPOT by moving fewer bytes per token.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>TTFT and TPOT:</strong> time to first token (dominated by prefill) and time per output token (dominated by decode).</li>
+            <li><strong>KV cache:</strong> stored attention keys and values for all previous tokens, so they are not recomputed at each decode step. It grows with every token.</li>
+            <li><strong>Arithmetic intensity:</strong> FLOPs performed per byte moved from memory.</li>
+            <li><strong>Roofline model:</strong> achievable speed is the lower of peak compute and memory bandwidth times arithmetic intensity; the crossover is the hardware's FLOPs-to-bandwidth ratio.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent feels slow. Traces show long time to first token on big prompts and slow token speed during long generations. The proposal is to buy faster GPUs. That fixes only one of the two symptoms.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"More compute means faster inference" treats two bottlenecks as one. It would spend the hardware budget and fix roughly half the problem, because only one of the two phases is limited by compute.</p>
+
+        <h2 id="how-it-works">3. Two phases, two limits</h2>
+        <h3 id="prefill">Prefill is compute-bound</h3>
+        <p>All prompt tokens are processed together in a single forward pass. With thousands of tokens in flight, the work becomes large matrix-matrix multiplications, and each weight loaded from memory is reused for every token in the prompt. The GPU's arithmetic units are genuinely busy, so more FLOPs help.</p>
+
+        <h3 id="decode">Decode is bandwidth-bound</h3>
+        <p>Each step produces one token. To do so, the GPU reads every model weight plus the full KV cache from memory again, and does about two FLOPs (a multiply and an add) per weight. At 16-bit precision that is roughly one FLOP per byte for a single sequence. Tensor cores mostly wait on memory. Because the KV cache grows with every token, long generations get slower as they go.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Phase</th><th>Arithmetic intensity</th><th>Bound by</th><th>Drives</th></tr></thead>
+            <tbody>
+              <tr><td>Prefill, N prompt tokens</td><td>High, grows with N</td><td>Compute</td><td>TTFT</td></tr>
+              <tr><td>Decode, one sequence</td><td>About 1 FLOP per byte</td><td>Memory bandwidth</td><td>TPOT</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>For scale, an H100 SXM offers about 989 dense BF16 TFLOPS and 3.35 TB/s of HBM bandwidth, so the roofline crossover is around 300 FLOPs per byte. Prefill on a long prompt sits on the compute side; single-sequence decode sits far over on the memory side. A kitchen analogy helps: prefill is like chopping a full crate of vegetables in one session, where a faster knife saves time; decode is like fetching one ingredient at a time from the pantry, where the knife is never the bottleneck.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  P["Prompt"] --> F["Prefill: one big<br/>forward pass"]
+  F --> T["First token<br/>TTFT, compute-bound"]
+  T --> D["Decode step: reread<br/>weights and KV cache"]
+  D --> O["Next token<br/>TPOT, bandwidth-bound"]
+  O --> D
+          </div>
+          <div class="diagram-caption">Prefill runs once per request; decode repeats once per output token, each time rereading memory.</div>
+        </div>
+
+        <h2 id="better-approach">4. A split optimisation plan</h2>
+        <h3 id="fix-ttft">A. Fix TTFT (prefill)</h3>
+        <ul>
+          <li><strong>Send fewer tokens.</strong> Trim tool results and drop stale history.</li>
+          <li><strong>Protect the prefix cache.</strong> Keep the context append-only. Inserting a file at the top invalidates every cached token after it and forces a full prefill.</li>
+          <li><strong>Buy compute here.</strong> This is the phase where a faster GPU pays off.</li>
+        </ul>
+
+        <h3 id="fix-tpot">B. Fix TPOT (decode)</h3>
+        <ul>
+          <li><strong>Move fewer bytes per token.</strong> Quantise weights and the KV cache, and choose models with grouped-query attention (GQA, Ainslie et al. 2023) or multi-head latent attention (MLA, introduced in DeepSeek-V2), both of which shrink the KV cache.</li>
+          <li><strong>Speculative decoding</strong> (Leviathan et al. 2023; Chen et al. 2023): a small draft model proposes several tokens and the large model verifies them in one forward pass, turning several bandwidth-bound steps into one.</li>
+          <li><strong>Generate fewer tokens.</strong> Use constrained decoding for structured outputs and lower reasoning effort on easy steps.</li>
+        </ul>
+
+        <h3 id="disaggregate">C. At scale, disaggregate</h3>
+        <p>Prefill/decode disaggregation (for example DistServe and Splitwise, both 2024) runs each phase on its own GPU pool, sized for its own bottleneck, and transfers the KV cache between them. This stops long prefills from stalling ongoing decodes.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Batching changes the picture</div>
+          <p>Serving many sequences at once raises decode's arithmetic intensity because each weight read serves the whole batch, but every sequence still brings its own KV cache to read. Measure at the batch sizes you actually serve.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>TTFT is a compute problem; TPOT is a memory-bandwidth problem. Prefill pushes the whole prompt through in one pass with high arithmetic intensity, while decode rereads all weights and the growing KV cache for every token at roughly one FLOP per byte. Measure both against the roofline before buying hardware. Cut prefill with fewer tokens and an append-only, cache-friendly context; cut decode with quantisation, GQA or MLA, speculative decoding and shorter outputs; and at scale, separate the two phases onto different GPU pools. See the <a href="ai-engineering-concepts-production.html">production concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Two phases, two limits</a></li>
+          <li class="toc-sub"><a href="#prefill">Prefill is compute-bound</a></li>
+          <li class="toc-sub"><a href="#decode">Decode is bandwidth-bound</a></li>
+          <li><a href="#better-approach">4. A split plan</a></li>
+          <li class="toc-sub"><a href="#fix-ttft">Fix TTFT</a></li>
+          <li class="toc-sub"><a href="#fix-tpot">Fix TPOT</a></li>
+          <li class="toc-sub"><a href="#disaggregate">Disaggregate at scale</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-flashattention-numerical-tolerance.html">Validating FlashAttention: Tolerances, Not Bit-Identical Outputs</a></li>
+          <li><a href="agent-online-softmax-numerical-stability.html">Online Softmax: Keeping the Max Without Paying an Extra Pass</a></li>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

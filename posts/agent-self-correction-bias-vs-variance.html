@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Self-Correction and Majority Voting: Why They Miss Systematic Errors — System Design Notes</title>
+  <meta name="description" content="Why self-consistency voting and self-review rarely catch a research agent&#x27;s copied-number error, the bias versus variance distinction behind it, and how provenance and code-based verification fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Self-Correction and Majority Votin</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Decoding and reliability</span>
+      <h1 class="article-header-title">Agent Self-Correction and Majority Voting: Why They Miss Systematic Errors</h1>
+      <p class="article-subtitle">Reruns and self-review reduce random slips, but a mis-copied number is usually bias; deterministic, source-linked checks catch it.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When a research agent makes a single error such as a mis-pasted number, running it several times with a majority vote, or asking it to re-read and correct its own draft, rarely helps. Both fixes reduce <strong>variance</strong> (random slips), while a copy error is usually <strong>bias</strong>: the same misleading layout produces the same wrong pick every time. Catch it with <strong>external, deterministic verification</strong>: every number linked to its source and re-extracted or recomputed by code, plus consistency checks.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Self-consistency:</strong> sampling several answers and taking the majority (Wang et al. 2022). It pays off when samples make different, unrelated mistakes.</li>
+            <li><strong>Intrinsic self-correction:</strong> asking a model to critique and revise its own output with no new external information. Huang et al. (2023), "Large Language Models Cannot Self-Correct Reasoning Yet", found it often fails to improve reasoning and can make answers worse.</li>
+            <li><strong>Bias vs variance:</strong> bias is an error that repeats in the same direction; variance is scatter that differs from run to run.</li>
+            <li><strong>Provenance:</strong> a record of exactly where a value came from, such as file, table, row and column.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>Consider a research agent that produces a full analysis report for about USD 10, where a PhD-level analyst would need around 16 hours and USD 1,000. The report has one mistake: a single number copied from the wrong place. One suggestion is to run the agent five times, which is still 20 times cheaper than the analyst. Another is to have it re-read its draft and correct itself. Neither is likely to catch the error.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"Run it five times and take the majority vote" sounds rigorous. But if all five runs repeat the same mistake, the vote simply returns that mistake at five times the cost, now looking more certain. Self-review has the same weakness: the model re-reads its draft with the same assumptions that produced the error, and it has no new information to contradict them.</p>
+
+        <h2 id="how-it-works">3. Why both fixes miss a copy error</h2>
+        <p>A majority vote helps only if mistakes are random and unrelated across runs. Suppose each run errs independently with probability <em>p</em> below one half. Then the chance that most of five runs are wrong is much smaller than <em>p</em>, and it keeps falling as runs are added. But if the error has a cause in the input, the runs are not independent:</p>
+        <p>$$P(\text{majority wrong}) \approx P(\text{single run wrong}) \quad \text{when errors are perfectly correlated}$$</p>
+        <p>A mis-pasted number is usually caused by something systematic. Two columns look alike, a table has a merged header, or a unit is stated only once at the top. The agent picks the wrong row for a reason, and that reason is still there on the next run. Voting then reinforces the error instead of removing it.</p>
+        <p>Self-review fails for a related reason. The draft looks internally consistent; the number is plausible; nothing on the page shows it is wrong. Without access to a check that differs from the original reasoning, the model tends to confirm what it wrote, or occasionally "fix" something that was right.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Error type</th><th>Example</th><th>Voting or self-review</th><th>External check</th></tr></thead>
+            <tbody>
+              <tr><td>Variance</td><td>Occasional arithmetic slip</td><td>Often helps</td><td>Helps</td></tr>
+              <tr><td>Bias</td><td>Wrong column picked every time</td><td>Rarely helps</td><td>Helps</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="better-approach">4. What to build instead</h2>
+        <h3 id="provenance">A. Every number carries its source</h3>
+        <p>Make the agent emit structured claims: value, unit, and the exact location it came from. A number without provenance is flagged before the report is assembled.</p>
+
+        <h3 id="recompute">B. Re-extract and recompute with code</h3>
+        <p>A deterministic checker reads each cited location and compares the stored value with the claim. Derived figures (totals, growth rates, ratios) are recomputed from their inputs rather than trusted.</p>
+<pre><code class="language-python">for claim in report.numeric_claims:
+    source_value = read_cell(claim.source_file, claim.sheet, claim.row, claim.column)
+    if not close(source_value, claim.value, tol=1e-6):
+        flag(claim, f"report says {claim.value}, source says {source_value}")</code></pre>
+
+        <h3 id="consistency">C. Cross-check for internal consistency</h3>
+        <p>Parts should sum to totals, units should agree, and the same quantity mentioned twice should match. These checks catch many copy errors even when the source is hard to parse.</p>
+
+        <h3 id="independent">D. Use an independent verifier where code cannot reach</h3>
+        <p>For claims that need judgement, give a separate verifier only the claim and its cited source, not the draft. It then checks the claim against the evidence rather than against the story.</p>
+
+        <h3 id="human">E. Route flags to a human</h3>
+        <p>Send only flagged claims for review. Checking a handful of flagged numbers still keeps most of the cost saving over a full manual analysis.</p>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Reruns with majority voting and self-review both attack variance, but a mis-copied number is usually bias, caused by something in the input that misleads every run the same way, so voting can make it more confident and self-review lacks new evidence. Build external checks instead: structured claims with provenance, code that re-reads and recomputes every number, consistency checks on totals and units, an independent verifier that sees only claim and source, and human review of flagged items. See the <a href="public-ai-evals-lessons.html">AI evals lessons note</a> and the <a href="production-rag-indexing-observability.html">production RAG note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why both fixes miss it</a></li>
+          <li><a href="#better-approach">4. What to build instead</a></li>
+          <li class="toc-sub"><a href="#provenance">Every number carries its source</a></li>
+          <li class="toc-sub"><a href="#recompute">Re-extract and recompute</a></li>
+          <li class="toc-sub"><a href="#consistency">Cross-check consistency</a></li>
+          <li class="toc-sub"><a href="#independent">Independent verifier</a></li>
+          <li class="toc-sub"><a href="#human">Route flags to a human</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-feedback-context-aware-triage.html">Context-Aware Feedback Agents: Change the Advice, Never the Verdict</a></li>
+          <li><a href="agent-contrastive-decoding-plausibility-constraint.html">Contrastive Decoding: Why It Needs a Plausibility Constraint</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

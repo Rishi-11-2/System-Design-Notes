@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Memory Beyond Similarity Search: Reflection and Three-Factor Retrieval — System Design Notes</title>
+  <meta name="description" content="Why an agent with a top-k memory stream recalls details but learns nothing, and how Generative Agents-style reflection and recency, importance and relevance scoring fix what is stored and how it is ranked.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Memory Beyond Similarity Search</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Context and memory</span>
+      <h1 class="article-header-title">Agent Memory Beyond Similarity Search: Reflection and Three-Factor Retrieval</h1>
+      <p class="article-subtitle">A log of raw events ranked by similarity is not learning; add reflections and rank by recency, importance and relevance.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An agent that logs every action and observation, then retrieves the top-k most similar entries, can recall plenty of detail yet behave as if it has learned nothing. A better embedding model or a reranker does not help, because two things are missing: the memory holds only raw events and no conclusions drawn from them, and ranking uses similarity alone. The remedy, taken from Generative Agents (Park et al. 2023), is <strong>reflection</strong> (periodically writing higher-level insights back into memory) and <strong>three-factor retrieval</strong> that scores recency, importance and relevance together.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Memory stream:</strong> an append-only log of everything the agent observed or did, each entry with a timestamp and an embedding.</li>
+            <li><strong>Episodic memory:</strong> records of specific events ("user said Y at 10:02"), as opposed to general lessons drawn from them.</li>
+            <li><strong>Reflection:</strong> an LLM step that reads recent memories and writes back short, higher-level conclusions, linked to the events that support them.</li>
+            <li><strong>Cosine similarity:</strong> the angle-based closeness of two embedding vectors, the usual relevance score in vector search.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent writes every action and observation to a memory stream. At decision time it fetches the k entries most similar to the current situation. It can surface many details, yet keeps acting as if it has not learned what matters: it forgets that a user always wants approval before spending money, or that a particular API fails on its second retry.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The reflex is to upgrade the embedding model, add a reranker or raise k. All three sharpen search over the same flat pile of logs, so the agent simply picks the wrong memories with more confidence. Searchable history without distilled lessons gives an agent access to everything and an understanding of nothing in particular.</p>
+
+        <h2 id="how-it-works">3. Two separate failures</h2>
+        <h3 id="what-you-store">A. What is stored: raw events only</h3>
+        <p>A stream made entirely of entries such as "clicked X", "user said Y" and "tool returned Z" contains no statement of the pattern behind them. Similarity search can only find text that exists, and nobody ever wrote down the insight.</p>
+
+        <h3 id="how-you-rank">B. How it is ranked: relevance only</h3>
+        <p>Cosine similarity treats "user grabbed a coffee" and "user said never deploy on Fridays" as equals if both sit near the query, and treats a six-month-old memory exactly like one from six minutes ago.</p>
+
+        <p>Generative Agents, which simulated 25 characters in a small town, addressed both. Retrieval combined three scores, each min-max normalised to the range 0 to 1:</p>
+        <p>$$\text{score} = \alpha_{r}\,\text{recency} + \alpha_{i}\,\text{importance} + \alpha_{v}\,\text{relevance}$$</p>
+        <ul>
+          <li><strong>Recency:</strong> exponential decay over the game hours since the memory was last retrieved, with a decay factor of 0.995 per hour in the paper.</li>
+          <li><strong>Importance:</strong> the LLM rates each memory once, when it is written, on a 1 to 10 scale from mundane (brushing teeth) to poignant (a break-up).</li>
+          <li><strong>Relevance:</strong> the embedding similarity to the current query.</li>
+        </ul>
+        <p>The paper set all three weights to 1. Reflection ran when the summed importance of recent events passed a threshold (150 in their implementation), which happened two or three times per simulated day. In the ablation, believability ratings (TrueSkill) fell from about 29.9 for the full architecture to about 26.9 without reflection and 25.6 without reflection or planning.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  E["Raw events<br/>appended to stream"] --> I["Importance scored<br/>once at write time"]
+  I --> T{"Recent importance<br/>over threshold?"}
+  T -- "yes" --> R["LLM writes reflections<br/>with links to evidence"]
+  R --> E
+  T -- "no" --> Q["Query time: rank by<br/>recency, importance, relevance"]
+          </div>
+          <div class="diagram-caption">Reflections go back into the same stream, so later reflections can build on earlier ones.</div>
+        </div>
+
+        <h2 id="better-approach">4. Building memory that learns</h2>
+        <h3 id="reflect">A. Consolidate with reflection</h3>
+        <p>Every so often, ask the LLM what the key conclusions are from the recent memories. Write each conclusion back into the stream with pointers to the source events. Because reflections are retrievable like any other memory, they can be reflected on again, giving layers: events, then patterns, then beliefs.</p>
+
+        <h3 id="trigger">B. Trigger on accumulated importance</h3>
+        <p>Each reflection costs extra LLM calls, so do not run it every turn. Fire it when the importance of recent events adds up past a threshold, which concentrates the cost on eventful periods.</p>
+
+        <h3 id="three-factor">C. Rank on three factors</h3>
+        <p>Combine normalised recency, importance and relevance, with weights tuned for the domain. Because importance is scored once at write time, retrieval stays cheap: no extra LLM call is needed at read time.</p>
+<pre><code class="language-python">def score(m, query, now):
+    recency = 0.995 ** hours_since(m.last_accessed, now)
+    return (w_rec * norm(recency)
+            + w_imp * norm(m.importance)      # set once, at write time
+            + w_rel * norm(cosine(m.embedding, query.embedding)))</code></pre>
+
+        <h3 id="keep-raw">D. Keep the raw log</h3>
+        <p>Reflections are lossy compression and can be wrong. Keep the original events, so a mistaken belief can be traced to its evidence and rebuilt.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Reflections can entrench errors</div>
+          <p>A wrong reflection is retrieved often precisely because it scores as important. The links back to source events are what make it possible to audit and correct one.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Better search over raw logs is not learning. Memory without consolidation is just logging. Store reflections alongside raw events, trigger them when accumulated importance crosses a threshold, and rank memories by recency, importance and relevance, with importance scored once at write time so reads stay cheap. Keep the raw events so wrong reflections can be rebuilt. See the <a href="generative-agents-interactive-simulacra.html">Generative Agents note</a> and <a href="llm-powered-autonomous-agents.html">LLM-powered autonomous agents</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Two separate failures</a></li>
+          <li class="toc-sub"><a href="#what-you-store">What is stored</a></li>
+          <li class="toc-sub"><a href="#how-you-rank">How it is ranked</a></li>
+          <li><a href="#better-approach">4. Memory that learns</a></li>
+          <li class="toc-sub"><a href="#reflect">Consolidate with reflection</a></li>
+          <li class="toc-sub"><a href="#trigger">Trigger on importance</a></li>
+          <li class="toc-sub"><a href="#three-factor">Three-factor ranking</a></li>
+          <li class="toc-sub"><a href="#keep-raw">Keep the raw log</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-memory-recall-vs-answer-accuracy.html">Agent Memory Retrieval: When Higher Recall Lowers Answer Accuracy</a></li>
+          <li><a href="agent-long-context-window-pruning.html">Long-Context Agents: It Fits Is Not the Same as It Works</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

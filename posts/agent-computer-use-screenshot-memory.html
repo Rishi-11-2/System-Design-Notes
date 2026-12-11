@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Screenshot Memory for Long-Horizon Computer-Use Agents — System Design Notes</title>
+  <meta name="description" content="Why a computer-use agent starts repeating actions on long workflows, why a bigger context window will not help, and the memory design that works: recent frames, text action log, progress ledger, compaction and a loop guard.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Screenshot Memory for Long-Horizon Compu</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Context and memory</span>
+      <h1 class="article-header-title">Screenshot Memory for Long-Horizon Computer-Use Agents</h1>
+      <p class="article-subtitle">Appending every screenshot makes cost quadratic and fills context with look-alike frames; keep recent pixels, text actions and a progress ledger instead.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A computer-use agent that appends every screenshot to its context works on 15-step tasks but, on a 300-step workflow, starts repeating actions around step 80. A 2M-token context will not fix it, because space is not the constraint; the context is <strong>noisy</strong>. Cost grows quadratically (at ~1.5k tokens per screenshot, the last call alone carries ~450k tokens of pixels) and dozens of near-identical frames make the model lose track of which one is "now". Keep only the last few screenshots, the full action history as text, and a structured <strong>progress ledger</strong>.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Computer-use agent:</strong> an agent that operates a desktop or browser by looking at screenshots and issuing clicks and keystrokes.</li>
+            <li><strong>Context rot:</strong> the drop in a model's accuracy as its context grows long and cluttered, even well below the advertised limit.</li>
+            <li><strong>Prompt caching:</strong> reusing the processed form of an unchanged prompt prefix across calls, which cuts cost and latency but not the amount the model attends over.</li>
+            <li><strong>Progress ledger:</strong> a compact, structured record of what is done, what is pending and which facts have been gathered, updated every step.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A computer-use agent appends every screenshot and action to its context. It is reliable on 15-step web tasks. On a 300-step desktop workflow, around step 80 it begins redoing actions it already took. The proposed fix is to move to a model with a 2M-token context window.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Buying a longer window so the agent can see its full history treats a memory design problem as a capacity problem. The agent did not run out of room. It is failing because the history it carries is the wrong shape, and more room only lets it carry more of the wrong thing.</p>
+
+        <h2 id="how-it-works">3. Two things break at once</h2>
+        <h3 id="cost">A. Cost grows quadratically</h3>
+        <p>Every call re-sends the whole history. With roughly 1.5k tokens per screenshot, step $k$ carries about $1500k$ tokens of images, so the final call of a 300-step run holds about 450k tokens of pixels. Summed over the run:</p>
+        <p>$$\sum_{k=1}^{300} 1500\,k = 1500 \cdot \frac{300 \cdot 301}{2} \approx 68\ \text{million input tokens}$$</p>
+        <p>That is tens of millions of input tokens for one task. Prompt caching softens the bill, but does nothing for attention: the model still has to read across all of it.</p>
+
+        <h3 id="rot">B. Context rot from look-alike frames</h3>
+        <p>By step 80, the context holds 80 near-identical screenshots of the same spreadsheet. The model must work out which frame shows the present. It latches onto an old one, believes a cell is still empty, and types the value again. How much a model can hold is not how much it can use well, and a larger window only admits more similar frames.</p>
+        <h2 id="better-approach">4. What the agent should carry forward</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Carry forward</th><th>Approximate cost</th><th>Why</th></tr></thead>
+            <tbody>
+              <tr><td>Current screenshot plus the last 2-3</td><td>~1,500 tokens each</td><td>Enough to check whether the last action took effect</td></tr>
+              <tr><td>Full action history, as text</td><td>~20 tokens per click</td><td>Cheap, exact record of what was done</td></tr>
+              <tr><td>Progress ledger</td><td>Small and bounded</td><td>States progress directly instead of inferring it from pixels</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="pixels">A. Pixels: only the recent frames</h3>
+        <p>Keep the current screenshot and the previous 2-3, then drop the rest. Pixels are for perception, not memory.</p>
+
+        <h3 id="actions">B. Actions: the full history as text</h3>
+        <p>A click costs about 20 tokens; a screenshot about 1,500. Keep the cheap one in full.</p>
+
+        <h3 id="ledger">C. A progress ledger</h3>
+        <p>Structured state the agent updates every step: subgoals done, subgoals pending, and facts already extracted.</p>
+<pre><code class="language-json">{
+  "done": ["open receipts folder", "read receipt 1", "read receipt 2"],
+  "pending": ["enter totals in sheet", "save file"],
+  "facts": {"receipt_totals_usd": [42.10, 18.75]}
+}</code></pre>
+
+        <h3 id="compaction">D. Periodic compaction</h3>
+        <p>Every N steps, fold older history into the ledger and discard the raw frames.</p>
+
+        <h3 id="loop-guard">E. A loop guard</h3>
+        <p>If the same action is taken against the same screen state twice, force a replan rather than allowing a third attempt.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  S["New screenshot"] --> W["Keep last 3 frames,<br/>drop older"]
+  W --> M["Model sees frames,<br/>action log, ledger"]
+  M --> A["Act and log<br/>action as text"]
+  A --> L["Update ledger"]
+  L --> G{"Same action on<br/>same state twice?"}
+  G -- "yes" --> R["Force replan"]
+  G -- "no" --> S
+          </div>
+          <div class="diagram-caption">Text memory grows slowly; pixel memory stays a fixed, small window.</div>
+        </div>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">A caveat</div>
+          <p>The ledger is only as good as the agent's updates to it. Verify ledger entries against the screen where cheap (for example, re-check a cell before writing), so a wrong "done" does not become a skipped step.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Appending every screenshot makes cost grow quadratically, around 68 million input tokens over 300 steps at ~1.5k tokens per frame, and fills the context with look-alike frames that make the agent lose track of the present and repeat itself. A larger window adds more of the same. What a long-horizon agent actually needs is its progress and the present screen, so keep the latest 3-4 screenshots, the full action log as text, a progress ledger of subgoals and extracted facts, periodic compaction into that ledger, and a loop guard that forces a replan. See the <a href="generative-agents-interactive-simulacra.html">Generative Agents note</a> on structured agent memory.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Two things break</a></li>
+          <li class="toc-sub"><a href="#cost">Cost grows quadratically</a></li>
+          <li class="toc-sub"><a href="#rot">Context rot from look-alike frames</a></li>
+          <li><a href="#better-approach">4. What to carry forward</a></li>
+          <li class="toc-sub"><a href="#pixels">Pixels: only the recent frames</a></li>
+          <li class="toc-sub"><a href="#actions">Actions: the full history as text</a></li>
+          <li class="toc-sub"><a href="#ledger">A progress ledger</a></li>
+          <li class="toc-sub"><a href="#compaction">Periodic compaction</a></li>
+          <li class="toc-sub"><a href="#loop-guard">A loop guard</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-summarization-trajectory-elongation.html">Agent Context Summaries and Trajectory Elongation: Why Smaller Prompts Can Cost More</a></li>
+          <li><a href="agent-memory-reconciliation-bitemporal.html">Agent Long-Term Memory: Reconcile on Write, Invalidate Instead of Delete</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lint-Gated Edits: Why a Line-Range Edit Tool Made a Coding Agent Worse — System Design Notes</title>
+  <meta name="description" content="How a cleaner line-range edit tool caused duplicated brackets and stale line numbers in a coding agent, and how a lint-gated edit with fresh feedback fixes it, with SWE-agent ablation results.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Lint-Gated Edits</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Coding agents</span>
+      <h1 class="article-header-title">Lint-Gated Edits: Why a Line-Range Edit Tool Made a Coding Agent Worse</h1>
+      <p class="article-subtitle">A line-range edit narrows what the model sees; validating each edit and returning a fresh window catches errors at the step that caused them.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Replacing a coding agent's sed-and-echo edits with a tidy <code>edit(file, start_line, end_line, new_text)</code> tool can make syntax errors spike: duplicated closing brackets, broken indentation. The model did not get worse; its view shrank. A line-range edit lets it write a few lines without seeing the line just past the range, line numbers go stale after each insert, and nothing tells it the file is now invalid. The smallest fix is a <strong>lint-gated edit</strong> that rejects broken changes and returns the error with a fresh view. In the SWE-agent ablation, removing linting from the edit tool cut resolved issues from 18.0% to 15.0%.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Agent-computer interface (ACI):</strong> the set of commands and output formats an agent uses to act on a computer, designed for a model rather than a human (term from SWE-agent, Yang et al. 2024).</li>
+            <li><strong>Autoregressive decoding:</strong> the model writes one token at a time and cannot revise tokens already emitted.</li>
+            <li><strong>Linter / syntax check:</strong> a fast static check (for example <code>python -m py_compile</code> or flake8) that reports invalid code without running it.</li>
+            <li><strong>Line drift:</strong> line numbers seen earlier no longer pointing at the same code after an insertion or deletion.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A coding agent edits files with shell commands such as <code>sed</code> and <code>echo</code>. The team swaps in a cleaner tool that replaces a range of lines with new text. Syntax errors jump: closing brackets appear twice and indentation breaks. A tool that looks better to humans has made the agent worse.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual diagnosis is that the model is bad with line numbers and needs to be bigger. That looks at the wrong layer. The model's ability did not change; what it can see while editing did. A tool that is ergonomic for a human with an IDE can be hostile to a model with no screen.</p>
+
+        <h2 id="how-it-works">3. What the line-range tool broke</h2>
+        <h3 id="keyhole">A. A full view became a keyhole</h3>
+        <p>With shell edits the agent often rewrote whole files or matched exact content, which was clumsy but showed it every bracket it wrote. With a range edit it writes lines 40 to 45 without seeing line 46. If line 46 already holds the closing <code>}</code>, the agent adds its own, and now there are two.</p>
+        <h3 id="append-only">B. Generation is append-only</h3>
+        <p>The model emits tokens in order and cannot glance past its range and take a bracket back. A person would see the editor highlight the error at once; the agent gets no such signal.</p>
+        <h3 id="stale-lines">C. Line numbers go stale</h3>
+        <p>Edit one inserts three lines. Edit two targets "line 80" from the old view, lands in the middle of a function, and splits its indentation and logic.</p>
+        <h3 id="silent">D. Errors compound silently</h3>
+        <p>Nothing reports that the file is invalid, so the agent keeps building on broken code and fails ten steps later at test time, far from the cause.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Agent proposes edit"] --> B["Apply to temp copy"]
+  B --> C{"Syntax check<br/>or lint passes?"}
+  C -- "no" --> D["Keep original file;<br/>return error and<br/>fresh numbered window"]
+  D --> A
+  C -- "yes" --> E["Commit edit;<br/>show updated window"]
+          </div>
+          <div class="diagram-caption">A lint-gated edit gives feedback at the step where the mistake was made.</div>
+        </div>
+
+        <h2 id="better-approach">4. The minimal harness fix</h2>
+        <h3 id="lint-gate">A. Gate every edit on a syntax check</h3>
+        <ol>
+          <li>Apply the edit to a temporary copy of the file.</li>
+          <li>Run a syntax check or linter on the copy.</li>
+          <li>If it fails, reject the edit, leave the original untouched, and return the error plus the surrounding lines with fresh line numbers.</li>
+          <li>If it passes, commit the change and show the updated window.</li>
+        </ol>
+<pre><code class="language-python">def edit(path, start, end, new_text):
+    new_src = splice(read(path), start, end, new_text)
+    errors = lint(new_src, path)
+    if errors:
+        return {"applied": False, "errors": errors,
+                "window": numbered(read(path), around=start)}
+    write(path, new_src)
+    return {"applied": True, "window": numbered(new_src, around=start)}</code></pre>
+
+        <h3 id="evidence">B. What SWE-agent measured</h3>
+        <p>SWE-agent's ACI ablations (GPT-4 Turbo, SWE-bench Lite, 300 issues) support this design. The edit command with linting resolved 18.0% of issues, the same edit command without linting 15.0%, and no dedicated edit command at all 10.3%. The same study found the file viewer worked best at 100 lines per view (18.0%), against 14.3% at 30 lines and 12.7% when showing the whole file: the agent needs enough surrounding context, but not everything.</p>
+
+        <h3 id="anchor">C. Optionally anchor on content</h3>
+        <p>Replacing a unique snippet of existing text (the <code>str_replace</code> style) instead of a line range removes line drift entirely, because the target is found by content rather than position.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Valid syntax is not correct code</div>
+          <p>The gate only catches code that does not parse or lint. Logic errors still need tests, but catching broken structure immediately keeps the agent from piling ten steps of work on top of it.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A line-range edit tool narrows what the model sees, so boundary mistakes like duplicated brackets and stale line numbers slip through and compound. The fix is not a bigger model but a better agent-computer interface: validate every edit on a copy, reject failures with the error and a freshly numbered window, and show the updated window on success. SWE-agent's ablation reported 18.0% resolved with lint-gated edits against 15.0% without. Design tools for how the model sees, not how a human does. See <a href="llm-powered-autonomous-agents.html">LLM-powered autonomous agents</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. What the tool broke</a></li>
+          <li class="toc-sub"><a href="#keyhole">A keyhole view</a></li>
+          <li class="toc-sub"><a href="#append-only">Append-only generation</a></li>
+          <li class="toc-sub"><a href="#stale-lines">Stale line numbers</a></li>
+          <li class="toc-sub"><a href="#silent">Silent compounding</a></li>
+          <li><a href="#better-approach">4. The minimal fix</a></li>
+          <li class="toc-sub"><a href="#lint-gate">Gate edits on a check</a></li>
+          <li class="toc-sub"><a href="#evidence">What SWE-agent measured</a></li>
+          <li class="toc-sub"><a href="#anchor">Anchor on content</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-agents-md-context-file-design.html">AGENTS.md Without the Bloat: Designing Context Files for Coding Agents</a></li>
+          <li><a href="agent-front-end-fix-browser-verification.html">Verifying Front-End Fixes by Coding Agents: Real Browsers Before Vision Models</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

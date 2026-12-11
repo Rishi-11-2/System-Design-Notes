@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Self-Modified Parent Selection: Evaluating Changes to How an Agent Improves — System Design Notes</title>
+  <meta name="description" content="Why a self-improving agent&#x27;s rewritten parent-selection heuristic needs a higher bar than beating random: the right baseline, multi-seed improvement rates, transfer, archive diversity and reversible deployment.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Self-Modified Parent Selection</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Harness and self-improvement</span>
+      <h1 class="article-header-title">Self-Modified Parent Selection: Evaluating Changes to How an Agent Improves</h1>
+      <p class="article-subtitle">A learned selection rule affects every future generation, so it must beat the hand-designed sampler across seeds and tasks, not just random.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When a self-improving agent rewrites its own <strong>parent-selection</strong> logic, the code that decides which agent variants to evolve next, beating random sampling proves almost nothing. This is a change to the updater, not to one agent: a bad prompt hurts one generation, but a bad selection rule hurts every generation after it. Ship it only if it beats the hand-designed sampler on improvement rate across several seeds, transfers to new tasks, and keeps the archive diverse, with the change reviewed and reversible like any other code.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Parent selection:</strong> in evolutionary search, the rule for choosing which existing variants are mutated to produce the next generation.</li>
+            <li><strong>Archive:</strong> the population of past agent variants kept for future selection, not only the current best.</li>
+            <li><strong>Stepping stones:</strong> intermediate variants that score poorly themselves but lead, through later mutations, to the best results. A central idea in open-ended search.</li>
+            <li><strong>Meta-overfitting:</strong> a learned improvement procedure that works well for the run or benchmark it was learned on and poorly elsewhere.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A self-improving agent edits its own parent-selection code, and the new heuristic beats random sampling. Before it replaces the hand-designed sampler, it needs to clear a much higher bar of evidence.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"It beats random, so ship it" uses a straw man as the baseline. Almost any sensible heuristic beats random selection. It also treats the change like an ordinary harness tweak, when its effects compound: a selection rule shapes which lineages exist at all in every later generation. A bad drill spoils one practice; a bad coaching philosophy spoils every season after it.</p>
+
+        <h2 id="how-it-works">3. Why selection rules are special</h2>
+        <p>Open-ended self-improvement systems such as the Darwin Gödel Machine (Zhang et al. 2025) keep an archive of agents and sample parents from it. Its hand-designed rule favours high-scoring agents but also gives agents with few children more chances, so exploration continues through lineages that are temporarily weaker. Newer self-referential designs, such as Hyperagents (Zhang et al. 2026), make the improvement procedure itself editable, so the agent can change how it selects and modifies future versions.</p>
+        <p>In recent work of this kind, agents are reported to have rediscovered basic ideas, such as giving under-sampled variants more chances, that beat random selection but still lost to the human-designed strategy. That is the expected outcome for a single learned heuristic, and the reason the comparison baseline matters.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Archive of agents"] --> S["Parent selection rule"]
+  S --> M["Mutate selected parents"]
+  M --> E["Evaluate children"]
+  E --> A
+  X["Agent edits the<br/>selection rule"] -.-> S
+          </div>
+          <div class="diagram-caption">An edit to the selection rule changes every future pass through the loop, not one variant.</div>
+        </div>
+
+        <h2 id="better-approach">4. What to see before shipping</h2>
+        <h3 id="baseline">A. The right baseline</h3>
+        <p>Compare against the hand-designed sampler currently in use, not against random. Beating random is a sanity check, not evidence.</p>
+
+        <h3 id="seeds">B. Improvement rate across many runs</h3>
+        <p>Evolutionary search is high-variance, so one lucky run says nothing. Compare whole improvement curves, best score against generation, over several seeds. A better selector should climb faster consistently, not just finish higher once.</p>
+
+        <h3 id="transfer">C. Transfer to new tasks</h3>
+        <p>A heuristic learned inside one run can be meta-overfit: excellent at evolving agents for this benchmark and useless for the next. Run the learned selector on task families it was not developed on.</p>
+
+        <h3 id="diversity">D. No diversity collapse</h3>
+        <p>Learned selectors tend to drift towards pure exploitation, repeatedly picking today's top scorers. That eliminates the stepping stones, weaker ancestors that later lead to the best agent. Track lineage diversity, such as the number of distinct active lineages and how often non-top parents produce improvements, alongside the top score.</p>
+
+        <h3 id="reviewable">E. A reviewable, reversible change</h3>
+        <p>The selector is code, so review it like a pull request. Version it, A/B test it against the incumbent, and keep instant rollback. Never let the agent edit the evaluator that judges its own selector.</p>
+<pre><code class="language-python">for seed in range(N_SEEDS):
+    for name, selector in {"incumbent": hand_designed, "learned": learned}.items():
+        curve, lineages = run_search(selector, tasks=heldout_family, seed=seed)
+        log(name, seed, area_under(curve), lineages.distinct_active())</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Cost of the evidence</div>
+          <p>Multi-seed, multi-task comparisons of whole search runs are expensive. That cost is justified precisely because the change compounds; a cheaper test for a meta-level change is a false saving.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A self-written parent-selection rule is a change to how the agent improves itself, so its effect compounds over every future generation. Beating random is not the bar, and published self-referential agents have produced selectors that beat random yet lost to human designs. Ship only if the learned rule beats the hand-designed sampler on improvement rate across seeds, transfers to new task families, and preserves archive diversity, and treat it as reviewed, versioned, reversible code that never touches its own evaluator. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why selection is special</a></li>
+          <li><a href="#better-approach">4. Evidence before shipping</a></li>
+          <li class="toc-sub"><a href="#baseline">The right baseline</a></li>
+          <li class="toc-sub"><a href="#seeds">Many seeds</a></li>
+          <li class="toc-sub"><a href="#transfer">Transfer to new tasks</a></li>
+          <li class="toc-sub"><a href="#diversity">No diversity collapse</a></li>
+          <li class="toc-sub"><a href="#reviewable">Reviewable and reversible</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-workflow-optimisation-regularisation.html">Regularising Automated Workflow Optimisation: Complexity Creep and Forgetting</a></li>
+          <li><a href="agent-evolved-harness-objective-pivot.html">Reusing a Self-Evolved Agent Harness After an Objective Pivot</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

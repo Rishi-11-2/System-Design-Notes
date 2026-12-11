@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stateful Evaluation for Coding Agents: Measuring Codebase Entropy Over Many Tasks — System Design Notes</title>
+  <meta name="description" content="Why stateless single-issue benchmarks miss compounding damage from coding agents, and how chained tasks, cumulative regressions, mutation scores and maintainability trends measure it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Stateful Evaluation for Coding Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Evaluation and benchmarks</span>
+      <h1 class="article-header-title">Stateful Evaluation for Coding Agents: Measuring Codebase Entropy Over Many Tasks</h1>
+      <p class="article-subtitle">Single-issue benchmarks reset the repository every time, so they miss how an agent's own changes degrade the codebase it keeps working in.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Single-issue coding benchmarks are <strong>stateless</strong>: each task begins from a repository that humans kept tidy, so the consequences of the agent's previous changes never reach it. In production they do, because whatever it wrote last is what it works on next, and small harms compound into <strong>codebase entropy</strong>: duplicated helpers, inconsistent patterns, weakened tests. Each PR passes, yet the repository gets worse. Measure it with <strong>stateful, chained evaluation</strong> and track the degradation curve across tasks, not just pass@1.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Stateless benchmark:</strong> each task is scored independently from a fixed starting snapshot, as in SWE-bench-style evaluations.</li>
+            <li><strong>pass@1:</strong> the share of tasks solved on the first attempt.</li>
+            <li><strong>Pass-to-pass tests:</strong> tests that passed before a change and must still pass afterwards; they detect regressions.</li>
+            <li><strong>Mutation testing:</strong> deliberately introducing small faults into the code and checking whether the test suite catches them. The <em>mutation score</em> is the share of faults caught, a measure of how strong the tests are.</li>
+            <li><strong>Codebase entropy:</strong> a label for the gradual loss of structure and consistency in a repository as uncoordinated changes accumulate.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A coding agent resolves most isolated issues on an internal benchmark. After it lands 20 consecutive tasks in the same repository, the team wants it switched off. The evaluation missed something, and it needs a way to measure it.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual response is to make the benchmark harder and add more tests per issue. That cannot catch this failure. The problem is not that individual fixes are wrong; each one passes its own checks. The problem only appears when fixes accumulate, and a benchmark that resets the repository before every task never lets them accumulate.</p>
+
+        <h2 id="how-it-works">3. How damage compounds across tasks</h2>
+        <p>An isolated-issue benchmark measures how well the agent performs from a curated starting point. It cannot show how the agent performs from a starting point it created itself, which is the situation every task after the first one is in.</p>
+        <p>In production, the agent's output is the starting point for its next task. Typical compounding effects:</p>
+        <ul>
+          <li>New helper functions that duplicate ones already in the codebase.</li>
+          <li>Conventions that drift because every patch solves things a little differently.</li>
+          <li>Tests relaxed until they pass, eroding the safety net.</li>
+          <li>Files and coupling grow, so by task 21 the agent works from noisier, larger context.</li>
+        </ul>
+        <p>Judged one at a time, every pull request looks fine. Judged together, they leave a repository that is harder to work in, for humans and for the agent itself.</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Clean repo"] --> B["Task 1: agent patch"]
+  B --> C["Task 2 starts from<br/>agent's own output"]
+  C --> D["Duplication, drift,<br/>weaker tests"]
+  D --> E["Task N: noisier context,<br/>lower success"]
+          </div>
+          <div class="diagram-caption">In a chained evaluation, each task inherits everything the agent did before.</div>
+        </div>
+
+        <h2 id="better-approach">4. How to measure it</h2>
+        <h3 id="stateful">A. Stateful evaluation</h3>
+        <p>Run tasks in sequence, each one starting from the repository state the agent left after the previous task. Plot success rate against task number. A level curve means the agent is sustainable; a falling curve means the agent is degrading its own repository.</p>
+
+        <h3 id="regression">B. Cumulative regression tracking</h3>
+        <p>Run pass-to-pass tests across the whole sequence, not just within each task. A regression introduced early, say at task 4, may only show up much later, around task 17, and per-task checks would never link the two.</p>
+
+        <h3 id="integrity">C. Test integrity</h3>
+        <p>Diff the test files after each task. Run mutation testing before and after the sequence; a falling mutation score means the tests now catch fewer faults, a sign that the agent has been relaxing them instead of fixing code.</p>
+
+        <h3 id="maintainability">D. Maintainability deltas</h3>
+        <p>Track static-analysis warnings, duplication, complexity and net lines added per task. What matters is the trend over the sequence, not any single snapshot.</p>
+
+        <h3 id="human-cost">E. Human cost</h3>
+        <p>Measure how long reviewers spend on each PR, how often changes are reverted, and how much agent-written code is rewritten within two weeks. These are the costs that made the team want the agent switched off.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Cost of stateful evaluation</div>
+          <p>Chained runs are sequential and slower, and one early failure changes every later starting point, so results are noisier. Run several sequences and compare curves rather than single numbers.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Single-issue evaluations measure whether an agent can fix a bug from a clean starting point; production cares whether the repository is still maintainable after 50 of its fixes. Because each task inherits the previous one's changes, duplication, pattern drift, loosened tests and growing coupling compound. Chain tasks so each starts from the agent's previous result, plot success against task number, run pass-to-pass tests across the sequence, watch mutation scores and maintainability trends, and track review time, reverts and rewrites. See the <a href="public-ai-evals-lessons.html">AI evals lessons note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. How damage compounds</a></li>
+          <li><a href="#better-approach">4. How to measure it</a></li>
+          <li class="toc-sub"><a href="#stateful">Stateful evaluation</a></li>
+          <li class="toc-sub"><a href="#regression">Cumulative regressions</a></li>
+          <li class="toc-sub"><a href="#integrity">Test integrity</a></li>
+          <li class="toc-sub"><a href="#maintainability">Maintainability deltas</a></li>
+          <li class="toc-sub"><a href="#human-cost">Human cost</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-execution-benchmark-decay.html">When Execution-Based Coding Benchmarks Decay</a></li>
+          <li><a href="agent-code-eval-near-duplicate-leakage.html">Near-Duplicate Leakage in Code Model Evaluation</a></li>
+          <li><a href="public-ai-evals-lessons.html">Lessons from 12 Agent Evals</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

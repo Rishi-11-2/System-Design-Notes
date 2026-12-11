@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Long-Context Agents: It Fits Is Not the Same as It Works — System Design Notes</title>
+  <meta name="description" content="Why agents on million-token models lose accuracy as sessions grow, covering context rot, effective versus advertised context and distractors, plus an ordered pruning plan that preserves the KV cache.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Long-Context Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Context and memory</span>
+      <h1 class="article-header-title">Long-Context Agents: It Fits Is Not the Same as It Works</h1>
+      <p class="article-subtitle">Accuracy falls long before a 1M-token window fills; prune stale content for signal-to-noise while keeping the prompt cache intact.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A 1M-token context window is a capacity limit, not a quality guarantee. An agent that keeps its full history, every tool result, every memory and every attached file can lose accuracy as sessions grow, long before the limit. Three forces cause this: <strong>context rot</strong> (accuracy falls as input grows), the gap between <strong>advertised and effective</strong> context, and <strong>distractors</strong> competing with the signal. On the Oolong aggregation benchmark, leading models scored under 50% at 128K tokens. Prune for signal-to-noise, starting with stale tool outputs, and do it in a way that keeps the prompt cache intact.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Context rot:</strong> the decline in a model's reliability as its input gets longer, even when the task stays the same.</li>
+            <li><strong>Effective context:</strong> the length over which a model actually reasons well, as opposed to the maximum it accepts.</li>
+            <li><strong>Distractor:</strong> text that resembles the relevant information without being it, such as a stale tool output.</li>
+            <li><strong>KV cache / prefix cache:</strong> stored attention keys and values for a prompt prefix, reused across calls so an unchanged prefix does not need recomputing. Changing an early token invalidates everything after it.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent runs on a model with a 1M-token window. Its harness keeps everything: full history, all tool results, all memories, all attached files. Nothing reaches the limit, yet accuracy falls the longer a session runs. The product view is "it fits, so it cannot be a context problem". That view confuses capacity with quality, and the fix starts with deciding what to cut first.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Upgrading to a 2M-token model makes the problem bigger: more room for noise. Summarising the history once it gets long is a blunt tool that can delete the one instruction that mattered. Both accept the premise that fitting means working. "It fits" and "it works" are different claims.</p>
+
+        <h2 id="how-it-works">3. Why accuracy falls before the limit</h2>
+        <h3 id="rot">Context rot</h3>
+        <p>Accuracy drops as context grows, far below the limit. A 2025 report that tested 18 models found performance became less reliable as input length increased, even on simple tasks where only the length changed. On Oolong (Bertsch et al. 2025), a benchmark that requires classifying and counting many items spread across a long input, GPT-5, Claude Sonnet 4 and Gemini 2.5 Pro all scored below 50% on both splits at 128K tokens. On long aggregation tasks of this kind, frontier models are reported to fall from near-perfect on short inputs to roughly 10% once enough documents are piled in. On the harder pairwise variant used in the Recursive Language Models paper (Zhang, Kraska and Khattab 2025), base GPT-5 scored about 0.1% F1.</p>
+
+        <h3 id="effective">Effective versus advertised context</h3>
+        <p>The architecture does not impose a hard quality limit at a particular length. How well a model reasons over long inputs depends largely on how much long-context data it was trained on. "Accepts 1M tokens" does not mean "reasons well over 1M tokens". Earlier work on retrieval from long inputs ("Lost in the Middle", Liu et al. 2023) also showed models use information at the start and end of the context more reliably than information in the middle.</p>
+
+        <h3 id="noise">Noise competes for attention</h3>
+        <p>Every stale tool output is a distractor next to the signal, and every one of those tokens is paid for on every call. A desk buried under every paper touched this month technically holds everything; finding the page that matters is the problem.</p>
+
+        <h2 id="better-approach">4. What to cut, in order</h2>
+        <p>The order below follows a simple rule: cut what is large, stale and recoverable first, and never cut what is small and binding.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Order</th><th>What</th><th>How</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>Old tool outputs</td><td>Replace with a short record and a pointer to the stored output</td></tr>
+              <tr><td>2</td><td>Superseded state: old file versions, earlier plans, fixed errors</td><td>Keep only the current version</td></tr>
+              <tr><td>3</td><td>Attached files and memories not used by the current subtask</td><td>Retrieve on demand instead of preloading</td></tr>
+              <tr><td>4</td><td>Old conversational turns</td><td>Compress, keeping decisions and failed attempts</td></tr>
+              <tr><td>Never</td><td>System instructions, user constraints, the task goal</td><td>Pin them</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="cache">A. Prune without breaking the cache</h3>
+        <p>Pruning rewrites the prompt, and any change invalidates the cached prefix after that point. Put stable content (instructions, tool definitions, pinned constraints) first, keep the rest append-only between pruning points, and prune in occasional batches rather than every turn, so most calls reuse the cache.</p>
+
+        <h3 id="measure">B. Measure accuracy against session length</h3>
+        <p>Plot task success by turn number or context size. A downward slope with no limit errors is context rot, and a pruned harness should flatten it. Ablate one category at a time to see which removal helps.</p>
+
+        <h3 id="offload">C. Make cut content recoverable</h3>
+        <p>Store everything removed and give the agent a tool to fetch it. Pruning then lowers noise without losing information.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Pruning can remove the wrong thing</div>
+          <p>Any automatic cut can drop something that later matters. Pinning binding instructions and keeping removed content fetchable limit the damage; aggressive summarisation of everything does not.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A context window bounds capacity, not quality. Accuracy falls well below the limit because of context rot, because effective context is shorter than advertised, and because stale content distracts; on Oolong, leading models scored under 50% at 128K tokens. Cut in order of size and staleness: old tool outputs, superseded state, unused files and memories, then old turns, while pinning instructions and constraints. Keep stable content first and prune in batches to protect the KV cache, store what you cut, and track accuracy against session length. See the <a href="production-rag-indexing-observability.html">production RAG note</a> and the <a href="titans-learning-to-memorize-at-test-time.html">Titans note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why accuracy falls early</a></li>
+          <li class="toc-sub"><a href="#rot">Context rot</a></li>
+          <li class="toc-sub"><a href="#effective">Effective vs advertised</a></li>
+          <li class="toc-sub"><a href="#noise">Noise competes</a></li>
+          <li><a href="#better-approach">4. What to cut, in order</a></li>
+          <li class="toc-sub"><a href="#cache">Prune without breaking cache</a></li>
+          <li class="toc-sub"><a href="#measure">Accuracy vs session length</a></li>
+          <li class="toc-sub"><a href="#offload">Make cuts recoverable</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-masked-tool-output-receipts.html">Masking Tool Outputs: Leave Receipts, Not Tombstones</a></li>
+          <li><a href="agent-memory-reconciliation-bitemporal.html">Agent Long-Term Memory: Reconcile on Write, Invalidate Instead of Delete</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

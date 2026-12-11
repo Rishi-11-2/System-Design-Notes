@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>When Execution-Based Coding Benchmarks Decay — System Design Notes</title>
+  <meta name="description" content="Why a stronger coding model can score lower on the same Docker benchmark, from environment drift and weak or underspecified tests to timeouts, patch-apply failures and noise, and how a failure taxonomy separates them.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>When Execution-Based Coding Benchmarks D</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Evaluation and benchmarks</span>
+      <h1 class="article-header-title">When Execution-Based Coding Benchmarks Decay</h1>
+      <p class="article-subtitle">Execution benchmarks are software with dependencies; validate them with gold patches and sort failures by cause before calling a lower score a regression.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Execution-based coding benchmarks fixed the main flaw of reference-similarity scores such as BLEU: any correct implementation passes, not just one that looks like the reference. But they also turned the benchmark into a <strong>software system with dependencies</strong>, and software decays. When a stronger model scores lower on the same Docker benchmark, validate the benchmark first by running the <strong>gold patches</strong>, then sort every failure into infra error, timeout, patch not applied, or assertion failed. Only assertion failures on validated tests say anything about the model.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>BLEU:</strong> a score counting n-gram overlap between generated and reference text; for code it penalises correct solutions that are written differently.</li>
+            <li><strong>Gold patch:</strong> the known-correct reference solution for a benchmark task.</li>
+            <li><strong>pass@1:</strong> the fraction of tasks solved on the first sampled attempt.</li>
+            <li><strong>Patch-apply rate:</strong> on agentic benchmarks, the share of model-produced diffs that apply cleanly to the repository.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team moved its coding eval from reference-similarity scoring to execution-based tests. This quarter, a model everyone agrees is stronger scores lower than last quarter's model on the same Docker benchmark. Before calling it a regression, there is a list of things to rule out.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The natural first move is to read the failed outputs and work out what the new model got wrong. That assumes the benchmark is still correct, and it often is not. When the measuring instrument has changed, a lower reading is first evidence about the instrument.</p>
+
+        <h2 id="how-it-works">3. How an execution benchmark decays</h2>
+        <h3 id="env-drift">A. Environment drift</h3>
+        <p>Someone rebuilt the image and an unpinned dependency moved to a new version. Tests now fail for reasons unrelated to the model's code. The check is simple: run the gold patches in today's container. If the reference solution fails, the benchmark is broken, not the model.</p>
+
+        <h3 id="false-negatives">B. Underspecified tests (false negatives)</h3>
+        <p>The task says "add a Learn More button, top right", but the hidden test also checks the background colour. A stronger model makes a different, valid choice and scores 0.</p>
+
+        <h3 id="false-positives">C. Weak tests in the baseline (false positives)</h3>
+        <p>Last quarter's number may have been inflated. Loose tests let incorrect code pass, so the comparison may be against a score that was never real.</p>
+
+        <h3 id="timeouts">D. Timeouts and harness mismatch</h3>
+        <p>Large repositories have slow test suites, and parallel runs compete for CPU, so correct code can still hit the wall-clock limit. On agentic benchmarks, check the patch-apply rate: a model trained on a different edit format can write correct fixes that never land.</p>
+
+        <h3 id="noise">E. Noise</h3>
+        <p>With a few hundred tasks at pass@1, a 2-point drop can be pure variance. As a rough guide, the standard error of a pass rate $p$ over $n$ tasks is</p>
+        <p>$$\text{SE} = \sqrt{\frac{p(1-p)}{n}}$$</p>
+        <p>so at $p = 0.5$ and $n = 300$ it is about 2.9 points. A 2-point gap sits inside one standard error, and the difference between two separately scored models is noisier still. Re-run with multiple seeds and report confidence intervals.</p>
+
+        <h2 id="better-approach">4. Audit the benchmark, then sort the failures</h2>
+        <h3 id="validate">A. Validate with gold patches</h3>
+        <p>Before scoring any model, every task's gold patch must pass in the current environment, and the unpatched repository must fail. Tasks that do not meet both conditions are excluded or fixed.</p>
+
+        <h3 id="taxonomy">B. Build a failure taxonomy</h3>
+        <p>Sort every failure into one of four buckets:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Bucket</th><th>What it tells you</th></tr></thead>
+            <tbody>
+              <tr><td>Infra error</td><td>Container, dependency or harness problem</td></tr>
+              <tr><td>Timeout</td><td>Slow suite or CPU contention, not necessarily wrong code</td></tr>
+              <tr><td>Patch did not apply</td><td>Edit-format mismatch between model and harness</td></tr>
+              <tr><td>Assertion failed</td><td>The only bucket that reflects the model's correctness</td></tr>
+            </tbody>
+          </table>
+        </div>
+<pre><code class="language-python">for task in tasks:
+    assert run(task.gold_patch).passed, f"benchmark broken: {task.id}"
+for r in results:
+    bucket = ("infra" if r.infra_error else "timeout" if r.timed_out
+              else "no_apply" if not r.patch_applied else "assertion")
+    counts[model][bucket] += 1</code></pre>
+
+        <h3 id="review-tests">C. Review the tests themselves</h3>
+        <p>Sample assertion failures from the stronger model and check whether the test encodes an unstated requirement. Sample passes from the older model and check whether a loose test let wrong code through.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Pin everything</div>
+          <p>Most of this decay is preventable. Pin every dependency and image digest, version the benchmark, and re-run the gold patches whenever the environment is rebuilt.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Execution-based benchmarks accept any correct solution, but each one is a running software stack, and its environment drifts over time. Before calling a lower score a regression, run the gold patches in today's container to catch environment drift, look for underspecified tests that reject valid alternatives and loose tests that inflated the baseline, check timeouts and patch-apply rate, and treat small gaps over a few hundred tasks as noise until multiple seeds say otherwise. Then sort failures into infra, timeout, patch not applied and assertion failed; only the last counts against the model. See <a href="public-ai-evals-lessons.html">lessons from public AI evals</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. How benchmarks decay</a></li>
+          <li class="toc-sub"><a href="#env-drift">Environment drift</a></li>
+          <li class="toc-sub"><a href="#false-negatives">Underspecified tests (false negatives)</a></li>
+          <li class="toc-sub"><a href="#false-positives">Weak tests in the baseline (false positives)</a></li>
+          <li class="toc-sub"><a href="#timeouts">Timeouts and harness mismatch</a></li>
+          <li class="toc-sub"><a href="#noise">Noise</a></li>
+          <li><a href="#better-approach">4. Audit, then sort</a></li>
+          <li class="toc-sub"><a href="#validate">Validate with gold patches</a></li>
+          <li class="toc-sub"><a href="#taxonomy">Build a failure taxonomy</a></li>
+          <li class="toc-sub"><a href="#review-tests">Review the tests themselves</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-code-eval-near-duplicate-leakage.html">Near-Duplicate Leakage in Code Model Evaluation</a></li>
+          <li><a href="agent-skill-evaluation-from-real-outcomes.html">Measuring a Code-Review Skill by What Humans Did With It</a></li>
+          <li><a href="public-ai-evals-lessons.html">Lessons from 12 Agent Evals</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

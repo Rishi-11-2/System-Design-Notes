@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Why Coding Agents Drift Back to Python — System Design Notes</title>
+  <meta name="description" content="Why a coding agent keeps returning to Python after being told to use Rust, how pretraining, ease of generation and Python-heavy RL create the bias, and how persistent context, environment and verification fix it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Why Coding Agents Drift Back to Python</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Coding agents</span>
+      <h1 class="article-header-title">Why Coding Agents Drift Back to Python</h1>
+      <p class="article-subtitle">An agent that reverts to Python after one Rust task has a language prior from pretraining and RL; encode the constraint in context, environment and verifier.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A coding agent that ports a pipeline from Python to Rust perfectly, then drifts back to writing and running Python on every follow-up task, does not have a prompting bug. It has a <strong>language prior</strong> in its weights: Python dominates pretraining data, is easy to generate, and is what most coding RL environments reward (the original SWE-bench is entirely Python repositories). A one-turn instruction cannot override that, so the constraint has to live in <strong>persistent context</strong>, in the <strong>environment</strong> and in the <strong>verifier</strong>.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Prior:</strong> the default behaviour a model falls back on when nothing in the context pushes it elsewhere, shaped by its training data and rewards.</li>
+            <li><strong>SWE-bench:</strong> a benchmark of real GitHub issues and their fixes, drawn from 12 popular Python repositories; agents must produce a patch that makes the hidden tests pass.</li>
+            <li><strong>AGENTS.md:</strong> a project-level instruction file that coding agents read at the start of each session, so its rules apply to every task.</li>
+            <li><strong>cargo:</strong> Rust's build tool and package manager; <code>cargo test</code> builds and runs the test suite.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A user asks a coding agent to port a heavy data pipeline from Python to Rust. The port is excellent. Then, on every later task in the same project, the agent goes back to writing and running Python. It looks like a prompting bug, but the pattern points elsewhere.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual fix is to make the prompt clearer and tell the agent to use Rust. The user already did that, and it worked for exactly one task before wearing off. A per-turn instruction only covers the turn it was given in; every new task is a fresh decision, and the model's default reasserts itself.</p>
+
+        <h2 id="how-it-works">3. Where the Python default comes from</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Source</th><th>Why it pushes towards Python</th></tr></thead>
+            <tbody>
+              <tr><td>Pretraining popularity</td><td>Python is everywhere on GitHub. Models get best at the languages they have seen most, so Python becomes the safe default.</td></tr>
+              <tr><td>Ease of generation</td><td>Python is concise and forgiving: no compiler or borrow checker to satisfy, so each attempt is more likely to run.</td></tr>
+              <tr><td>RL environment bias</td><td>Much coding RL runs against Python interpreters and Python test suites, and the original SWE-bench is 100% Python repositories. The model was literally rewarded for reaching for Python to check its work.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The third source is the one most often overlooked, and it explains why the agent reaches for <code>python</code> specifically when it wants to <em>verify</em> something. The same mechanism shows up elsewhere: ask a model for "a dashboard" and you tend to get React.</p>
+        <h2 id="better-approach">4. Encoding the constraint where it persists</h2>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  P["Model prior:<br/>Python"] --> D{"What does the<br/>agent see?"}
+  C["AGENTS.md:<br/>this repo is Rust"] --> D
+  E["Repo has only<br/>Rust sources"] --> D
+  V["Checks run<br/>cargo test only"] --> D
+  D --> R["Rust by default<br/>on every task"]
+          </div>
+          <div class="diagram-caption">Context, environment and verifier all have to argue for the same language.</div>
+        </div>
+
+        <h3 id="persistent">A. Make the constraint persistent</h3>
+        <p>Put it in project-level context such as <code>AGENTS.md</code> or the system prompt, so it is present on every task, not just one.</p>
+<pre><code class="language-text"># AGENTS.md
+This repository is Rust. Build with `cargo build`, test with `cargo test`.
+Do not add or run Python scripts; the old Python sources are archived.</code></pre>
+
+        <h3 id="environment">B. Make the environment agree</h3>
+        <p>Archive the old <code>.py</code> files. If the agent searches the repository and finds Python everywhere, the repository is arguing against the prompt.</p>
+
+        <h3 id="verifier">C. Gate verification</h3>
+        <p>Route run and test steps through <code>cargo test</code>. A Python run should fail the check rather than quietly pass.</p>
+
+        <h3 id="training">D. If you own the model</h3>
+        <p>Train across multiple languages and harnesses, not only Python, so the prior itself becomes less lopsided.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">A caveat</div>
+          <p>Some Python use may be harmless, such as a one-off script to inspect data. Decide whether the rule is "never Python" or "never Python in the product path", and make the verifier enforce exactly that.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>The relapse comes from the training distribution, so prompt wording alone will not hold. The default comes from Python's dominance in pretraining, its ease of generation and, often overlooked, coding RL that mostly rewards Python interpreters and test suites. A one-off instruction cannot override that. Put the language rule in persistent project context such as <code>AGENTS.md</code>, remove Python from the repository the agent sees, route verification through <code>cargo test</code> so Python runs fail, and, if you train the model, broaden its languages and harnesses. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Where the default comes from</a></li>
+          <li><a href="#better-approach">4. Making it persist</a></li>
+          <li class="toc-sub"><a href="#persistent">Make the constraint persistent</a></li>
+          <li class="toc-sub"><a href="#environment">Make the environment agree</a></li>
+          <li class="toc-sub"><a href="#verifier">Gate verification</a></li>
+          <li class="toc-sub"><a href="#training">If you own the model</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-pipeline-vs-loop-model-harness-fit.html">Fixed Pipeline vs Agent Loop: What Agentless Really Showed About Coding Agents</a></li>
+          <li><a href="agent-front-end-fix-browser-verification.html">Verifying Front-End Fixes by Coding Agents: Real Browsers Before Vision Models</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

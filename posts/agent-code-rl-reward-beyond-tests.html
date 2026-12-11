@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Code RL Rewards Beyond Passing Tests — System Design Notes</title>
+  <meta name="description" content="Why RL on a tests-pass reward produces slow, over-commented code, why a readability judge alone is the wrong fix, and how gated rewards, execution metrics, static analysis and judge audits do better.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Code RL Rewards Beyond Passing Tests</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Code RL Rewards Beyond Passing Tests</h1>
+      <p class="article-subtitle">A tests-pass reward ignores speed, memory, maintainability and security; adding a readability judge invites reward hacking unless it is gated and audited.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An RL reward of "all tests pass" scores only <strong>functional correctness</strong>, so after weeks of training the model passes more tests while producing slow code full of unnecessary comments. Runtime, memory, maintainability and security earn no reward, so RL never optimises them. Simply adding a readability judge brings new problems: it cannot measure speed, it will be <strong>reward-hacked</strong>, and its soft scores can be traded against correctness. Gate quality rewards on passing tests, measure what is measurable by execution and static analysis, and audit the judge.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Non-functional requirements:</strong> qualities beyond "does it work", such as latency, resource use, maintainability and security.</li>
+            <li><strong>Reward hacking:</strong> a policy maximising the reward signal in ways that do not reflect the intended goal.</li>
+            <li><strong>Learned judge:</strong> a model that scores outputs; when used as a reward it becomes something the policy is optimised against.</li>
+            <li><strong>Gated reward:</strong> a reward term that only counts when a precondition, here "all tests pass", is met.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A code-generation model is trained with RL where the reward is "all tests pass". Six weeks in, pass rates are up, but reviewers complain the code is slow and cluttered with unnecessary comments. Something is missing from the reward, and the obvious patch, adding a readability judge, has failure modes of its own.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The quick response is to add a readability reward and a latency penalty. Those are additions, not an explanation. Nothing is malfunctioning: the policy is maximising the only signal it was given. Without understanding why each problem appeared, the new reward terms are likely to create fresh ones.</p>
+
+        <h2 id="how-it-works">3. What a test-pass reward does and does not see</h2>
+        <p>A test-pass reward is binary and covers only behaviour the tests check. Everything reviewers care about beyond that lives in the non-functional requirements:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Requirement</th><th>Rewarded by "tests pass"?</th><th>Best way to measure</th></tr></thead>
+            <tbody>
+              <tr><td>Functional correctness</td><td>Yes</td><td>Tests</td></tr>
+              <tr><td>Runtime and latency</td><td>No</td><td>Execution timing versus a reference solution, timeouts</td></tr>
+              <tr><td>Memory and resource use</td><td>No</td><td>Resource caps and measurement in the sandbox</td></tr>
+              <tr><td>Maintainability</td><td>No</td><td>Static analysis, then a judge for what remains</td></tr>
+              <tr><td>Security</td><td>No</td><td>Static analysis and security scanners</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>NoFunEval (Singhal et al. 2024) was built for this gap; it reports that code models which do well on functional correctness falter on requirements such as latency, resource use, maintainability and security.</p>
+        <h3 id="comments">Why so many comments?</h3>
+        <p>Two plausible reasons. Pretraining data is full of commented code, so comments are a strong default. And for a reasoning model, a comment can act as a cheap scratchpad, giving it extra tokens to think in the middle of a function; nothing in the reward tells it to stop.</p>
+
+        <h2 id="better-approach">4. Adding quality without breaking correctness</h2>
+        <h3 id="judge-problems">A. Why "just add a judge" fails</h3>
+        <ul>
+          <li><strong>Wrong tool for speed.</strong> A model reading code cannot reliably tell that it is slow. Speed is measurable, so measure it.</li>
+          <li><strong>Reward hacking.</strong> A learned judge has blind spots, and weeks of RL will find them, producing code that looks clean to the judge without being better.</li>
+          <li><strong>Mismatched scales.</strong> Tests give a hard 0 or 1; a judge gives a soft, noisy score. Added naively, the policy can learn to trade correctness for style points.</li>
+          <li><strong>Comments may be load-bearing.</strong> If they serve as scratchpad, penalising them hard can lower pass rates. Penalise comment spam, not comments.</li>
+        </ul>
+
+        <h3 id="gate">B. Gate the reward on correctness</h3>
+        <p>Quality bonuses count only when the tests pass, so no amount of style can compensate for broken code.</p>
+<pre><code class="language-python">def reward(code, tests, ref_runtime):
+    if not tests.pass_all(code):
+        return 0.0
+    r = 1.0
+    r += w_speed * clip(ref_runtime / measured_runtime(code), 0, 1.5)
+    r += w_static * static_analysis_score(code)    # security, complexity
+    r += w_judge * readability_judge(code)         # small weight, audited
+    r -= w_spam * comment_spam_penalty(code)
+    return r</code></pre>
+
+        <h3 id="measure">C. Measure what is measurable</h3>
+        <p>Use execution for speed (timeouts, runtime against a reference solution, resource caps in the sandbox) and static analysis for security and maintainability. Reserve the judge for what remains, such as readability.</p>
+
+        <h3 id="audit">D. Audit the judge and track metrics separately</h3>
+        <p>Have human reviewers sample outputs regularly, because a judge that is being gamed will not report it. Track non-functional metrics as separate dashboards, since pass@1 alone hides these regressions.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The trade-off</div>
+          <p>Every extra reward term is another target to overfit. Keep weights on soft terms small, and watch pass rate after adding them: if it falls, the policy is trading correctness for score.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Passing tests shows code works; it says nothing about whether the code is fast, lean or maintainable. A pass-only reward ignores runtime, memory, maintainability and security, and comments multiply because pretraining favours them and they double as a scratchpad. A readability judge cannot measure speed, will be gamed over long training, and can be traded against correctness if scales are mixed naively. Measure speed and resources by execution and security by static analysis, keep any learned quality reward behind a correctness gate with a small weight, penalise comment spam rather than comments, and audit the judge with human samples. See the <a href="ai-engineering-concepts-production.html">production AI engineering concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. What the reward sees</a></li>
+          <li class="toc-sub"><a href="#comments">Why so many comments?</a></li>
+          <li><a href="#better-approach">4. Adding quality safely</a></li>
+          <li class="toc-sub"><a href="#judge-problems">Why "just add a judge" fails</a></li>
+          <li class="toc-sub"><a href="#gate">Gate the reward on correctness</a></li>
+          <li class="toc-sub"><a href="#measure">Measure what is measurable</a></li>
+          <li class="toc-sub"><a href="#audit">Audit the judge and track metrics separately</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-code-tokenizer-prompt-boundary.html">Code Tokenizers and the Prompt Boundary Problem</a></li>
+          <li><a href="agent-vlm-judge-as-rl-reward.html">VLM Judges as RL Rewards for Computer-Use Agents</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

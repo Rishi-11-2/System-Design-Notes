@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FlashAttention: Faster With More FLOPs, Because Attention Is Memory-Bound — System Design Notes</title>
+  <meta name="description" content="Why FlashAttention is faster than standard attention despite a higher FLOP count: HBM versus SRAM, IO complexity, the paper&#x27;s GPT-2 benchmark numbers, and reasoning about kernels with arithmetic intensity and the roofline model.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>FlashAttention</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Inference and GPUs</span>
+      <h1 class="article-header-title">FlashAttention: Faster With More FLOPs, Because Attention Is Memory-Bound</h1>
+      <p class="article-subtitle">FlashAttention adds arithmetic yet runs several times faster, because attention's cost is bytes moved through HBM, not FLOPs.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>FlashAttention does <em>more</em> arithmetic than standard attention, yet runs several times faster. The reason is that attention is <strong>memory-bound</strong>, not compute-bound: its run time is set by how many bytes move between the GPU's large, slow main memory (HBM) and its small, fast on-chip memory (SRAM). In the original paper's GPT-2 medium benchmark, FlashAttention used 75.2 GFLOPs against 66.6 for standard attention, but moved 4.4 GB instead of 40.3 GB and ran in 7.3 ms instead of 41.7 ms. Count bytes, not FLOPs.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>HBM and SRAM:</strong> the GPU's main memory (tens of gigabytes, about 1.5 TB/s on an A100 in the paper's figure) and its on-chip memory (about 20 MB in total, around 19 TB/s).</li>
+            <li><strong>Arithmetic intensity:</strong> FLOPs performed per byte moved to or from memory.</li>
+            <li><strong>Roofline model:</strong> a plot showing that a kernel's achievable speed is the lower of the compute peak and memory bandwidth times arithmetic intensity.</li>
+            <li><strong>Kernel fusion:</strong> doing several operations in one GPU kernel so intermediate results stay on chip instead of going back to HBM.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>FlashAttention (Dao et al. 2022) performs extra arithmetic for its rescaling corrections and, in training, for recomputation. Yet it is much faster than standard attention. If the GPU is doing extra work, the speed has to come from somewhere other than the arithmetic.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"It is a smarter algorithm that reduces computation" is wrong. FlashAttention computes exactly the same output as standard attention, and its FLOP count goes up, not down. Explaining speed through FLOPs only works for compute-bound operations, and attention at typical sizes is not one.</p>
+
+        <h2 id="how-it-works">3. Where the time actually goes</h2>
+        <h3 id="two-memories">Two very different memories</h3>
+        <p>A standard implementation runs attention as separate steps: compute the score matrix <code>S = QK^T</code>, write it to HBM, read it back to compute the softmax <code>P</code>, write <code>P</code> to HBM, read it again to multiply by <code>V</code>. For sequence length N, S and P are N by N, so the traffic grows quadratically. The softmax and masking steps do only a handful of FLOPs per element loaded, so the GPU's arithmetic units spend most of their time waiting on memory.</p>
+
+        <h3 id="io-complexity">Fewer bytes, more FLOPs</h3>
+        <p>FlashAttention splits Q, K and V into blocks that fit in SRAM, and fuses the whole computation into one kernel. Scores and probabilities for a block are computed and used on chip and never written to HBM. An online softmax keeps running statistics so blocks can be combined exactly. The paper shows HBM accesses fall from order <code>Nd + N^2</code> to order <code>N^2 d^2 / M</code>, where d is the head dimension and M the SRAM size. For typical values that is up to 9 times fewer accesses.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>GPT-2 medium, seq. 1024, A100, forward + backward</th><th>Standard</th><th>FlashAttention</th></tr></thead>
+            <tbody>
+              <tr><td>GFLOPs</td><td>66.6</td><td>75.2</td></tr>
+              <tr><td>HBM reads and writes</td><td>40.3 GB</td><td>4.4 GB</td></tr>
+              <tr><td>Run time</td><td>41.7 ms</td><td>7.3 ms</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The extra FLOPs come mainly from the backward pass: instead of storing the N by N attention matrix for gradients, FlashAttention keeps only per-row softmax statistics and recomputes the blocks. The rescaling corrections add a smaller amount. Arithmetic is cheap on a GPU and memory traffic is expensive, so trading a 13% increase in FLOPs for a roughly 9 times cut in traffic wins. The paper reports a 7.6 times speedup on the attention computation for GPT-2, and about 3 times end-to-end training speedup for GPT-2 at sequence length 1K; the end-to-end figure is smaller because attention is only part of the model.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  A["Standard attention"] --> B["Write N x N scores<br/>to HBM"]
+  B --> C["Read back,<br/>softmax, write again"]
+  C --> D["Read back,<br/>multiply by V"]
+  E["FlashAttention"] --> F["Load Q, K, V blocks<br/>into SRAM"]
+  F --> G["Scores, softmax, output<br/>all on chip"]
+  G --> H["Write only<br/>the output"]
+          </div>
+          <div class="diagram-caption">Standard attention round-trips the quadratic matrices through HBM; FlashAttention keeps them on chip.</div>
+        </div>
+
+        <h2 id="better-approach">4. Reasoning about speed the right way</h2>
+        <h3 id="roofline">A. Place the kernel on the roofline</h3>
+        <p>Compute its arithmetic intensity. On an A100, the ratio of peak half-precision tensor throughput (about 312 TFLOPS) to HBM bandwidth puts the crossover at roughly 200 FLOPs per byte. Kernels well below that are memory-bound, and speeding them up means moving fewer bytes.</p>
+
+        <h3 id="profile">B. Profile bytes as well as FLOPs</h3>
+        <p>Use a profiler to read achieved memory bandwidth and DRAM traffic. A memory-bound kernel near peak bandwidth will not get faster from more compute.</p>
+
+        <h3 id="fuse">C. Prefer fusion and tiling</h3>
+        <p>The general lesson goes beyond attention: fuse chains of elementwise operations and keep intermediates on chip. Recomputing a value is often cheaper than storing and reloading it.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The trade-off</div>
+          <p>IO-aware kernels are tied to specific hardware: block sizes depend on SRAM size, and later versions (FlashAttention-2 and -3) were re-tuned for newer GPUs. The savings are also largest at long sequences, where the N by N matrices dominate traffic.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>FlashAttention is faster despite more FLOPs because attention is memory-bound. Standard attention writes and re-reads the quadratic score and probability matrices in slow HBM; FlashAttention tiles Q, K and V into fast SRAM, fuses the steps, and recomputes rather than stores in the backward pass. In the paper's GPT-2 medium benchmark this meant 75.2 against 66.6 GFLOPs, but 4.4 against 40.3 GB of traffic and 7.3 against 41.7 ms. Judge kernels by arithmetic intensity on a roofline, not by FLOP count. See the <a href="ai-engineering-concepts-models-retrieval.html">models and retrieval concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Where the time goes</a></li>
+          <li class="toc-sub"><a href="#two-memories">Two very different memories</a></li>
+          <li class="toc-sub"><a href="#io-complexity">Fewer bytes, more FLOPs</a></li>
+          <li><a href="#better-approach">4. Reasoning about speed</a></li>
+          <li class="toc-sub"><a href="#roofline">Use the roofline</a></li>
+          <li class="toc-sub"><a href="#profile">Profile bytes</a></li>
+          <li class="toc-sub"><a href="#fuse">Fusion and tiling</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-kv-cache-memory-tradeoff.html">The KV Cache Trade-Off: Saving Compute, Paying in Memory and Bandwidth</a></li>
+          <li><a href="agent-flashattention-speedup-audit.html">Auditing Inference Speedups: Why FlashAttention Is Exact and What It Costs</a></li>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

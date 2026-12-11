@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Role-Based Agent Teams vs Task Dependency Graphs — System Design Notes</title>
+  <meta name="description" content="Why role-based multi-agent pipelines break on tasks that do not fit their shape, how lossy handoffs fragment context, and when a replanning task graph or a single agent is the better design.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Role-Based Agent Teams vs Task Dependenc</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Multi-agent systems</span>
+      <h1 class="article-header-title">Role-Based Agent Teams vs Task Dependency Graphs</h1>
+      <p class="article-subtitle">PM-coder-tester agent pipelines freeze one task shape and lose context at every handoff; decompose by each task's dependency graph or use one well-managed agent.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A "software team" of agents (PM, then coder, then tester) can beat a single agent on standard GitHub issues and still collapse on tasks of a different shape. Two failures stack: the pipeline hard-codes one task shape with no replanning (<strong>structural prior mismatch</strong>), and every handoff is a lossy summary (<strong>context fragmentation</strong>). Decompose by each task's dependency graph with a manager that can replan, and when subtasks are not truly separable, one agent with good context management wins.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Role-based multi-agent system:</strong> agents assigned fixed job titles and wired into a fixed pipeline, as in frameworks such as MetaGPT and ChatDev.</li>
+            <li><strong>Handoff:</strong> the message one agent passes to the next, usually a summary of what it learned or produced.</li>
+            <li><strong>DAG (directed acyclic graph):</strong> a set of tasks with arrows for "must finish before", and no cycles; independent nodes can run in parallel.</li>
+            <li><strong>Replanning:</strong> changing the plan mid-run when results contradict what was expected.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An "AI software team" built as PM agent → coder agent → tester agent beats a single agent on standard GitHub issues. But as soon as a task does not fit that shape, the team falls apart. Two things need explaining: why it breaks, and when one well-managed agent outperforms the whole team.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual explanation is that specialised agents are better at their roles and a single agent gets overloaded with context. That has it backwards. Splitting context across agents is precisely what causes the breakage; a single agent that keeps everything in one place is often the one that copes.</p>
+
+        <h2 id="how-it-works">3. Two failure modes that stack</h2>
+        <p>A role-based pipeline is less an architecture than a fixed guess about the shape of every task.</p>
+        <h3 id="prior-mismatch">A. Structural prior mismatch</h3>
+        <p>The pipeline assumes every task flows spec → implement → test. Standard GitHub issues mostly do, which is why it wins there. But some tasks require investigating first and deciding what to build later, and in others the test reveals the spec was wrong. Such tasks have no slot in the pipeline. Because the role layout fixes the order of work in advance, there is no point at which the system can change course.</p>
+
+        <h3 id="fragmentation">B. Lossy handoffs</h3>
+        <p>Every boundary between agents is a compression step. The PM summarises the repository for the coder; the coder summarises the diff for the tester. Each summary drops details the next agent did not know it would need. The tester flags a failure whose cause lives in a file only the PM read.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  P["PM reads repo"] -- "summary" --> C["Coder sees<br/>only the summary"]
+  C -- "summary of diff" --> T["Tester sees<br/>only that summary"]
+  T --> F["Failure: cause is in<br/>a file only PM read"]
+          </div>
+          <div class="diagram-caption">Each arrow is a compression step, and the fixed order leaves no route for replanning.</div>
+        </div>
+        <p>Fixed pipelines are efficient for repetitive, uniform work and brittle for anything novel. A single agent with good context management keeps every observation in one place, so nothing is lost in translation. In practice that means compaction, a running plan artifact, and a scratchpad of what is done and what is left.</p>
+
+        <h2 id="better-approach">4. When multi-agent earns its cost, and how to structure it</h2>
+        <h3 id="checklist">A. Ask four questions first</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Question</th><th>Example of a "yes"</th></tr></thead>
+            <tbody>
+              <tr><td>Are the subtasks truly separable?</td><td>Researching 4 vendors in parallel</td></tr>
+              <tr><td>Do they need different models or tools?</td><td>A strong planner and a cheap executor</td></tr>
+              <tr><td>Is planning harder than execution?</td><td>Many options, each simple to carry out</td></tr>
+              <tr><td>Can a manager replan when reality disagrees?</td><td>The orchestrator can rewrite the task graph</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>If the answers are no, the extra agents only add a coordination tax.</p>
+
+        <h3 id="dag">B. Decompose by the task's dependency graph</h3>
+        <p>Instead of job titles, let a manager build a DAG for <em>this</em> task, run independent nodes in parallel, verify each result, and rewrite the graph when the environment surprises it.</p>
+<pre><code class="language-python">graph = manager.plan(task)                 # nodes and dependencies for this task only
+while not graph.done():
+    for node in graph.ready():             # dependencies satisfied
+        result = worker(node).run()        # independent nodes in parallel
+        if not manager.verify(node, result):
+            graph = manager.replan(graph, node, result)</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The trade-off</div>
+          <p>A dynamic planner is harder to test and predict than a fixed pipeline. For a narrow, stable workload that really does follow one shape, a fixed pipeline can still be the right call.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Fixed-role agent pipelines hard-wire a single sequence of work and compress context at each handoff, so they win on tasks that match the shape and break on investigation-first work or specs that tests prove wrong. Use multiple agents only when subtasks are separable, need different models or tools, or planning dominates, and then decompose by a per-task dependency graph run by a manager that verifies and replans. Otherwise, one agent with compaction, a plan artifact and a progress scratchpad does better. See the <a href="scaling-agent-systems-multi-agent-topologies.html">multi-agent topologies note</a> and the <a href="metagpt-sop-multi-agent-framework.html">MetaGPT note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Two failure modes</a></li>
+          <li class="toc-sub"><a href="#prior-mismatch">Structural prior mismatch</a></li>
+          <li class="toc-sub"><a href="#fragmentation">Lossy handoffs</a></li>
+          <li><a href="#better-approach">4. When multi-agent pays</a></li>
+          <li class="toc-sub"><a href="#checklist">Ask four questions first</a></li>
+          <li class="toc-sub"><a href="#dag">Decompose by the task's dependency graph</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-multi-agent-scaling-s-curve.html">Scaling Multi-Agent Systems: The S-Curve and Where to Stop Adding Agents</a></li>
+          <li><a href="agent-refinement-chain-fan-out.html">Why a Chain of Refiner Agents Stops Improving, and Why to Fan Out Instead</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

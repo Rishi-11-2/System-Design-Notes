@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rejection-Sampling Fine-Tuning vs Policy Gradient: Where ReST-EM Hits a Ceiling — System Design Notes</title>
+  <meta name="description" content="Why ReST-EM-style filtering with binary rewards is offline REINFORCE with no baseline, when it is good enough to ship, and how GRPO&#x27;s group-relative advantage breaks its ceiling.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Rejection-Sampling Fine-Tuning vs Policy</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Rejection-Sampling Fine-Tuning vs Policy Gradient: Where ReST-EM Hits a Ceiling</h1>
+      <p class="article-subtitle">Keeping only passing rollouts is REINFORCE without a baseline; it is a strong start but cannot learn from failures, difficulty or partial credit.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>The loop "sample, keep the rollouts that pass the tests, fine-tune on them, repeat" (ReST-EM) is not an alternative to reinforcement learning. With a 0/1 reward it is <strong>REINFORCE run offline with no baseline</strong>: every kept sample is weighted 1 and every failure is weighted 0. That makes it a strong, stable first step, but it cannot learn from failures, ignores how hard a problem was, and loses partial credit. Advantage-based methods such as <strong>GRPO</strong> score each sample as better or worse than expected, which is where the ceiling lifts.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Rollout:</strong> one complete attempt by the model at a task, such as a generated patch or solution.</li>
+            <li><strong>ReST-EM:</strong> a self-training method (Singh et al. 2023, "Beyond Human Data") that alternates between generating samples, filtering them with a binary reward, and fine-tuning on the survivors. It is framed as expectation-maximisation.</li>
+            <li><strong>REINFORCE:</strong> the basic policy gradient estimator: raise the log-probability of each sample in proportion to its reward.</li>
+            <li><strong>Baseline and advantage:</strong> a baseline is the reward you expected; the advantage is the actual reward minus that baseline.</li>
+            <li><strong>GRPO:</strong> Group Relative Policy Optimization (Shao et al. 2024, DeepSeekMath). It samples a group of answers per prompt and uses the group's mean reward as the baseline.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A team wants to skip RL infrastructure entirely. The plan: sample many solutions from the model, keep the ones whose tests pass, fine-tune on them, and repeat. What matters is when that is good enough to ship, and where it stops improving while true policy gradient keeps going.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Two shortcuts are common. One says reward filtering is basically RL, so it will behave the same. The other says real RL is always better, so filtering is a waste of time. Both skip the actual difference. The two methods share almost the same maths; what separates them is which information the filtering loop throws away.</p>
+
+        <h2 id="how-it-works">3. Filtering is policy gradient without a baseline</h2>
+        <p>The REINFORCE gradient for a prompt <em>x</em> and sampled output <em>y</em> is:</p>
+        <p>$$\nabla_\theta J = \mathbb{E}_{y \sim \pi_\theta}\big[\, r(x,y)\, \nabla_\theta \log \pi_\theta(y \mid x) \,\big]$$</p>
+        <p>If the reward is 0 or 1, the samples with reward 0 contribute nothing and the samples with reward 1 contribute a plain log-likelihood gradient. Up to a constant scale, that is supervised fine-tuning on the passing samples. ReST-EM is therefore this estimator with the samples drawn from an earlier policy and the update done offline in a batch. In the original paper each round re-fine-tunes the base model on freshly generated, filtered data.</p>
+        <p>GRPO changes one thing: it replaces the raw reward with an advantage. For a group of <em>G</em> samples on the same prompt:</p>
+        <p>$$A_i = \frac{r_i - \operatorname{mean}(r_1,\dots,r_G)}{\operatorname{std}(r_1,\dots,r_G)}$$</p>
+        <p>A 0/1 reward now becomes "better or worse than expected for this prompt":</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Situation</th><th>Filtering (ReST-EM)</th><th>Advantage (GRPO)</th></tr></thead>
+            <tbody>
+              <tr><td>Rare failure on an easy task</td><td>Ignored (weight 0)</td><td>Large push down</td></tr>
+              <tr><td>Rare success on a hard task</td><td>Weight 1, like any success</td><td>Large push up</td></tr>
+              <tr><td>Success on a task always solved</td><td>Weight 1, adds more easy data</td><td>About zero: nothing to learn</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="better-approach">4. When filtering is enough, and where it stops</h2>
+        <h3 id="when-enough">A. When it is good enough to ship</h3>
+        <ul>
+          <li>Rewards are binary and verifiable, for example tests pass or fail.</li>
+          <li>The base model already solves a meaningful share of the tasks, so there are enough positives to keep.</li>
+          <li>You want to reuse the existing SFT stack: same loss, same infrastructure, stable and easy to debug.</li>
+        </ul>
+        <p>Under those conditions it is a strong baseline and worth running first.</p>
+
+        <h3 id="ceiling">B. Where it hits the ceiling</h3>
+        <ol>
+          <li><strong>Failures are invisible.</strong> Reward 0 means weight 0, so the model is never told what not to do. Mistakes carry no lesson; only past successes are studied, so the same wrong habits are never corrected.</li>
+          <li><strong>No sense of difficulty.</strong> A success on a problem the model cracks 1 time in 16 gets exactly the same weight as one it cracks 16 times in 16. Because easy problems produce far more passing samples, they dominate the kept data, and training mostly rehearses skills the model already has.</li>
+          <li><strong>Stale data.</strong> Loops that accumulate kept samples across iterations and train for several epochs end up fitting older policies' behaviour. Diversity shrinks and exploration dies.</li>
+          <li><strong>Lost partial credit.</strong> Passing 9 of 10 tests scores the same as passing none.</li>
+        </ol>
+
+        <h3 id="switch">C. When to switch</h3>
+        <p>Start with filtering. Move to on-policy GRPO when the pass rate plateaus, when pass@k (the chance that at least one of k samples is correct) starts falling, or when failures have become the most informative data you have.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The trade-off</div>
+          <p>On-policy RL needs fresh samples from the current model at every step, a reward service in the loop and more careful tuning. Filtering keeps the simplicity of SFT. The switch is worth it only once the signals above show that filtering has run out of things to teach.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>With binary rewards, rejection-sampling fine-tuning (ReST-EM) is REINFORCE with no baseline: passes get weight 1 and failures weight 0. It is the right first step when rewards are verifiable and the base model already solves a fair share of tasks. Its ceiling comes from what it discards: failures, difficulty, freshness and partial credit. GRPO subtracts the group mean, so the model learns from outcomes that were better or worse than expected. Switch when the pass rate plateaus or pass@k drops. See the <a href="ai-engineering-concepts-models-retrieval.html">models and retrieval concepts note</a> for related training background.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Filtering as policy gradient</a></li>
+          <li><a href="#better-approach">4. When to filter, when to switch</a></li>
+          <li class="toc-sub"><a href="#when-enough">When it is good enough</a></li>
+          <li class="toc-sub"><a href="#ceiling">Where it hits the ceiling</a></li>
+          <li class="toc-sub"><a href="#switch">When to switch</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-sft-harness-overfitting.html">Harness Overfitting in Agent Fine-Tuning</a></li>
+          <li><a href="agent-vlm-judge-as-rl-reward.html">VLM Judges as RL Rewards for Computer-Use Agents</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Skills Should Come From Experience, Not Task Descriptions — System Design Notes</title>
+  <meta name="description" content="Why self-generated skills written before doing a task tend to hurt agents, what SkillsBench reported, and how to build skills from verified trajectories, distilled failures, outcome signals and A/B tests.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Skills Should Come From Experience</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Tools and skills</span>
+      <h1 class="article-header-title">Agent Skills Should Come From Experience, Not Task Descriptions</h1>
+      <p class="article-subtitle">Skills an agent writes from a task description add no new information and can hurt; useful skills are induced from verified runs and proven by ablation.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Asking an agent to write its own skills from a task description sounds like free engineering time, but such a skill contains no new information: it simply restates what the model already believes, packaged as <code>SKILL.md</code> and handed back to the model in the voice of an expert. The first version of SkillsBench (2026) reported that self-generated skills averaged about 1.3 points <em>below</em> using no skills, while curated skills added 16.2 points. Useful skills are <strong>compressed experience</strong>: induced from verified trajectories, distilled from failures, and proven by ablation.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>A priori skill:</strong> one written before doing the task, from the description alone.</li>
+            <li><strong>Trajectory:</strong> the full record of an agent's run: observations, reasoning and actions, step by step.</li>
+            <li><strong>Skill induction:</strong> using a model to extract reusable sub-procedures from past trajectories, as text workflows or as code functions.</li>
+            <li><strong>Verification gate:</strong> a check (an executed test or a judge) that a run actually succeeded before anything is learned from it.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A product manager proposes saving engineering time: just have the agent write its own skills from the task description. Benchmarks show this can leave the agent worse off than having no skills at all. That raises two things to explain: why it backfires, and what a skill should be built from instead.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The natural response is that the model is not yet capable enough, and a stronger model with a better prompt will write better skills. But a stronger model working from the same thin input still produces a thin skill. The limit is the information available, not the writer.</p>
+
+        <h2 id="how-it-works">3. Why an a priori skill actively hurts</h2>
+        <p>It is not just unhelpful; there are four ways it does damage.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Effect</th><th>What happens</th></tr></thead>
+            <tbody>
+              <tr><td>No information gain</td><td>The task description is already in context. Restating it as "best practices" adds tokens, not knowledge.</td></tr>
+              <tr><td>Confident over-specification</td><td>The model guesses too much about what should happen. A later agent treats <code>SKILL.md</code> as authoritative and follows it to the letter, including steps nobody asked for.</td></tr>
+              <tr><td>Context tax</td><td>Every skill's description sits in the system prompt. Generic or irrelevant skills distract the model, so more skills is not better.</td></tr>
+              <tr><td>Missing unknowns</td><td>The knowledge that matters only appears when the task is actually done: the search box that ORs your terms, the repository convention every reviewer enforces, the form field that silently resets.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>That SkillsBench study, which listed 86 tasks across 11 domains (84 evaluated) under three conditions (no skills, curated skills, self-generated skills) over 7,308 trajectories, is consistent with this: curated skills helped on average, self-generated ones did not.</p>
+
+        <h2 id="better-approach">4. Building skills from experience</h2>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  R["Real runs"] --> V{"Verified<br/>success?"}
+  V -- "yes" --> I["Induce reusable<br/>workflow or function"]
+  V -- "no" --> F["Distil a short<br/>strategy lesson"]
+  I --> A["A/B: with vs<br/>without skill"]
+  F --> A
+  A --> H["Human edits<br/>for intent"]
+          </div>
+          <div class="diagram-caption">Skills come from evidence, pass a test, and get a human review.</div>
+        </div>
+
+        <h3 id="trajectories">A. Mine past trajectories</h3>
+        <p>Let a model extract reusable subtasks from real runs. Agent Workflow Memory (Wang et al. 2024) stores them as text workflows; its follow-up, Agent Skill Induction (Wang et al. 2025), stores them as executable functions such as a <code>search_product</code> skill composed from clicks and typing.</p>
+
+        <h3 id="verify">B. Gate on verification</h3>
+        <p>Only store skills from runs that a judge or an executed test confirms succeeded. Otherwise the library memorises mistakes.</p>
+
+        <h3 id="failures">C. Distil failures, do not store them raw</h3>
+        <p>Raw failed traces do not help. Turn them into short strategies, for example "use a specific query and raise the page size".</p>
+
+        <h3 id="outcomes">D. Feed back outcome signals</h3>
+        <p>For a code-review skill, track which comments humans actually accepted and use that to drive edits to the skill.</p>
+
+        <h3 id="ablation">E. Prove it with ablation</h3>
+        <p>Run the same tasks with and without the skill. If it has not been measured, nobody knows it helps.</p>
+<pre><code class="language-python">base  = run_suite(tasks, skills=[])
+with_ = run_suite(tasks, skills=[new_skill])
+keep  = with_.pass_rate - base.pass_rate &gt; margin   # and check per-domain, not just the mean</code></pre>
+        <p>Finally, keep a human in the loop: the agent proposes skills from evidence, and a person edits them for intent.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">A caveat</div>
+          <p>Results on automatically generated skills are still mixed across benchmarks, and gains from curated skills vary widely by domain. Measure on your own tasks rather than assuming either direction.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A skill written from a task description only repeats what the model already assumed, while costing context and inviting over-literal execution; benchmarks report such skills performing slightly worse than none. Build skills from experience instead: induce workflows or code functions from runs that a test or judge verified, distil failures into short strategies, feed back outcome signals such as accepted review comments, keep only skills that win an A/B against no skill, and let a human edit for intent. See the <a href="voyager-lifelong-learning-agent.html">Voyager note</a> on verified skill libraries and the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why it actively hurts</a></li>
+          <li><a href="#better-approach">4. Skills from experience</a></li>
+          <li class="toc-sub"><a href="#trajectories">Mine past trajectories</a></li>
+          <li class="toc-sub"><a href="#verify">Gate on verification</a></li>
+          <li class="toc-sub"><a href="#failures">Distil failures, do not store them raw</a></li>
+          <li class="toc-sub"><a href="#outcomes">Feed back outcome signals</a></li>
+          <li class="toc-sub"><a href="#ablation">Prove it with ablation</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-skill-triggering-as-routing.html">Debugging Agent Skill Triggers as a Routing Problem</a></li>
+          <li><a href="agent-tool-call-format-model-swap.html">Silent Tool-Call Failures After a Model Swap</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

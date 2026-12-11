@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Swarms and Task Decomposability: When Splitting Helps or Hurts — System Design Notes</title>
+  <meta name="description" content="Why a multi-agent swarm that beats a single agent on report analysis underperforms on planning: decomposability, sequential dependency and error amplification, with results from a 180-configuration study.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Agent Swarms and Task Decomposability</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Multi-agent systems</span>
+      <h1 class="article-header-title">Agent Swarms and Task Decomposability: When Splitting Helps or Hurts</h1>
+      <p class="article-subtitle">A swarm that wins on separable analysis can lose on sequential planning; check the task's dependency structure before reusing a multi-agent design.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A multi-agent swarm that beats a single agent on one workload can lose on another with the same models and prompts. The property that decides it is <strong>task decomposability</strong>. Financial-report analysis splits into independent, read-heavy pieces whose errors stay local. Multi-step planning has <strong>sequential dependency</strong>: each step is valid only given the exact state the previous steps left. In a controlled study of 180 agent configurations (Kim et al. 2025), multi-agent designs gained up to 80.9% on a finance task, while every multi-agent variant lost 39-70% on a sequential planning task. Check the dependency structure before choosing a topology.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Decentralised swarm:</strong> several agents that communicate peer to peer with no single coordinator holding the full state.</li>
+            <li><strong>Task decomposability:</strong> how far a task splits into subtasks that can be done independently and combined afterwards.</li>
+            <li><strong>Sequential dependency:</strong> a later step's correctness depends on the exact outcome of earlier steps.</li>
+            <li><strong>Error amplification:</strong> how much more often errors end up in the final output of a multi-agent system than of a single agent, because mistakes propagate between agents.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>A decentralised agent swarm built for financial-report analysis beat a single-agent baseline. The same architecture, reused for a multi-step planning-and-execution workload, now scores below the single agent, with the same models and prompt quality. Some property of the second task was never checked.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"The swarm needs tuning for the new domain; add a planner agent and more debate rounds" adds agents to a problem the agents caused. If the loss comes from splitting a task that should not be split, more agents and more communication make it worse.</p>
+
+        <h2 id="how-it-works">3. Decomposability decides</h2>
+        <p>Financial-report analysis is read-heavy and separable. Filings or sections can be handed to different agents, no agent needs another's result, and one agent's mistake stays contained and can be outvoted when the results are combined. Planning-and-execution is the opposite: step 7 is valid only given the exact state left by steps 1 to 6. Splitting it across a swarm breaks three things:</p>
+        <ul>
+          <li><strong>Fragmented state.</strong> Each agent has its own context window, so nobody holds the full plan and the current state of the world.</li>
+          <li><strong>Coordination overhead.</strong> Keeping agents in sync takes messages, which use tokens and turns that a single agent would spend on the task itself, and every handoff is a chance to lose detail.</li>
+          <li><strong>Compounding errors.</strong> A mistake in an early step is not outvoted; it becomes the input to every later step, and other agents build on it.</li>
+        </ul>
+
+        <h3 id="evidence">What the controlled study found</h3>
+        <p>"Towards a Science of Scaling Agent Systems" (Kim et al. 2025) compared a single agent with four multi-agent architectures (independent, centralised, decentralised and hybrid) across three model families and four benchmarks, 180 configurations in all, in its first version (a later revision extends this to 260 configurations across six benchmarks). The figures below are from the first version.</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Finding</th><th>Reported result</th></tr></thead>
+            <tbody>
+              <tr><td>Parallelisable finance analysis</td><td>Multi-agent gains of about +57% to +80.9%, depending on architecture (centralised highest)</td></tr>
+              <tr><td>Sequential planning (PlanCraft)</td><td>Every multi-agent variant degraded performance, by 39% (hybrid) to 70% (independent)</td></tr>
+              <tr><td>Error amplification, independent agents</td><td>17.2 times</td></tr>
+              <tr><td>Error amplification, centralised orchestrator</td><td>4.4 times</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The pattern matches the dependency argument: parallel structure rewards splitting, sequential structure punishes it, and a coordinator that holds the state contains but does not remove error propagation.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  T["New workload"] --> Q{"Subtasks independent<br/>and read-heavy?"}
+  Q -- "yes" --> M["Parallel agents,<br/>central aggregation"]
+  Q -- "no, sequential state" --> S["Single agent<br/>owns plan and state"]
+  S --> H["Optional parallel helpers<br/>for read-only lookups"]
+          </div>
+          <div class="diagram-caption">Choose the topology from the task's dependency structure, not from what worked last time.</div>
+        </div>
+
+        <h2 id="better-approach">4. Checking before reusing an architecture</h2>
+        <p>The checks below apply the study's findings in practice.</p>
+        <h3 id="dependency-graph">A. Draw the dependency graph</h3>
+        <p>List the subtasks and which depend on which outputs or shared state. A wide graph with few edges suits parallel agents; a long chain does not.</p>
+
+        <h3 id="single-owner">B. Give sequential work a single owner</h3>
+        <p>One agent holds the plan and the world state and executes steps in order. Parallelise only the parts that are independent and read-only, such as gathering documents, and return their results to the owner.</p>
+
+        <h3 id="orchestrate">C. If you split, centralise</h3>
+        <p>Where several agents are justified, a coordinator that validates sub-results before passing them on reduced error amplification from 17.2 to 4.4 times in the study.</p>
+
+        <h3 id="baseline">D. Always keep a single-agent baseline</h3>
+        <p>Evaluate the single agent with the same model, tools and token budget on each new workload before adopting the multi-agent design.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Mixed workloads</div>
+          <p>Many real tasks are partly parallel and partly sequential. The useful unit of decision is the subtask, not the whole workload.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Whether a swarm helps depends on task decomposability. Read-heavy, separable work such as report analysis splits cleanly and errors stay local; sequential planning needs one consistent state, and splitting it fragments that state, adds coordination overhead and compounds errors. A controlled study of 180 configurations found multi-agent gains of up to 80.9% on a finance task but 39-70% losses on sequential planning, with independent agents amplifying errors 17.2 times. Map dependencies, give sequential work one owner, centralise when you split, and keep a single-agent baseline. See the <a href="scaling-agent-systems-multi-agent-topologies.html">multi-agent topologies note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Decomposability decides</a></li>
+          <li class="toc-sub"><a href="#evidence">What the study found</a></li>
+          <li><a href="#better-approach">4. Checks before reuse</a></li>
+          <li class="toc-sub"><a href="#dependency-graph">Draw the dependency graph</a></li>
+          <li class="toc-sub"><a href="#single-owner">One owner for sequential work</a></li>
+          <li class="toc-sub"><a href="#orchestrate">If you split, centralise</a></li>
+          <li class="toc-sub"><a href="#baseline">Keep a single-agent baseline</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-aggregator-adjudicate-not-summarise.html">Multi-Agent Aggregators: Adjudicate Disagreements, Don't Summarise</a></li>
+          <li><a href="agent-divergent-vs-convergent-topologies.html">Divergent vs Convergent Multi-Agent Trees: Why the Org Chart Loses Information</a></li>
+          <li><a href="scaling-agent-systems-multi-agent-topologies.html">Scaling Agent Systems</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

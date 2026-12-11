@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Harness Scaffolding on Model Upgrades: Training Wheels vs Brakes — System Design Notes</title>
+  <meta name="description" content="Why context resets added for context anxiety may be unnecessary on a stronger model, how to separate compensating scaffolding from structural harness, and how to decide by ablation on every model upgrade.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Harness Scaffolding on Model Upgrades</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Harness and self-improvement</span>
+      <h1 class="article-header-title">Harness Scaffolding on Model Upgrades: Training Wheels vs Brakes</h1>
+      <p class="article-subtitle">Some harness components compensate for one model's weaknesses and expire; ablate them on every upgrade and keep the structural ones.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>4 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Every harness component is a bet against a specific model's weakness, and some of those bets expire when the model changes. A generate, execute and feed-back loop that degrades around iteration 15, because the model rushes and declares victory early, may be patched with summarised context resets. Whether to keep that patch on a stronger model is not a matter of taste. Split the harness into <strong>compensating scaffolding</strong> (there because of the model) and <strong>structural harness</strong> (there because of the environment and the risk), then decide by <strong>ablation</strong> on every model upgrade.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Context anxiety:</strong> a behaviour in which a model, as its context window fills, starts wrapping up prematurely, skipping steps and claiming the task is done, as if it were running out of room.</li>
+            <li><strong>Context reset:</strong> ending the session and starting a fresh one seeded with a summary or structured handoff, instead of continuing in the same window.</li>
+            <li><strong>Compaction:</strong> summarising older context in place so the same session can continue.</li>
+            <li><strong>Harness ablation:</strong> switching harness components off one at a time and measuring the effect on evaluation results.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent loop generates code, executes it and feeds the errors back. It works until roughly iteration 15, then the model starts rushing, skipping steps and declaring success too early. Summarising state between iterations fixes it. Now a stronger model is coming in. Should the summarisation scaffolding stay, and more generally, how do you decide which parts of a harness are permanent?</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>People usually pick a side. "Keep it, it works" treats the harness as a fixed asset. "Drop it, the new model is smarter" assumes every weakness has gone. Both are guesses. The scaffolding also has a running cost that the first view ignores: summarisation is lossy compression, and each reset can throw away the exact stack trace, the approach that already failed, and the edge case found at iteration 4. It also adds LLM calls and latency to every loop.</p>
+
+        <h2 id="how-it-works">3. Why scaffolding expires</h2>
+        <p>Anthropic's engineering write-up on harness design for long-running application development describes this exact case. With Claude Sonnet 4.5, context anxiety was strong enough that compaction alone was not sufficient, so context resets became essential to the harness. With Opus 4.5 the behaviour largely went away on its own, and the resets were dropped in favour of one continuous session with automatic compaction. The post frames the general rule: every harness component encodes an assumption about what the model cannot do on its own, and those assumptions go stale as models improve.</p>
+        <p>That suggests two buckets:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Compensating scaffolding (because of the model)</th><th>Structural harness (because of the environment)</th></tr></thead>
+            <tbody>
+              <tr><td>Context resets and forced summaries</td><td>Sandboxing and permissions</td></tr>
+              <tr><td>"Do not stop to ask questions" prompts</td><td>Tests as the definition of done</td></tr>
+              <tr><td>Rigid step-by-step plans for a model that cannot plan</td><td>Linters and ground-truth evaluators</td></tr>
+              <tr><td></td><td>Context management for a real window limit, triggered by a token budget rather than by symptoms</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Compensating pieces are temporary supports that a more capable model can do without. Structural pieces are safety and correctness mechanisms that stay necessary no matter how capable the model becomes.</p>
+
+        <h2 id="better-approach">4. Deciding by ablation</h2>
+        <h3 id="tag">A. Tag each component with its reason</h3>
+        <p>Record, next to every component, the failure it was added to fix ("added because the model wraps up early after about 15 iterations"). A component with no recorded reason cannot be evaluated later.</p>
+
+        <h3 id="rerun">B. Re-run long-horizon evaluations on the new model</h3>
+        <p>Run the evaluation suite with each compensating component on and off. Long-horizon tasks matter most, since that is where context behaviour shows.</p>
+
+        <h3 id="metrics">C. Track more than success rate</h3>
+        <p>Measure success rate, total tokens, wall-clock time, and the iteration at which quality starts to degrade. A component can keep success flat while costing tokens and latency, or hide a degradation point that has moved.</p>
+
+        <h3 id="decide">D. Delete at parity</h3>
+        <p>If the new model reaches parity or better without the component, remove it, because it now costs information, tokens and time for nothing. Keep it if it still buys accuracy. Structural components are not subject to this test.</p>
+<pre><code class="language-python">for comp in harness.components(kind="compensating"):
+    on, off = run_evals(model, harness), run_evals(model, harness.without(comp))
+    if off.success &gt;= on.success:
+        harness.remove(comp)   # also check tokens, latency, degradation point</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Noise and interactions</div>
+          <p>Agent evaluations are noisy, so use several runs per configuration before calling parity. Components can also interact: removing two at once may behave differently from removing each alone.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A harness is not a fixed asset but a set of patches against one model's weaknesses. Summarised context resets fixed a model that rushed as its window filled, but they lose detail and cost calls, and published harness experience shows a later model no longer needed them. Tag each component with the weakness it compensates for, ablate compensating components on every model upgrade using success, tokens, time and the point of degradation, and remove the training wheels while keeping the brakes. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why scaffolding expires</a></li>
+          <li><a href="#better-approach">4. Deciding by ablation</a></li>
+          <li class="toc-sub"><a href="#tag">Tag each component</a></li>
+          <li class="toc-sub"><a href="#rerun">Re-run long evals</a></li>
+          <li class="toc-sub"><a href="#metrics">Track more than success</a></li>
+          <li class="toc-sub"><a href="#decide">Delete at parity</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-evolved-harness-objective-pivot.html">Reusing a Self-Evolved Agent Harness After an Objective Pivot</a></li>
+          <li><a href="agent-workflow-optimisation-regularisation.html">Regularising Automated Workflow Optimisation: Complexity Creep and Forgetting</a></li>
+          <li><a href="harness-engineering-self-improving-agents.html">Harness Engineering</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

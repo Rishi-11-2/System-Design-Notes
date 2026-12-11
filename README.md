@@ -52,6 +52,9 @@ Designed strictly following the **Array UI (`ape-design`) Editorial Systems Desi
 | [**Scaling Agent Systems: When More Agents Help and When They Hurt**](posts/scaling-agent-systems-multi-agent-topologies.html) | AI Systems | Research paper notes |
 | [**AutoGen: Building LLM Applications as Multi-Agent Conversations**](posts/autogen-multi-agent-conversation.html) | AI Systems | Research paper notes |
 | [**MetaGPT: Multi-Agent Software Teams Run by Standard Operating Procedures**](posts/metagpt-sop-multi-agent-framework.html) | AI Systems | Research paper notes |
+| [**17 AI Engineering Concepts: Training, Generation and Retrieval**](posts/ai-engineering-concepts-models-retrieval.html) | AI Systems | Newsletter notes |
+| [**16 AI Engineering Concepts for Running AI in Production**](posts/ai-engineering-concepts-production.html) | AI Systems | Newsletter notes |
+| **AI Agent Engineering notes** (68 short notes, files `posts/agent-*.html`; filter "AI Agent Engineering" on the site) | AI Agent Engineering | Newsletter notes |
 
 ---
 

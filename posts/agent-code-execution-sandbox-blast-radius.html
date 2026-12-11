@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Code Execution for Agents: A Meta-Tool That Needs a Sandbox — System Design Notes</title>
+  <meta name="description" content="Why code-as-action agents such as CodeAct beat JSON tool calls, what new risks code execution brings, and the sandbox, resource, egress, dependency and credential controls needed before shipping it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Code Execution for Agents</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Tools and skills</span>
+      <h1 class="article-header-title">Code Execution for Agents: A Meta-Tool That Needs a Sandbox</h1>
+      <p class="article-subtitle">Letting agents write code cuts turns and raises success, but it turns a validated tool menu into an unbounded action space that only a sandbox can contain.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Letting an agent write and run code instead of issuing one JSON tool call at a time does raise success rates and cut turns: CodeAct (Wang et al. 2024) reported up to 20% higher absolute success with up to 30% fewer actions. The catch is that code is a <strong>meta-tool</strong>. It turns a fixed menu of validated calls into "anything Python can do". The gains are only safe to keep once a <strong>sandbox</strong> limits the blast radius of the worst program the agent could write.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>JSON tool call:</strong> the model emits a structured request naming one function and its arguments; the harness checks it against a schema and runs it.</li>
+            <li><strong>CodeAct:</strong> an agent design where the model's action is a snippet of executable Python, run in an interpreter, with the output fed back as the next observation.</li>
+            <li><strong>Action space:</strong> the set of all things the agent is able to do in one step.</li>
+            <li><strong>Sandbox / microVM:</strong> an isolated execution environment (a container or a lightweight virtual machine) that cannot touch the host or other tenants.</li>
+            <li><strong>Blast radius:</strong> how much damage a single failure or misuse can cause before something stops it.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent has 70 REST tools. Comparing smartphone prices across 4 countries takes it 12 sequential tool calls. When it is allowed to write code instead, success goes up and the number of turns goes down. If code execution is that much better, it is fair to ask why it is not the default for every agent.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>The usual explanation is that generated code can contain bugs, so structured JSON calls are the safer choice. This misses the point. JSON calls fail too: wrong arguments, wrong tool, wrong order. Bugs are not what separates the two approaches. The real difference is how much the agent is <em>allowed</em> to do in one step, and what that means for control.</p>
+
+        <h2 id="how-it-works">3. Why code is a meta-tool</h2>
+        <p>A JSON tool call invokes exactly one function. A Python program can invoke a whole tree of functions, with loops, variables, conditionals and any library it can import. In the price example, one short program can loop over the four countries, call the price API for each, convert currencies and compare, all in a single turn. That is why CodeAct-style agents do better: one program replaces a dozen round trips through the model, and intermediate results stay in variables instead of being pasted back into the context.</p>
+        <p>The price is control. Three things change:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Concern</th><th>70 JSON tools</th><th>Code execution</th></tr></thead>
+            <tbody>
+              <tr><td>Action space</td><td>Bounded; every call validated against a schema</td><td>Unbounded; anything the interpreter can do</td></tr>
+              <tr><td>Failure modes</td><td>Bad arguments, wrong tool</td><td>Infinite loops; runaway CPU, memory and disk; code that parses but crashes at runtime</td></tr>
+              <tr><td>Supply chain</td><td>Only your vetted tools run</td><td>The agent can import a compromised package, which then compromises the agent and your system</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Predictable behaviour becomes much harder to guarantee. The harness now needs timeouts and kill switches as standard.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  M["Model writes<br/>a program"] --> S["Sandbox:<br/>container or microVM"]
+  S --> L["Hard limits:<br/>time, CPU, memory, disk"]
+  L --> N{"Network call?"}
+  N -- "allowlisted API" --> P["Credential proxy<br/>adds auth"]
+  N -- "anything else" --> D["Denied"]
+  P --> R["Result returned<br/>to the model"]
+          </div>
+          <div class="diagram-caption">The program runs only inside layers that cap what its worst case can reach.</div>
+        </div>
+
+        <h2 id="better-approach">4. What to build before shipping code execution</h2>
+        <p>The guiding idea is blast radius: assume a generated program will eventually do the most harmful thing it can, and design so that the damage stays small. Each control below narrows that worst case.</p>
+
+        <h3 id="sandbox">A. A real sandbox</h3>
+        <p>Run generated code in an isolated container or microVM, never on the host. Treat each execution as untrusted.</p>
+
+        <h3 id="limits">B. Hard resource limits</h3>
+        <p>Cap wall-clock time, CPU, memory and disk for every run. This is what turns an infinite loop or a memory leak into a clean error the agent can read, rather than a stuck or crashed harness.</p>
+
+        <h3 id="egress">C. Network egress control</h3>
+        <p>Deny outbound traffic by default and allowlist only the APIs the task needs. A program that cannot reach arbitrary hosts cannot exfiltrate data or fetch a payload.</p>
+
+        <h3 id="deps">D. Dependency control</h3>
+        <p>Install pinned versions from a vetted internal mirror. Do not let the agent run arbitrary <code>pip install</code> at runtime.</p>
+
+        <h3 id="credentials">E. Credential isolation</h3>
+        <p>Secrets never enter the sandbox. Tools authenticate through a proxy outside it, so even fully compromised code has no keys to steal.</p>
+<pre><code class="language-python">run_code(program,
+         timeout_s=30, cpu=1, mem_mb=512, disk_mb=200,
+         egress_allowlist=["prices.internal/api"],
+         packages="pinned-mirror",
+         secrets=None)   # auth is injected by the proxy, not the sandbox</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">The trade-off to state out loud</div>
+          <p>Code execution is not free even with a sandbox: you pay for isolation infrastructure, start-up latency and an ongoing security review of the image and mirror. For an agent whose tasks really are one or two simple calls, a small JSON toolset may remain the better engineering choice.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Executable code acts as a meta-tool: one action can compose many calls, loops and libraries, which is why CodeAct-style agents report higher success with fewer turns. The price is an unbounded action space, new failure modes such as infinite loops and resource exhaustion, and supply-chain exposure through imports. The gains are worth keeping only behind a sandbox: isolated containers or microVMs, hard limits on time, CPU, memory and disk, deny-by-default egress, pinned dependencies from a vetted mirror, and secrets held outside the sandbox behind a proxy. See the <a href="uber-mcp-gateway-management-platform.html">MCP gateway note</a> on central tool control and the <a href="llm-powered-autonomous-agents.html">overview of LLM-powered agents</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Why code is a meta-tool</a></li>
+          <li><a href="#better-approach">4. What to build first</a></li>
+          <li class="toc-sub"><a href="#sandbox">A real sandbox</a></li>
+          <li class="toc-sub"><a href="#limits">Hard resource limits</a></li>
+          <li class="toc-sub"><a href="#egress">Network egress control</a></li>
+          <li class="toc-sub"><a href="#deps">Dependency control</a></li>
+          <li class="toc-sub"><a href="#credentials">Credential isolation</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-skill-overload-selection-not-storage.html">Skill Overload: Why More Agent Skills Can Lower Success</a></li>
+          <li><a href="agent-tool-call-format-model-swap.html">Silent Tool-Call Failures After a Model Swap</a></li>
+          <li><a href="llm-powered-autonomous-agents.html">LLM-Powered Autonomous Agents</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

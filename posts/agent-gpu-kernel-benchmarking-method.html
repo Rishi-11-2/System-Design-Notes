@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Benchmarking GPU Kernels: Five Artefacts That Corrupt the Numbers — System Design Notes</title>
+  <meta name="description" content="How asynchronous launches, cold starts, a warm L2 cache, noisy neighbours and the wrong sequence lengths distort attention-kernel benchmarks, and how to measure properly with events, flushing, interleaving and sweeps.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Benchmarking GPU Kernels</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Inference and GPUs</span>
+      <h1 class="article-header-title">Benchmarking GPU Kernels: Five Artefacts That Corrupt the Numbers</h1>
+      <p class="article-subtitle">Noisy kernel timings on a shared GPU come from systematic artefacts, so more runs only give a more confident wrong answer.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>When two attention kernels benchmarked on a shared cloud GPU give noisy results and the "slow" one sometimes wins, more runs and an average will not help: repeating a broken measurement just produces a more confident wrong answer. Five artefacts usually contaminate the numbers: timing the asynchronous launch instead of the work, cold-start costs, a warm L2 cache, noisy neighbours and clock drift, and testing at sequence lengths where the kernels barely differ. Synchronise, warm up, flush the cache, interleave runs, report a distribution, and sweep sequence lengths.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Asynchronous execution:</strong> the CPU queues GPU work and returns immediately; the GPU runs it later.</li>
+            <li><strong>CUDA events:</strong> markers recorded into the GPU's work stream, so elapsed time is measured on the GPU itself.</li>
+            <li><strong>L2 cache:</strong> on-chip cache shared by the whole GPU. Data reused between iterations may be served from it instead of from main memory (HBM).</li>
+            <li><strong>Noise floor:</strong> the run-to-run variation of a measurement; differences smaller than it are not results.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>Two attention kernels are benchmarked on a shared cloud GPU. The numbers are noisy, and the kernel that should be slower sometimes wins. Something is wrong with the measurement, not just its sample size.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>"Run it more times and take the average" assumes the errors are random and unbiased. Most of the problems below are systematic: they push one kernel's numbers in a consistent direction. Averaging more of them shrinks the error bars around the wrong value.</p>
+
+        <h2 id="how-it-works">3. Five things contaminating the numbers</h2>
+        <h3 id="async">A. Timing the launch, not the work</h3>
+        <p>CUDA is asynchronous. A <code>time.time()</code> call after a kernel launch stops when the CPU has queued the work, not when the GPU has finished it: the equivalent of stopping a race clock as soon as the runner leaves the starting blocks. Fix: call <code>torch.cuda.synchronize()</code> before stopping the clock, or better, time with CUDA events.</p>
+
+        <h3 id="cold">B. The cold-start tax</h3>
+        <p>CUDA context creation, library loading, kernel autotuning and memory-allocator setup all land in the first iteration, so whichever kernel runs first looks slow. Fix: run warm-up iterations and discard them.</p>
+
+        <h3 id="l2">C. A flattering L2 cache</h3>
+        <p>Reusing the same Q, K and V tensors every iteration keeps them hot in cache, so memory-bound kernels look artificially fast. That matters especially here, because FlashAttention's whole advantage comes from cutting memory traffic; a warm cache hides the very effect being measured. Fix: flush L2 between iterations. Triton's <code>triton.testing.do_bench</code> does this by writing to a large buffer (256 MB in its implementation) before each timed call.</p>
+
+        <h3 id="neighbours">D. Noisy neighbours and clock drift</h3>
+        <p>On a shared GPU, someone else's job competes for bandwidth, and boost clocks shift with temperature and power. Running all of A and then all of B means A and B effectively ran on different machines. Fix: interleave A and B runs, and report the median and p90 over 100 or more runs, not the mean of 3.</p>
+
+        <h3 id="regime">E. The wrong regime</h3>
+        <p>At short sequence lengths both kernels are dominated by launch overhead, and the true gap can be smaller than the noise floor. FlashAttention's advantage grows with sequence length, because standard attention's memory traffic grows quadratically; speed-ups of roughly 8-9 times over standard attention are reported only at longer sequences (the original FlashAttention paper reported up to 7.6 times on GPT-2 attention, and the FlashAttention-2 authors report up to 9-10 times over a standard PyTorch implementation). Fix: sweep sequence lengths, since a single data point decides nothing.</p>
+
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Artefact</th><th>Direction of error</th><th>Fix</th></tr></thead>
+            <tbody>
+              <tr><td>Asynchronous launch</td><td>Too fast, unrelated to real work</td><td>Synchronise or use CUDA events</td></tr>
+              <tr><td>Cold start</td><td>First kernel too slow</td><td>Discard warm-up runs</td></tr>
+              <tr><td>Warm L2</td><td>Memory-bound kernels too fast</td><td>Flush L2 each iteration</td></tr>
+              <tr><td>Neighbours and clocks</td><td>Drift between batches of runs</td><td>Interleave; median and p90</td></tr>
+              <tr><td>Short sequences</td><td>Real gap hidden by overhead</td><td>Sweep lengths</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="better-approach">4. A benchmark as an experiment</h2>
+        <p>Put the fixes together in one harness:</p>
+<pre><code class="language-python">import torch, triton
+
+def bench(fn, iters=100):
+    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+    times = []
+    for _ in range(iters):
+        flush_l2()                       # e.g. write to a large scratch buffer
+        start.record(); fn(); end.record()
+        torch.cuda.synchronize()
+        times.append(start.elapsed_time(end))
+    return times
+
+for seq_len in [512, 1024, 2048, 4096, 8192, 16384]:
+    q, k, v = make_inputs(seq_len)
+    for _ in range(10): kernel_a(q, k, v); kernel_b(q, k, v)   # warm-up
+    a, b = [], []
+    for _ in range(10):                                         # interleave A and B
+        a += bench(lambda: kernel_a(q, k, v), 10)
+        b += bench(lambda: kernel_b(q, k, v), 10)
+    report(seq_len, median(a), p90(a), median(b), p90(b))</code></pre>
+        <p>Alternatively, <code>triton.testing.do_bench</code> handles warm-up, cache flushing and quantiles for each call, leaving you to interleave and sweep. Record GPU model, clocks and driver version with the results, and if possible lock clocks or use a dedicated GPU for final numbers.</p>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">Below the noise floor is not a result</div>
+          <p>If the difference between kernels is smaller than the spread between repeated runs of the same kernel, report that there is no measurable difference at that setting, rather than picking a winner.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>A benchmark is an experiment, not a stopwatch. Noisy kernel timings on a shared GPU usually come from systematic artefacts that averaging cannot fix: asynchronous launches, cold starts, a warm L2 cache that flatters memory-bound kernels, contention and clock drift, and sequence lengths too short to show the real gap. Synchronise or use CUDA events, discard warm-ups, flush L2, interleave runs and report median and p90 over 100 or more, and sweep sequence lengths. If the difference is below the noise floor, there is no result yet. See the <a href="ai-engineering-concepts-production.html">production concepts note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Five contaminants</a></li>
+          <li class="toc-sub"><a href="#async">Timing the launch</a></li>
+          <li class="toc-sub"><a href="#cold">The cold-start tax</a></li>
+          <li class="toc-sub"><a href="#l2">A flattering L2 cache</a></li>
+          <li class="toc-sub"><a href="#neighbours">Neighbours and clock drift</a></li>
+          <li class="toc-sub"><a href="#regime">The wrong regime</a></li>
+          <li><a href="#better-approach">4. Benchmark as experiment</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-prefill-decode-latency-bottlenecks.html">Prefill vs Decode: Two Latency Problems With Different Fixes</a></li>
+          <li><a href="agent-flashattention-numerical-tolerance.html">Validating FlashAttention: Tolerances, Not Bit-Identical Outputs</a></li>
+          <li><a href="ai-engineering-concepts-production.html">16 AI Engineering Concepts for Production</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

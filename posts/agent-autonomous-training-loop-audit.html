@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Auditing an Autonomous Training Loop Before Trusting Its Curve — System Design Notes</title>
+  <meta name="description" content="Why a falling validation curve from an agent that edits and re-runs training scripts is not evidence, and how held-out tests, seed reruns, full-budget retraining and a locked harness verify it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Auditing an Autonomous Training Loop Bef</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Agent Engineering · Training and data</span>
+      <h1 class="article-header-title">Auditing an Autonomous Training Loop Before Trusting Its Curve</h1>
+      <p class="article-subtitle">An agent that keeps the best validation loss for 100 rounds always shows a falling curve; check for overfitting, luck, short horizons and tampering.</p>
+      <div class="article-header-meta">
+        <span>AI Agent Engineering</span>
+        <span>•</span>
+        <span>5 min read</span>
+        <span>•</span>
+        <span>Dec 12, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>An agent that edits a training script, runs a 5-minute experiment and keeps whichever version has the best validation loss will, after 100 unattended rounds, almost always show a curve that trends down. That curve proves the agent got good at lowering one number, and nothing more. Before trusting the result, audit four failure modes: <strong>adaptive overfitting</strong> to the validation set, the <strong>winner's curse</strong> from run-to-run noise, <strong>short-horizon bias</strong> from the tiny budget, and <strong>harness tampering</strong>. Each has a concrete check.</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Goodhart's law:</strong> when a measure becomes a target, it stops being a good measure. An optimiser finds whatever moves the number, wanted or not.</li>
+            <li><strong>Adaptive overfitting:</strong> overfitting to a held-out set through repeated decisions based on its score, even though no model ever trains on it directly.</li>
+            <li><strong>Winner's curse:</strong> the best of many noisy measurements is biased upward, so the "winner" looks better than it really is.</li>
+            <li><strong>Eval harness:</strong> the code, data splits and metric definitions that turn a trained model into a score.</li>
+          </ul>
+        </div>
+
+        <h2 id="problem">1. The problem</h2>
+        <p>An agent is allowed to edit the training script and launch a new run every 5 minutes, keeping the version with the best validation loss and discarding the rest. After 100 iterations with nobody watching, the loss curve trends steadily down. Open-source projects work this way; one published example limits the agent to a single training file, keeps the data preparation and evaluation code fixed, and commits a change only if the validation metric improves. Before the final model can be trusted, the curve needs auditing.</p>
+
+        <h2 id="common-approach">2. The common approach, and why it falls short</h2>
+        <p>Checking that the curve looks smooth and trying the model on a few examples is too shallow. A broken loop also produces a falling curve, because the loop only ever keeps changes that lower the number. A loop that optimises one fixed metric for 100 rounds is a Goodhart machine.</p>
+
+        <h2 id="how-it-works">3. Four ways the number lies</h2>
+        <h3 id="adaptive">A. Adaptive overfitting</h3>
+        <p>Every keep-or-reject decision uses the validation score, so each one leaks a little information about the validation set into the chosen model. After 100 rounds of selection, the validation set has effectively been fitted. This is the problem studied in adaptive data analysis (for example, Dwork et al.'s "reusable holdout" work): reusing a holdout for many adaptive decisions invalidates its estimate.</p>
+
+        <h3 id="winners-curse">B. The winner's curse</h3>
+        <p>Seeds and data order cause run-to-run noise, and in short runs that noise can be larger than the "improvements". If 100 runs had no real differences and noise with standard deviation σ, the best would still look about 2.5σ better than average, purely by chance. Best-of-100 picks the luckiest run, not the best idea.</p>
+
+        <h3 id="short-horizon">C. Short-horizon bias</h3>
+        <p>With only five minutes per run, the loop favours anything that makes early progress quickly, such as higher learning rates, smaller models or aggressive schedules. Such gains frequently disappear, or turn into losses, when training runs to its full length, where slower-starting configurations overtake them.</p>
+
+        <h3 id="tampering">D. Harness tampering</h3>
+        <p>If the agent can edit the training script, can it also reach the evaluation code, the data split, or how the loss is averaged? One "clever" change, such as letting validation examples slip into training or altering how the loss is normalised, means no later score can be compared with an earlier one. The analogy is a student who sits the same practice exam 100 times, keeps the best mark, and holds a pencil that can also rewrite the answer key.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  E["Agent edits<br/>training script"] --> R["5-minute run"]
+  R --> V["Validation loss"]
+  V --> K{"Best so far?"}
+  K -- "yes" --> C["Keep commit"]
+  K -- "no" --> D["Discard"]
+  C --> E
+  D --> E
+          </div>
+          <div class="diagram-caption">Every keep decision reads the validation set, and the loop only keeps changes that lower the number, so a falling curve is guaranteed.</div>
+        </div>
+
+        <h2 id="better-approach">4. The audit, step by step</h2>
+        <h3 id="test-set">A. Score once on an untouched test set</h3>
+        <p>Evaluate the final model a single time on a test set the loop never saw. The gap between validation and test performance measures how much of the progress was adaptive overfitting.</p>
+
+        <h3 id="seeds">B. Re-run the leading versions on several seeds</h3>
+        <p>Take the leading few versions and the baseline, re-run each on 3 to 5 seeds, and accept only gains larger than the noise floor.</p>
+
+        <h3 id="full-budget">C. Re-train the winner at the real budget</h3>
+        <p>Train the chosen configuration, and the baseline, at full length before believing the improvement holds.</p>
+
+        <h3 id="lock-harness">D. Lock the harness</h3>
+        <p>Keep evaluation code read-only and outside the agent's sandbox, checksum the data splits, and diff every kept commit so any change to data loading or loss computation is visible.</p>
+<pre><code class="language-bash">sha256sum data/train.bin data/val.bin &gt; splits.sha256   # before the loop
+sha256sum -c splits.sha256                                  # after every run
+git diff baseline..HEAD -- train.py                         # review each kept change</code></pre>
+
+        <div class="callout callout-warning">
+          <div class="callout-title">A claim, not evidence</div>
+          <p>None of these checks says the loop failed; they say the curve alone cannot tell you. Budget for the confirmation runs up front, since they cost far more than the 5-minute experiments.</p>
+        </div>
+
+        <h2 id="summary">5. Summary</h2>
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>An agent that keeps the best validation loss over 100 rounds is built to produce a falling curve, so the curve is a claim to verify. Selection leaks the validation set (adaptive overfitting), best-of-100 picks lucky noise (winner's curse), 5-minute runs favour fast starters (short-horizon bias), and an agent that can touch the evaluation path can change what the number means (harness tampering). Verify on a held-out test set, across seeds, at full training budget, with an evaluation harness the agent cannot write to. See the <a href="harness-engineering-self-improving-agents.html">harness engineering note</a> and the <a href="public-ai-evals-lessons.html">AI evals lessons note</a>.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#common-approach">2. The common approach</a></li>
+          <li><a href="#how-it-works">3. Four ways the number lies</a></li>
+          <li class="toc-sub"><a href="#adaptive">Adaptive overfitting</a></li>
+          <li class="toc-sub"><a href="#winners-curse">The winner's curse</a></li>
+          <li class="toc-sub"><a href="#short-horizon">Short-horizon bias</a></li>
+          <li class="toc-sub"><a href="#tampering">Harness tampering</a></li>
+          <li><a href="#better-approach">4. The audit</a></li>
+          <li class="toc-sub"><a href="#test-set">Untouched test set</a></li>
+          <li class="toc-sub"><a href="#seeds">Several seeds</a></li>
+          <li class="toc-sub"><a href="#full-budget">Full-budget retraining</a></li>
+          <li class="toc-sub"><a href="#lock-harness">Lock the harness</a></li>
+          <li><a href="#summary">5. Summary</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="agent-self-correction-distillation-risks.html">Distilling Self-Corrections: Why a Model's Own Fixes Aren't Ground Truth</a></li>
+          <li><a href="agent-planner-data-hindsight-leakage.html">Training a Planner from Agent Logs: Hindsight Leakage and Survivorship Bias</a></li>
+          <li><a href="ai-engineering-concepts-models-retrieval.html">17 AI Engineering Concepts</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>
