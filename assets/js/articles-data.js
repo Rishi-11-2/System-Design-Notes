@@ -2982,6 +2982,70 @@ const ARTICLES_DATA = [
       "Architectural Leadership"
     ],
     "featured": true
+  },
+  {
+    "id": "embedding-models-rag-retrieval",
+    "slug": "embedding-models-rag-retrieval.html",
+    "title": "Embedding Models: The Retrieval Layer That Makes or Breaks an AI App",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "17 min read",
+    "date": "Dec 11, 2026",
+    "badge": "AI Systems · Retrieval",
+    "excerpt": "How embedding models turn text into vectors, how to choose between OpenAI, Cohere and open-source models, why chunking matters as much as the model, and how hybrid search, reranking and evaluation on your own data keep retrieval reliable.",
+    "tags": [
+      "Embeddings",
+      "RAG",
+      "Vector Search",
+      "Chunking",
+      "Hybrid Search",
+      "Reranking",
+      "RAGAS",
+      "MTEB"
+    ]
+  },
+  {
+    "id": "temporal-durable-execution-workflows",
+    "slug": "temporal-durable-execution-workflows.html",
+    "title": "Temporal: Durable Execution for Long-Running Workflows",
+    "category": "Distributed Workflows",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "13 min read",
+    "date": "Dec 11, 2026",
+    "badge": "Distributed Systems · Workflows",
+    "excerpt": "How Temporal keeps multi-step processes running through crashes and deploys: workflows and activities, event-history replay, the determinism rule and safe versioning, retries and heartbeats, signals, durable timers, child workflows and Continue-As-New.",
+    "tags": [
+      "Temporal",
+      "Durable Execution",
+      "Workflows",
+      "Event Sourcing",
+      "Retries",
+      "Sagas",
+      "AI Agents"
+    ]
+  },
+  {
+    "id": "production-rag-indexing-observability",
+    "slug": "production-rag-indexing-observability.html",
+    "title": "RAG in Production: Keeping the Index Correct and Retrieval Observable",
+    "category": "AI Systems",
+    "categorySlug": "ai-systems",
+    "topic": "system-design",
+    "readTime": "14 min read",
+    "date": "Dec 11, 2026",
+    "badge": "AI Systems · Retrieval",
+    "excerpt": "What comes after the RAG demo: a document registry for updates and deletes, hash-based change detection, alias-based zero-downtime re-indexing, embedding model upgrades, and tracing that shows which chunks each answer used and why.",
+    "tags": [
+      "RAG",
+      "Vector Databases",
+      "Indexing",
+      "Zero-Downtime Deploys",
+      "OpenTelemetry",
+      "Observability",
+      "LLM-as-Judge"
+    ]
   }
 ];
 

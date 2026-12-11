@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Embedding Models: The Retrieval Layer That Makes or Breaks an AI App — System Design Notes</title>
+  <meta name="description" content="How embedding models work, how to choose between OpenAI, Cohere and open-source models such as BGE-M3 and Qwen3-Embedding, why chunking matters as much as the model, hybrid search with Reciprocal Rank Fusion, cross-encoder reranking, HyDE, RAGAS evaluation and production pitfalls.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Embedding Models</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Systems · Retrieval</span>
+      <h1 class="article-header-title">Embedding Models: The Retrieval Layer That Makes or Breaks an AI App</h1>
+      <p class="article-subtitle">How embeddings work, how to choose and evaluate a model, why chunking matters as much as the model, and what breaks when retrieval meets real users.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>17 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Teams spend weeks choosing and prompting the LLM, then pick an embedding model in five minutes. But the embedding layer decides what the LLM gets to see. If retrieval hands it the wrong passages, no prompt can save the answer. Choose the model carefully, because switching later means re-embedding everything. Chunk documents so that each piece holds one complete idea, combine vector search with keyword search, rerank the results, and measure retrieval on your own data.</p>
+        </div>
+
+        <h2 id="why-it-matters">1. Why the embedding layer matters</h2>
+        <p>A common story: a team ships a RAG app using whatever embedding model was easiest to reach, often OpenAI's <code>text-embedding-3-small</code>. It works in the demo. A few months into production, users start saying the assistant "misses stuff". The cause is that retrieval quietly returns the wrong context, and nobody ever designed the retrieval layer on purpose.</p>
+        <p>Every RAG pipeline, semantic search box and recommendation engine stands on its embeddings. A weak embedding layer spoils everything downstream. That makes three decisions worth real engineering time: the model, the way documents are cut into chunks, and how retrieval quality is measured.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>RAG (retrieval-augmented generation):</strong> before the LLM answers, the system searches a document store for relevant passages and pastes them into the prompt, so the model answers from those passages rather than from memory alone.</li>
+            <li><strong>Embedding:</strong> a list of numbers (a vector) that represents the meaning of a piece of text.</li>
+            <li><strong>Dimension:</strong> the length of that list. A 1,536-dimensional embedding is 1,536 numbers.</li>
+            <li><strong>Chunk:</strong> one piece of a document. Documents are split into chunks, and each chunk gets its own embedding.</li>
+            <li><strong>Token:</strong> the unit models count text in. One token is roughly three quarters of an English word.</li>
+            <li><strong>Recall and precision:</strong> recall is how much of the relevant material the search found; precision is how much of what it returned was actually relevant.</li>
+          </ul>
+        </div>
+
+        <h2 id="what-embeddings-are">2. What an embedding actually is</h2>
+        <p>An embedding model reads a piece of text and outputs a fixed-length vector of floating-point numbers. The vector from <code>text-embedding-3-small</code>, for example, is simply an array of 1,536 floats. The useful property is the geometry: texts with similar meanings land close together, and unrelated texts land far apart. Closeness is usually measured with <strong>cosine similarity</strong>, which compares the angle between two vectors:</p>
+        $$\text{similarity}(A, B) = \frac{A \cdot B}{\lVert A \rVert \, \lVert B \rVert}$$
+        <p>The result is 1 when the vectors point the same way, near 0 when they are unrelated, and −1 when they point in opposite directions. If all vectors are first scaled to length 1 ("normalized"), cosine similarity is the same as the plain dot product, which is cheaper to compute.</p>
+        <p>This is very different from keyword search. A keyword index such as <strong>BM25</strong> scores documents by how many query words they share. An embedding model scores by meaning. The query "how do I cancel my subscription" can retrieve a passage titled "steps to terminate your account" even though the two share no words, because both map to nearby points in the vector space.</p>
+        <p>Modern embedding models are transformer encoders trained with a <strong>contrastive</strong> objective. During training the model sees a query, a passage that answers it (the positive), and passages that do not (the negatives). It is rewarded for pulling the query's vector towards the positive and pushing it away from the negatives. Over millions of examples, it learns to pack meaning into a dense vector.</p>
+
+        <h2 id="model-landscape">3. Choosing a model: the 2026 landscape</h2>
+        <p>There are three broad options: general-purpose commercial APIs, specialist commercial APIs, and open-source models you host yourself.</p>
+
+        <h3 id="openai">OpenAI: the easy default</h3>
+        <p><code>text-embedding-3-small</code> produces 1,536-dimensional vectors and costs 0.02 USD per million tokens. <code>text-embedding-3-large</code> produces 3,072-dimensional vectors, costs 0.13 USD per million tokens, and scores higher on the MTEB benchmark. Both work out of the box with every major LLM framework.</p>
+        <p>Both models also support <strong>Matryoshka Representation Learning (MRL)</strong>. The model is trained so that the first part of the vector carries the most important information, so you can keep only the first 512 or 256 numbers and still get useful embeddings, with a gradual loss of quality. Cutting 3,072 dimensions to 512 shrinks vector storage six times, which matters when you index hundreds of millions of documents.</p>
+        <p>The honest assessment: OpenAI embeddings are reliable, well documented, and the path of least resistance for prototypes and mid-sized apps. They are not the most accurate option available, and moving away from them later is expensive because every stored vector has to be re-embedded.</p>
+
+        <h3 id="cohere">Cohere Embed v4: long documents and images</h3>
+        <p>Cohere's <code>embed-v4</code> fills a different niche. It places text and images in the same vector space, so a scanned PDF page can be embedded directly, without running OCR (optical character recognition) to extract its text first. It accepts inputs of up to 128K tokens, far more than the roughly 8K tokens OpenAI's models accept, which lets you embed long technical documents without cutting them into small pieces. It also supports Matryoshka-style shorter vectors and pairs with Cohere's reranking models, so one vendor can supply the whole retrieval stack.</p>
+        <p>The trade-off is price: for high-volume, text-only workloads it is among the most expensive commercial options. It makes most sense for mixed media documents, broad multilingual coverage, or organisations that need Cohere's enterprise data-handling agreements.</p>
+
+        <h3 id="open-source">Open-source models: the gap has closed</h3>
+        <p>Open-source models have largely caught up with the commercial APIs.</p>
+        <ul>
+          <li><strong>Qwen3-Embedding-8B</strong> (Apache 2.0 licence) reported a score of about 70.6 on the multilingual MTEB leaderboard.</li>
+          <li><strong>BGE-M3</strong> from BAAI has 568M parameters, covers more than 100 languages, and can produce both dense vectors and sparse keyword-style weights from one model. Hybrid retrieval from a single open model is unusual.</li>
+          <li><strong>all-MiniLM-L6-v2</strong> from the sentence-transformers library is small (about 80–90 MB), runs on a CPU in milliseconds, and costs nothing per call. It is a good choice for fast prototyping, but not for a quality-sensitive production system.</li>
+        </ul>
+        <p>Self-hosting becomes the sensible default when you embed more than about 10 million texts a month, already run GPUs, or are not allowed to send text to an outside API (data sovereignty). A small quantized model on a local CPU can also answer faster than any network round trip to an API.</p>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr><th>Model</th><th>Reported MTEB</th><th>Dimensions</th><th>Price per 1M tokens</th><th>Max input</th><th>Best for</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>OpenAI text-embedding-3-small</td><td>~62</td><td>1,536</td><td>0.02 USD</td><td>8K</td><td>Prototypes, low-volume apps</td></tr>
+              <tr><td>OpenAI text-embedding-3-large</td><td>64.6</td><td>3,072</td><td>0.13 USD</td><td>8K</td><td>English RAG, easy integration</td></tr>
+              <tr><td>Cohere embed-v4</td><td>Not published by Cohere</td><td>up to 1,536</td><td>Higher</td><td>128K</td><td>Images + text, multilingual, enterprise</td></tr>
+              <tr><td>BGE-M3</td><td>~63</td><td>1,024</td><td>Self-hosted</td><td>8K</td><td>Multilingual, data sovereignty</td></tr>
+              <tr><td>Qwen3-Embedding-8B</td><td>70.6</td><td>Configurable</td><td>Self-hosted</td><td>32K</td><td>Highest accuracy, GPU infrastructure</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: read benchmark numbers with care</div>
+          <p><strong>MTEB</strong> (Massive Text Embedding Benchmark) averages a model's results over many retrieval, clustering and classification tasks. The scores in this table come from different versions of the leaderboard: OpenAI's 64.6 is from the original English benchmark, while Qwen3's 70.6 is from the newer multilingual one. They show rough standing, not a precise ranking. Cohere does not publish an MTEB score for embed-v4; figures around 65 come from third-party listings. Check the current leaderboard before deciding, and always test on your own data.</p>
+        </div>
+
+        <h2 id="chunking">4. Chunking matters as much as the model</h2>
+        <p>The choice of model matters less than the decisions around it. In practice, the way you cut documents into chunks affects retrieval quality as much as the model does, or more. Teams compare vendors for weeks, then split every document at 512 tokens and wonder why recall is mediocre.</p>
+        <p>The reason is simple: an embedding model cannot fix a bad chunk. If a sentence is split across two chunks, neither chunk will match a question about that fact. If a table loses its headers, its embedding is close to noise.</p>
+
+        <h3 id="chunk-size">The core tension</h3>
+        <p>Small chunks give sharp embeddings that each represent one idea, so they are easy to find. But they lose surrounding context, so the LLM may not have enough to answer from. Large chunks keep context, but their embedding averages several ideas together, so none of those ideas can be found precisely.</p>
+        <p>A practical starting point is <strong>256–512 tokens per chunk with 10–20% overlap</strong>. The overlap means a fact sitting near a boundary appears in full in at least one chunk. For most documents, <em>recursive</em> splitting works well: it tries to split at paragraph breaks first, then at sentences, and only cuts mid-sentence as a last resort.</p>
+        <p>A common mistake with LangChain: <code>RecursiveCharacterTextSplitter</code> measures length in <em>characters</em> by default. <code>chunk_size=512</code> therefore means 512 characters, about 128 tokens, which is far too small. Use the token-based constructor instead:</p>
+<pre><code class="language-python">from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+    chunk_size=512,     # measured in tokens now, not characters
+    chunk_overlap=50,
+)
+chunks = splitter.split_documents(docs)</code></pre>
+
+        <h3 id="tables">Tables: the most common silent failure</h3>
+        <p>A table is two-dimensional, but a chunk of text is one-dimensional. Flatten a table naively and the link between each value and its column disappears. A chunk reading <code>Product A EMEA 4.2M 12% Product B APAC 3.1M -3%</code> means nothing without its headers. The model still produces a vector, and the chunk is still indexed, but no sensible query will ever find it. Nothing errors; retrieval simply fails.</p>
+        <p>The fix is to serialise tables differently:</p>
+        <ul>
+          <li>Repeat the header row on every row.</li>
+          <li>Or write each cell as a <code>column name: value</code> pair, for example <code>Product: A; Region: EMEA; Revenue: 4.2M; Growth: 12%</code>.</li>
+          <li>Or use <strong>parent–child chunking</strong>: embed the whole table as a parent and each row as a child, retrieve by the child, and pass the parent to the LLM.</li>
+        </ul>
+
+        <h3 id="semantic-chunking">Semantic chunking</h3>
+        <p>Semantic chunking embeds each sentence and starts a new chunk wherever the meaning shifts, that is, where the similarity between neighbouring sentences drops below a threshold. It beats fixed-size splitting on documents that wander between topics. The cost is an extra embedding call for every sentence at indexing time. For documents with clear structure (code, formal reports, contracts), splitting on that structure is usually enough and much cheaper. Keep semantic chunking for meeting transcripts, long research papers and other documents that change topic unpredictably.</p>
+
+        <h2 id="pipeline">5. Building the retrieval pipeline</h2>
+        <p>With a model and a chunking strategy chosen, a production pipeline indexes every chunk twice ahead of time: once as a vector in a vector index, and once as text in a keyword (BM25) index. When a question arrives, it runs like this:</p>
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  Q["User question"] --> DS["Vector search:<br/>top 50 by meaning"]
+  Q --> SS["Keyword search (BM25):<br/>top 50 by shared words"]
+  DS --> F["Merge both lists with<br/>Reciprocal Rank Fusion"]
+  SS --> F
+  F --> R["Cross-encoder rerank:<br/>keep the best 5"]
+  R --> L["LLM writes the answer<br/>from those 5 passages"]
+          </div>
+          <div class="diagram-caption">Vector and keyword results are merged, reranked, and only the best few passages reach the LLM.</div>
+        </div>
+
+        <h3 id="indexing">Indexing</h3>
+<pre><code class="language-python">from sentence_transformers import SentenceTransformer
+import numpy as np
+
+model = SentenceTransformer("BAAI/bge-m3")
+
+def embed_chunks(chunks: list[str]) -&gt; np.ndarray:
+    # normalize_embeddings=True scales every vector to length 1,
+    # so a dot product equals cosine similarity
+    return model.encode(
+        chunks,
+        batch_size=64,
+        normalize_embeddings=True,
+        show_progress_bar=True,
+    )</code></pre>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: query prefixes differ between models</div>
+          <p>Some models expect a short instruction in front of the <em>query</em> but not in front of the documents. The English BGE v1.5 models, for example, recommend prefixing short queries with <code>Represent this sentence for searching relevant passages: </code>. BGE-M3 does <strong>not</strong> need this prefix. E5 models use <code>query: </code> and <code>passage: </code> prefixes. Check each model's card. Getting this wrong quietly lowers retrieval quality.</p>
+        </div>
+
+        <p>With OpenAI, send many chunks in one request:</p>
+<pre><code class="language-python">from openai import OpenAI
+
+client = OpenAI()
+
+def embed_chunks_openai(chunks: list[str]) -&gt; list[list[float]]:
+    response = client.embeddings.create(
+        model="text-embedding-3-small",
+        input=chunks,   # up to 2,048 inputs per request
+    )
+    return [item.embedding for item in response.data]</code></pre>
+        <p>Always batch. One chunk per request adds 50–100 ms of network overhead each time. Sending 64–256 chunks per request removes almost all of that overhead.</p>
+
+        <h3 id="hybrid">Hybrid retrieval</h3>
+        <p>Pure vector search struggles with exact identifiers: product names, error codes, part numbers, rare technical terms the model has seen too rarely to place well. Keyword search handles these easily. <strong>Hybrid search</strong> runs both and merges the two ranked lists. The usual merging method is <strong>Reciprocal Rank Fusion (RRF)</strong>: each document scores <code>1 / (k + rank)</code> in every list it appears in, and the scores are added. A document ranked well in both lists rises to the top. The constant <code>k = 60</code> comes from the original RRF paper and damps the advantage of the very first positions.</p>
+<pre><code class="language-python">def reciprocal_rank_fusion(
+    dense_results: list[str],
+    sparse_results: list[str],
+    k: int = 60,
+) -&gt; list[str]:
+    scores: dict[str, float] = {}
+    for results in (dense_results, sparse_results):
+        for rank, doc_id in enumerate(results, start=1):   # ranks start at 1
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1 / (k + rank)
+    return sorted(scores, key=scores.get, reverse=True)</code></pre>
+        <p>Hybrid retrieval reliably improves recall, especially for domain jargon. The gain usually shows up clearly the first time you measure it.</p>
+
+        <h3 id="reranking">Reranking</h3>
+        <p>Embedding models are <strong>bi-encoders</strong>: they encode the query and each document separately, then compare the vectors. That is fast but approximate. A <strong>cross-encoder reranker</strong> reads the query and one candidate together and outputs a relevance score. It is too slow to run over the whole corpus, but very good at reordering a short list.</p>
+<pre><code class="language-python">from sentence_transformers import CrossEncoder
+
+reranker = CrossEncoder("BAAI/bge-reranker-v2-m3")
+
+def rerank(query: str, candidates: list[str], top_k: int = 5) -&gt; list[str]:
+    scores = reranker.predict([(query, doc) for doc in candidates])
+    ranked = sorted(zip(candidates, scores), key=lambda pair: pair[1], reverse=True)
+    return [doc for doc, _ in ranked[:top_k]]</code></pre>
+        <p>A small cross-encoder adds roughly 80–120 ms when reranking 20 documents on a CPU, a fair price for the precision it buys. Rerank only the top 20–50 candidates. A reranker can reorder what retrieval found, but it cannot find what retrieval missed. If recall is low, fix retrieval before adding a reranker.</p>
+
+        <h2 id="asymmetry">6. Questions don't look like answers</h2>
+        <p>Queries and documents are different kinds of text. A query is short, often incomplete, and phrased as a question. A document chunk is longer, declarative, and full of domain terms. Models trained on query–document pairs (rather than pairs of similar documents), such as BGE-M3 and Voyage's models, handle this gap better.</p>
+        <p>When the gap is wide, for example terse user questions against long technical manuals, a technique called <strong>HyDE (Hypothetical Document Embeddings)</strong> can help. Ask an LLM to write a short passage that <em>would</em> answer the question, embed that passage, and search with it. The made-up passage reads like a real document chunk, so it lands nearer the real answers. Its facts may be wrong, but that does not matter, because only its embedding is used for searching.</p>
+<pre><code class="language-python">def hyde_embedding(query: str, generate) -&gt; list[float]:
+    # `generate` is any function that sends a prompt to your LLM and returns text
+    passage = generate(f"Write a short passage that answers this question: {query}")
+    return embed_chunks_openai([passage])[0]</code></pre>
+        <p>HyDE adds one LLM call per query, so use it for hard queries rather than for everything.</p>
+
+        <h2 id="evaluation">7. Measuring retrieval quality</h2>
+        <p><strong>RAGAS</strong> is a widely used framework for scoring RAG pipelines. Its four core metrics are:</p>
+        <ul>
+          <li><strong>Context recall:</strong> how much of the information needed for the answer was retrieved.</li>
+          <li><strong>Context precision:</strong> how much of what was retrieved was relevant.</li>
+          <li><strong>Faithfulness:</strong> whether the answer sticks to what the retrieved context says.</li>
+          <li><strong>Answer relevancy:</strong> whether the answer addresses the question.</li>
+        </ul>
+        <p>Know what these numbers do <em>not</em> tell you. A context precision of 0.79 means that, averaged over your test set, 79% of what reached the LLM was relevant. It does not mean 79% of users got correct answers. Use RAGAS as a before-and-after instrument: did context recall improve when you added hybrid search? Did precision improve when you added reranking, without hurting recall? Those comparisons are reliable. Absolute scores from different test sets are not comparable.</p>
+        <p>Build a <strong>golden set</strong> of 100–200 real questions from your domain, each with its expected answer. Generic benchmarks such as MTEB measure broad English retrieval. Your users have their own vocabulary and their own way of asking. A model scoring 67 on MTEB can do worse on a medical or legal corpus than one scoring 63.</p>
+
+        <h2 id="gotchas">8. What breaks in production</h2>
+
+        <h3 id="lock-in">Model lock-in</h3>
+        <p>Every vector in the index was produced by one specific model. Vectors from different models live in different spaces, so comparing a Voyage vector with an OpenAI vector is meaningless. Switching models therefore means re-embedding the whole corpus. That is an offline batch job that can take hours or days, and doing it without downtime means running two indexes side by side during the move. Treat the choice like a database schema decision.</p>
+
+        <h3 id="stale">Stale embeddings</h3>
+        <p>Documents change. When one is edited or deleted, its embeddings must be updated or removed too. A stale embedding is worse than none: retrieval returns the old version, and the LLM confidently answers from outdated facts. Build incremental re-indexing into the ingestion pipeline from day one, and record a <code>last_embedded_at</code> timestamp on every document. The companion article on <a href="production-rag-indexing-observability.html">running RAG in production</a> covers this in detail.</p>
+
+        <h3 id="truncation">Inputs that are too long</h3>
+        <p>Most production embedding models accept about 8K tokens (OpenAI's models and BGE-M3 included). What happens when a chunk is longer depends on the tool. Libraries such as sentence-transformers silently cut the input at the model's limit and embed only the beginning, so you get a vector that represents half your chunk and no error at all. OpenAI's API rejects the request with an error instead. Either way, check chunk lengths at indexing time and never rely on the model to handle oversize inputs.</p>
+
+        <h3 id="storage">Storage grows with dimensions</h3>
+        <p>Each dimension is one 4-byte float. A 1,024-dimensional vector is therefore 4 KB, and 10 million of them take about 41 GB before any index overhead. Doubling the dimensions doubles that. <code>text-embedding-3-large</code> at 3,072 dimensions uses three times the storage of a 1,024-dimensional model, often for only a small gain in quality. Try Matryoshka truncation to 1,024 or 512 dimensions, measure the recall change on your golden set, and only then decide whether the full size is worth paying for.</p>
+
+        <h3 id="benchmarks">Don't trust generic benchmarks alone</h3>
+        <p>MTEB is a useful first filter, not a decision. If your app is multilingual, domain-specific (legal, medical, code) or has unusual queries (voice transcripts, form fields), benchmark every shortlisted model on a sample of your own data. That costs a few hours. Discovering the wrong choice at production scale costs a full re-index.</p>
+
+        <h2 id="decision">9. A decision guide</h2>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Your situation</th><th>Start with</th></tr></thead>
+            <tbody>
+              <tr><td>Prototype or MVP, English, under about 5 million documents</td><td><code>text-embedding-3-small</code>. Indexing 50 million tokens costs about 1 USD, it works everywhere, and you can replace it when the stakes rise.</td></tr>
+              <tr><td>Production, English, retrieval quality matters</td><td>Benchmark Voyage's current models (the voyage-4 family, released January 2026) against your golden set, alongside OpenAI's large model.</td></tr>
+              <tr><td>Multilingual content, or PDFs with tables and images</td><td>A multimodal embedding model: Cohere embed-v4, Voyage's multimodal models or Google Vertex AI's, tested on your own documents.</td></tr>
+              <tr><td>Data must stay in-house, over 10M embeddings a month, or GPUs available</td><td>BGE-M3 or Qwen3-Embedding self-hosted.</td></tr>
+              <tr><td>Existing pipeline with mediocre retrieval</td><td>Measure before switching models. If context recall is below about 0.7, fix chunking and retrieval breadth first. If precision is low, add a reranker. Change the model only if your golden set shows it failing on real questions.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="future">10. Where this is heading</h2>
+        <p>Two trends are under way. The first is <strong>multimodality</strong>: embedding text, images, PDFs and video in one space, which removes the pipelines that extract text from non-text files. The second is <strong>long context</strong>: models that embed 32K or 128K tokens at once, so whole documents can be embedded as a unit and chunking decisions matter less.</p>
+        <p>Both reduce the number of moving parts. Neither removes the core discipline: measure retrieval quality, find out where it fails, and design the system to degrade gracefully when retrieval is imperfect.</p>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Embedding models turn text into vectors whose distances reflect meaning, and they are the retrieval backbone of every RAG and AI search system. The model matters, but chunking, hybrid keyword-plus-vector search, and cross-encoder reranking each matter as much or more. Start with <code>text-embedding-3-small</code> for most English apps, move to a stronger model when retrieval precision drives product quality, and self-host BGE-M3 or Qwen3-Embedding when data rules or volume require it. Treat the model choice as hard to reverse, measure retrieval on your own golden set, and fix recall before tuning precision.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#why-it-matters">1. Why it matters</a></li>
+          <li><a href="#what-embeddings-are">2. What an embedding is</a></li>
+          <li><a href="#model-landscape">3. Choosing a model</a></li>
+          <li class="toc-sub"><a href="#openai">OpenAI</a></li>
+          <li class="toc-sub"><a href="#cohere">Cohere Embed v4</a></li>
+          <li class="toc-sub"><a href="#open-source">Open-source models</a></li>
+          <li><a href="#chunking">4. Chunking</a></li>
+          <li class="toc-sub"><a href="#tables">Tables</a></li>
+          <li class="toc-sub"><a href="#semantic-chunking">Semantic chunking</a></li>
+          <li><a href="#pipeline">5. The retrieval pipeline</a></li>
+          <li class="toc-sub"><a href="#hybrid">Hybrid retrieval</a></li>
+          <li class="toc-sub"><a href="#reranking">Reranking</a></li>
+          <li><a href="#asymmetry">6. Questions vs answers (HyDE)</a></li>
+          <li><a href="#evaluation">7. Measuring quality</a></li>
+          <li><a href="#gotchas">8. What breaks in production</a></li>
+          <li><a href="#decision">9. Decision guide</a></li>
+          <li><a href="#future">10. Where this is heading</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="production-rag-indexing-observability.html">RAG in Production: Indexing and Observability</a></li>
+          <li><a href="temporal-durable-execution-workflows.html">Temporal: Durable Execution for Workflows</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

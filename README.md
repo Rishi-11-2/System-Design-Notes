@@ -40,6 +40,9 @@ Designed strictly following the **Array UI (`ape-design`) Editorial Systems Desi
 | [**Implementing Redis from Scratch in Java — NIO Event Loop & Parser**](posts/redis-java-implementation.html) | In-Memory & Redis | `Redis_Implementation/` (Source Code) |
 | [**System Design Foundations — Core Principles & DB Scaling**](posts/system-design-foundations-and-scaling.html) | Foundations & Scaling | `Docs/System_Design_Notes.pdf` |
 | [**Large-Scale System Design Case Studies (7 Systems)**](posts/system-design-case-studies.html) | Case Studies | `Docs/System_Design_Notes.pdf` |
+| [**Embedding Models: The Retrieval Layer That Makes or Breaks an AI App**](posts/embedding-models-rag-retrieval.html) | AI Systems | Web notes |
+| [**Temporal: Durable Execution for Long-Running Workflows**](posts/temporal-durable-execution-workflows.html) | Distributed Workflows | Web notes |
+| [**RAG in Production: Keeping the Index Correct and Retrieval Observable**](posts/production-rag-indexing-observability.html) | AI Systems | Web notes |
 
 ---
 

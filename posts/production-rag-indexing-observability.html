@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RAG in Production: Keeping the Index Correct and Retrieval Observable — System Design Notes</title>
+  <meta name="description" content="Production RAG beyond the demo: indexing and query pipelines, HNSW search, chunking strategies, a document registry for updates and deletes, content-hash change detection, alias-based zero-downtime re-indexing, embedding model migrations, and OpenTelemetry tracing with chunk-level attribution and LLM-as-judge quality scores.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>RAG in Production</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">AI Systems · Retrieval</span>
+      <h1 class="article-header-title">RAG in Production: Keeping the Index Correct and Retrieval Observable</h1>
+      <p class="article-subtitle">What comes after the demo: chunking, a document registry for updates and deletes, zero-downtime re-indexing, embedding model upgrades, and tracing that shows why each chunk was retrieved.</p>
+      <div class="article-header-meta">
+        <span>AI Systems</span>
+        <span>•</span>
+        <span>14 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>A RAG demo is easy: embed a few PDFs, store the vectors, wire up a prompt. Production is hard in quiet ways. Documents change, so the index must track which vectors belong to which version of which document. Updates must never leave the index half old and half new. And when an answer is wrong, you need traces that show exactly which chunks were retrieved and why, otherwise every bad answer looks like an LLM problem.</p>
+        </div>
+
+        <h2 id="demo-vs-production">1. After the demo</h2>
+        <p>Most teams build RAG from a tutorial: embed a handful of PDFs, store the vectors in a local vector database, and chain the steps together with a framework. The demo works and the answers look reasonable. Then it goes to production and fails in quiet, hard-to-diagnose ways: stale answers, answers from deleted documents, answers that change after a re-index for no visible reason.</p>
+        <p>This article covers what comes after the demo: how RAG works underneath, how to keep the index fresh and correct over time, and how to build the observability that answers "why did the system retrieve <em>that</em>?" None of it is exotic, and all of it is commonly underbuilt.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>RAG (retrieval-augmented generation):</strong> find relevant passages first, then give them to the LLM as part of the prompt.</li>
+            <li><strong>Embedding:</strong> a vector of numbers that represents a text's meaning; similar texts get nearby vectors.</li>
+            <li><strong>Chunk:</strong> one piece of a document. Each chunk is embedded and stored separately.</li>
+            <li><strong>Vector database:</strong> a store built to find the vectors nearest to a query vector quickly.</li>
+            <li><strong>Upsert:</strong> insert a record, or overwrite it if one with the same ID already exists.</li>
+            <li><strong>Span and trace:</strong> in tracing systems such as OpenTelemetry, a span records one timed step; a trace is the tree of spans for a single request.</li>
+          </ul>
+        </div>
+
+        <h2 id="basics">2. How RAG works</h2>
+        <p>Instead of asking the LLM to answer from memory, RAG retrieves relevant documents at question time and puts them into the prompt. The model's job shifts from "know everything" to "reason over what you are given". That is why RAG has become the standard way to ground an LLM in specific, current or private knowledge.</p>
+        <p>A RAG system has two pipelines that run at different times:</p>
+        <ul>
+          <li>The <strong>indexing pipeline</strong> runs ahead of time or in the background. It takes raw documents, splits them into chunks, embeds each chunk, and stores the vectors in a vector database together with the original text and metadata.</li>
+          <li>The <strong>query pipeline</strong> runs for every user request. It embeds the question with the <em>same</em> model used for indexing, finds the nearest chunks, assembles them into the prompt, and sends the prompt to the LLM.</li>
+        </ul>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  subgraph IDX["Indexing pipeline (background)"]
+    D["Documents"] --> CH["Chunk"]
+    CH --> EM["Embed"]
+    EM --> VS[("Vector database:<br/>vectors + text + metadata")]
+  end
+  subgraph QRY["Query pipeline (every request)"]
+    Q["Question"] --> QE["Embed with the<br/>same model"]
+    QE --> S["Find nearest chunks"]
+    S --> P["Build prompt<br/>from chunks"]
+    P --> L["LLM answer"]
+  end
+  VS -.-> S
+          </div>
+          <div class="diagram-caption">The two pipelines meet only at the vector database. Both must use the same embedding model.</div>
+        </div>
+
+        <p>Retrieval compares vectors with cosine similarity, which measures the angle between the question's vector $q$ and a chunk's vector $d$:</p>
+        $$\text{similarity}(q, d) = \frac{q \cdot d}{\lVert q \rVert \, \lVert d \rVert}$$
+        <p>Comparing the question against every stored vector would be too slow at scale, so vector databases use <strong>approximate nearest neighbour (ANN)</strong> search. The most common algorithm is <strong>HNSW (Hierarchical Navigable Small World)</strong>. At indexing time it builds a layered graph linking each vector to its near neighbours. A search starts in a sparse top layer, takes big jumps towards the query, and refines in denser layers below, so lookups take roughly logarithmic time. The cost is that it occasionally misses a true nearest neighbour, and you can tune how often.</p>
+
+        <h2 id="chunking">3. Chunking</h2>
+        <p>Chunking is where many RAG systems quietly fail. Chunks must be small enough that what is retrieved is specific, and large enough to hold complete thoughts.</p>
+        <p>The naive approach is <strong>fixed-size chunking</strong>, for example 512 tokens with a 128-token overlap. It is simple and fast, and often wrong: it cuts sentences in half, separates FAQ questions from their answers, and splits code in the middle of functions. Approaches that work better:</p>
+        <ul>
+          <li><strong>Recursive splitting:</strong> split on paragraphs first, then sentences, and fall back to characters only when a piece is still too long. This keeps natural structure intact.</li>
+          <li><strong>Semantic chunking:</strong> embed consecutive sentences and start a new chunk where the similarity between neighbours drops, meaning the topic has changed.</li>
+          <li><strong>Structure-aware splitting:</strong> split code at function or class boundaries using a parser, and legal text at clause boundaries. Attach the parent section heading to every child chunk so each chunk carries its context.</li>
+        </ul>
+        <p>Store metadata with every chunk: source document ID, section heading, page number, creation time and a content hash. You will need all of it for filtering and for keeping the index current.</p>
+
+        <h2 id="model-lock">4. The embedding model is a long-term commitment</h2>
+        <p>Every vector in the index came from one embedding model. Vectors from a different model live in a different space, so they cannot be compared. If you change models, the whole corpus must be re-embedded. Section 7 covers how to do that safely, and the companion article on <a href="embedding-models-rag-retrieval.html">choosing an embedding model</a> covers the choice itself.</p>
+        <p>Common production choices as of 2026 include OpenAI's <code>text-embedding-3-large</code> (3,072 dimensions, strong general recall, API only), Cohere's embed models (strong multilingual support), BAAI's open-source BGE models (can run locally), and instruction-tuned models such as <code>e5-mistral-7b-instruct</code>, which handle short questions against long documents well.</p>
+
+        <h2 id="indexing">5. Keeping the index correct</h2>
+        <p>This is where most tutorials stop and most production problems start. Your knowledge base is not static: documents are edited, corrected, superseded, retracted and deleted. If the indexing pipeline cannot handle all of these, the system will serve stale, contradictory or deleted information with full confidence.</p>
+
+        <h3 id="chunk-identity">Know which vectors belong to which document</h3>
+        <p>A document split into 15 chunks becomes 15 separate vectors, each with its own ID. You cannot update it the way you update a database row. When the document changes, you must:</p>
+        <ol>
+          <li>find the 15 chunk IDs that belong to the old version;</li>
+          <li>re-chunk the new text, which may now produce 17 chunks;</li>
+          <li>embed and insert the 17 new chunks;</li>
+          <li>delete the 15 old vectors.</li>
+        </ol>
+        <p>Most vector databases do not track this document-to-chunks mapping for you. The standard fix is a <strong>document registry</strong>: a small relational table (Postgres is fine) mapping each document to the chunk vectors currently in the index.</p>
+<pre><code class="language-sql">CREATE TABLE doc_chunk_registry (
+    doc_id          TEXT        NOT NULL,
+    chunk_vector_id TEXT        NOT NULL,
+    content_hash    TEXT        NOT NULL,   -- hash of the whole document's text
+    version         INTEGER     NOT NULL DEFAULT 1,
+    indexed_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    status          TEXT        NOT NULL DEFAULT 'active',  -- active | superseded | deleted
+    PRIMARY KEY (doc_id, chunk_vector_id)
+);</code></pre>
+        <p>When an updated document arrives:</p>
+<pre><code class="language-python">import hashlib
+
+def reindex_document(doc_id: str, new_text: str, vector_store, registry_db) -&gt; None:
+    content_hash = hashlib.sha256(new_text.encode()).hexdigest()
+    old = registry_db.query(
+        "SELECT chunk_vector_id, version FROM doc_chunk_registry "
+        "WHERE doc_id = %s AND status = 'active'",
+        (doc_id,),
+    )
+    next_version = max((row["version"] for row in old), default=0) + 1
+
+    # 1. Build and insert the new chunks first, so the document never disappears
+    chunks = splitter.split_text(new_text)
+    new_ids = vector_store.upsert(
+        vectors=embed(chunks),
+        metadata=[{"doc_id": doc_id, "version": next_version, "text": c} for c in chunks],
+    )
+
+    # 2. Record the new chunks and retire the old ones in one database transaction
+    with registry_db.transaction():
+        for chunk_id in new_ids:
+            registry_db.execute(
+                "INSERT INTO doc_chunk_registry (doc_id, chunk_vector_id, content_hash, version) "
+                "VALUES (%s, %s, %s, %s)",
+                (doc_id, chunk_id, content_hash, next_version),
+            )
+        registry_db.execute(
+            "UPDATE doc_chunk_registry SET status = 'superseded' "
+            "WHERE doc_id = %s AND version &lt; %s AND status = 'active'",
+            (doc_id, next_version),
+        )
+
+    # 3. Only now delete the old vectors
+    vector_store.delete(ids=[row["chunk_vector_id"] for row in old])</code></pre>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: why insert before delete</div>
+          <p>If you delete the old vectors first and the job crashes before the new ones are written, the document vanishes from search entirely. Inserting first means a crash leaves, at worst, both versions present for a short time. To hide that overlap, filter queries by the registry's active version, or by a version field in the chunk metadata. The registry also lets a cleanup job find and remove orphaned vectors left behind by crashed runs.</p>
+        </div>
+
+        <h3 id="avoid-reembedding">Only re-embed what changed</h3>
+        <p>Re-embedding is expensive. A corpus of 100,000 documents averaging 10 chunks each means a million chunk embeddings for a full rebuild. You want to re-embed only what actually changed.</p>
+        <p><strong>Content hashing</strong> is the first gate. Hash each incoming document's text; if it matches the hash in the registry, skip it. Many "updates" are metadata-only changes, such as a new title or timestamp, that leave the text untouched and need no re-embedding.</p>
+<pre><code class="language-python">def should_reindex(doc_id: str, new_text: str, registry_db) -&gt; bool:
+    row = registry_db.query_one(
+        "SELECT content_hash FROM doc_chunk_registry "
+        "WHERE doc_id = %s AND status = 'active' LIMIT 1",
+        (doc_id,),
+    )
+    if row is None:
+        return True                                   # a new document
+    new_hash = hashlib.sha256(new_text.encode()).hexdigest()
+    return new_hash != row["content_hash"]</code></pre>
+        <p>For large documents you can go further and hash each <em>chunk</em>, re-embedding only the chunks whose text changed. This takes more work to build, but pays off for long, mostly stable documents such as regulatory filings or technical manuals where only a few sections change per update.</p>
+
+        <h2 id="versioning">6. Updating the index without downtime</h2>
+        <p>The most underrated failure is the <strong>partial update</strong>. You start re-indexing 10,000 documents, the job crashes at document 6,000, and now some documents are at version N and some at N+1. Retrieval cannot see the seam, so answers silently mix old and new content.</p>
+
+        <h3 id="aliases">Build aside, then swap an alias</h3>
+        <p>The safe pattern, borrowed from Elasticsearch operations, is <strong>alias-based deployment</strong>:</p>
+<pre><code class="language-text">rag_index_2026_05_14   ← new index, built overnight and fully validated
+rag_index_current      ← alias; queries always go through this name</code></pre>
+        <p>Build the new index completely, check it against a benchmark set of queries, then switch the alias to point at it in one atomic step. Keep the old index for a while so you can switch back. No query ever sees a half-built index.</p>
+
+        <h3 id="incremental">Incremental updates with a "valid from" time</h3>
+        <p>Some systems cannot wait for a full rebuild: the index is too large, or new documents must be searchable within seconds. They upsert changes into the live index instead. To control when new content becomes visible, store a <code>valid_from</code> timestamp on each chunk and filter queries to chunks that are already valid. This is similar in spirit to how Postgres's MVCC (multi-version concurrency control) decides which row versions a reader can see. It lets you stage content before it goes live.</p>
+<pre><code class="language-python">import time
+
+# Stage new chunks that become visible in 5 minutes
+vector_store.upsert(
+    vectors=new_embeddings,
+    metadata=[
+        {"doc_id": doc_id, "valid_from": int(time.time()) + 300, "status": "active"}
+        for _ in new_embeddings
+    ],
+)
+
+# At query time, only return chunks that are already live
+results = vector_store.query(
+    query_vector=query_embedding,
+    filter={"valid_from": {"$lte": int(time.time())}, "status": "active"},
+)</code></pre>
+        <p>Store timestamps as numbers (Unix seconds) rather than date strings: numeric range filters are supported more widely across vector databases.</p>
+
+        <h2 id="model-upgrades">7. Upgrading the embedding model</h2>
+        <p>When a better embedding model appears, every stored vector is in the wrong space for the new model's query vectors. You cannot search with model B over vectors from model A, so an upgrade means re-embedding the full corpus. A safe migration:</p>
+        <ol>
+          <li>Build a <strong>shadow index</strong> with the new model alongside the old one.</li>
+          <li>Send a small share of queries to the shadow index and compare the results.</li>
+          <li>Shift traffic gradually using the alias pattern above.</li>
+          <li>Keep the old index running until you trust the new one.</li>
+        </ol>
+        <p>Because this is so costly, choose the embedding model with care up front; treat it like a database schema. One cheap safeguard: store the embedding model's name and version in every chunk's metadata, and check at query time that it matches the model that embedded the query. That catches the silent failure where an index and its queries drift onto different models.</p>
+
+        <h2 id="observability">8. Observability: tracing what was retrieved</h2>
+        <p>Many failures that look like LLM problems are really retrieval problems. The answer is confidently wrong not because the model made something up, but because it reasoned faithfully over the wrong context. Without end-to-end tracing you cannot tell the two apart.</p>
+        <p>Standard tracing (OpenTelemetry traces, metrics and logs) applies, but RAG has steps that generic spans do not describe, so instrument them explicitly.</p>
+
+        <h3 id="spans">The span tree</h3>
+        <p>Every RAG request should produce one trace with these child spans under a single root:</p>
+<pre><code class="language-text">rag_request (root)
+  ├── embedding.query          latency, model, input tokens
+  ├── retrieval.vector_search  latency, top_k, filters, results returned
+  │     └── event: chunk_retrieved   (one per chunk: id, doc_id, section, score)
+  ├── retrieval.rerank         latency, candidates in, candidates out, model
+  ├── prompt.assembly          latency, total tokens, chunks used
+  └── llm.generate             latency, model, input/output tokens, stop reason</code></pre>
+        <p>The <code>chunk_retrieved</code> events are what make a bad answer debuggable. Record one per retrieved chunk:</p>
+<pre><code class="language-python">from opentelemetry import trace
+
+tracer = trace.get_tracer("rag")
+
+with tracer.start_as_current_span("retrieval.vector_search") as span:
+    hits = vector_store.query(query_vector=q_vec, top_k=20)
+    span.set_attribute("retrieval.top_k", 20)
+    span.set_attribute("retrieval.num_results", len(hits))
+    for rank, hit in enumerate(hits, start=1):
+        span.add_event("chunk_retrieved", {
+            "rank": rank,
+            "chunk_id": hit.id,
+            "doc_id": hit.metadata["doc_id"],
+            "section": hit.metadata.get("section", ""),
+            "score": float(hit.score),
+        })</code></pre>
+        <p>When a support ticket reports a wrong answer, open the trace, expand the retrieval span, and see which chunks scored highest and where they came from. "The system retrieved three chunks from the deprecated v1 policy document" is a finding you can act on. "The system gave a bad answer" is not.</p>
+
+        <h3 id="why">Logging <em>why</em> a chunk was chosen</h3>
+        <p>A similarity score alone does not say why a chunk was considered relevant. A chunk scoring 0.82 may be exactly right, or it may be unrelated text that happens to land near the query in vector space.</p>
+        <p>One option is a lightweight <strong>rationale step</strong>: after reranking, send the question and the top five chunks to an LLM and ask it to explain briefly how each chunk relates to the question. Log the explanations as a structured field on the trace. This is too expensive for every request, but very valuable on a sample, for example 1% of traffic plus every response a user flags.</p>
+
+        <h3 id="quality">Connecting retrieval quality to answer quality</h3>
+        <p>The most valuable investment is closing the loop between what was retrieved and how good the answer was. That needs a quality signal. A common approach is <strong>LLM-as-judge</strong>: after the answer is generated, send the question, the retrieved context and the answer to a smaller, cheaper model with a scoring rubric. Ask it to score <em>faithfulness</em> (did the answer stay within what the context says?) and <em>relevance</em> (did it address the question?). Store the scores with the trace ID.</p>
+        <p>Now you can ask questions such as "show every request from the last 7 days with faithfulness below 0.7". Drilling into those traces usually reveals one of three patterns:</p>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>What the trace shows</th><th>Likely cause</th></tr></thead>
+            <tbody>
+              <tr><td>Chunks from the wrong document</td><td>Index corruption, stale data, or a model mismatch between index and queries</td></tr>
+              <tr><td>Right document, wrong section</td><td>Chunk boundaries in the wrong places</td></tr>
+              <tr><td>Correct chunks, but the answer ignores them</td><td>A generation problem, not a retrieval problem</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Only chunk-level traces let you tell these apart. Without them, every bad answer looks the same from outside.</p>
+
+        <h3 id="index-version">Record the index version on every trace</h3>
+        <p>One failure deserves special mention: the index was updated, retrieval behaviour changed, and answer quality dropped. If traces do not record which index version served them, you cannot connect the drop to the update. Add the index version, or the alias target and its build time, to every retrieval span:</p>
+<pre><code class="language-python">span.set_attribute("retrieval.index_version", current_index_name)
+span.set_attribute("retrieval.index_updated_at", index_metadata["updated_at"])</code></pre>
+        <p>Then, when low-quality answers spike, filter to traces served by the new index and compare them with the old one. It sounds obvious, but few teams do it until they have spent a painful post-incident review working out why quality fell on a Tuesday afternoon.</p>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>RAG pairs offline indexing (chunk, embed, store) with online retrieval (embed the question, search, add context to the prompt). A working demo is easy; production needs three things. First, an indexing pipeline with a document registry, hash-based change detection, insert-before-delete updates and alias-based, zero-downtime rebuilds. Second, a retrieval layer that combines vector and keyword (BM25) search and reranks with a cross-encoder. Third, observability that records which chunks each request used, tracks retrieval quality over time and ties quality changes to index versions. Without all three, a system that works in staging will quietly serve stale, wrong or deleted information in production.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#demo-vs-production">1. After the demo</a></li>
+          <li><a href="#basics">2. How RAG works</a></li>
+          <li><a href="#chunking">3. Chunking</a></li>
+          <li><a href="#model-lock">4. Model lock-in</a></li>
+          <li><a href="#indexing">5. Keeping the index correct</a></li>
+          <li class="toc-sub"><a href="#chunk-identity">Document registry</a></li>
+          <li class="toc-sub"><a href="#avoid-reembedding">Only re-embed changes</a></li>
+          <li><a href="#versioning">6. Updates without downtime</a></li>
+          <li><a href="#model-upgrades">7. Upgrading the model</a></li>
+          <li><a href="#observability">8. Observability</a></li>
+          <li class="toc-sub"><a href="#spans">Span tree</a></li>
+          <li class="toc-sub"><a href="#quality">Answer quality</a></li>
+          <li class="toc-sub"><a href="#index-version">Index version</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="embedding-models-rag-retrieval.html">Embedding Models for AI Apps</a></li>
+          <li><a href="temporal-durable-execution-workflows.html">Temporal: Durable Execution for Workflows</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>

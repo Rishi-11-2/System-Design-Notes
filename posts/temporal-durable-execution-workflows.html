@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Temporal: Durable Execution for Long-Running Workflows — System Design Notes</title>
+  <meta name="description" content="A primer on Temporal durable execution: workflows, activities and workers, event history and replay, the determinism rule and safe versioning with patched(), retry policies and the four activity timeouts, heartbeats, signals, durable timers, child workflows, history limits and Continue-As-New, and when Temporal fits.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Fira+Code:wght@400..600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../theme.css?v=3.3">
+  <link rel="stylesheet" href="../blog-theme.css?v=3.3">
+  <link rel="stylesheet" href="../assets/css/style.css?v=3.5">
+  <link rel="stylesheet" href="../assets/css/reading.css?v=6">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('theme');
+      if (saved) document.documentElement.dataset.theme = saved;
+    })();
+  </script>
+  <!-- KaTeX for Math Rendering -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" onload="initKaTeX()"></script>
+  <script>
+    function initKaTeX() {
+      if (typeof renderMathInElement !== 'undefined') {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'annotation', 'annotation-xml'],
+          ignoredClasses: ['katex', 'mermaid'],
+          output: 'html',
+          throwOnError: false
+        });
+      }
+    }
+    document.addEventListener('DOMContentLoaded', initKaTeX);
+  </script>
+  <!-- Highlight.js for Code Highlighting -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.8.0/styles/monokai.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.8.0/build/highlight.min.js"></script>
+  <!-- Mermaid for Architecture Diagrams -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <div id="reading-progress"></div>
+  <div id="progress" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="brand-link">
+        <div class="brand-icon">⚡</div>
+        <span>System Design Notes</span>
+      </a>
+      <div class="nav-actions">
+        <div class="aui-ping-status" data-tooltip="System operational">
+          <span class="aui-ping-dot"></span>
+          <span class="aui-ping-label">Operational</span>
+        </div>
+        <ul class="nav-links">
+          <li><a href="../index.html">← All Notes</a></li>
+        </ul>
+        <div class="swatches" role="group" aria-label="Colour theme">
+          <button class="swatch" data-set-theme="light" style="--s1:#f2f3ef;--s2:#3d56a0" aria-label="Light"></button>
+          <button class="swatch" data-set-theme="dark" style="--s1:#14181c;--s2:#a3b8f2" aria-label="Dark"></button>
+          <button class="swatch" data-set-theme="sepia" style="--s1:#e8e0ce;--s2:#7b4a2a" aria-label="Sepia"></button>
+        </div>
+        <button id="theme-toggle" class="btn-icon" data-tooltip="Toggle light/dark theme" aria-label="Toggle Theme">
+          <span class="theme-icon">☀️</span>
+        </button>
+        <a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank" class="btn-icon" data-tooltip="View GitHub Repository" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article-page">
+    <div class="article-breadcrumbs">
+      <a href="../index.html">Home</a>
+      <span>/</span>
+      <a href="../index.html?topic=system-design">AI Systems</a>
+      <span>/</span>
+      <span>Temporal Durable Execution</span>
+    </div>
+
+    <header class="article-header">
+      <span class="article-header-badge">Distributed Systems · Workflows</span>
+      <h1 class="article-header-title">Temporal: Durable Execution for Long-Running Workflows</h1>
+      <p class="article-subtitle">How Temporal keeps multi-step processes running through crashes and deploys: workflows, activities, event-history replay, the determinism rule, retries, signals, timers and Continue-As-New.</p>
+      <div class="article-header-meta">
+        <span>Distributed Workflows</span>
+        <span>•</span>
+        <span>13 min read</span>
+        <span>•</span>
+        <span>Dec 11, 2026</span>
+      </div>
+    </header>
+
+    <div class="article-container">
+      <article class="article-content prose">
+        <div class="callout callout-note">
+          <div class="callout-title">Key takeaway</div>
+          <p>Temporal is an open-source <strong>durable execution</strong> platform. You write a multi-step process as ordinary code, and Temporal makes sure it runs to completion even when processes crash, networks split or machines are replaced mid-deploy. It records every step in an event history and, after a failure, rebuilds the program's state by replaying that history. The price is one strict rule: workflow code must be deterministic, and anything that touches the outside world goes into separate functions called activities.</p>
+        </div>
+
+        <h2 id="problem">1. The problem: glue code that breaks at 2 a.m.</h2>
+        <p>Take an ordinary business process: charge a payment, provision a resource, send a confirmation email, update a billing record. The naive version calls these one after another. The first call succeeds, the third times out. Now what?</p>
+        <p>You can retry from the start and risk charging the customer twice. Or you can record which steps succeeded and build a way to resume. That resume logic needs its own storage, its own retries and its own failure handling. Soon it is a state machine. Then it must handle many runs at once, a timeout on every step, pauses for human approval, cancellation mid-flight, and a way to see which step each run has reached.</p>
+        <p>The usual building blocks, such as status columns in a database, cron jobs, polling loops, dead-letter queues and hand-written sagas, are all attempts to approximate one thing: <strong>code that survives failure</strong>. Temporal provides that directly. You write code that reads top to bottom, and the platform handles recovery underneath.</p>
+        <p>The same need shows up in long-running AI agents, whose tool calls must be retried safely and whose state must survive restarts.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: terms used in this article</div>
+          <ul>
+            <li><strong>Deterministic:</strong> given the same inputs, the code always makes the same decisions in the same order.</li>
+            <li><strong>Saga:</strong> a pattern for multi-step transactions across services. Each step has a matching "undo" (compensating) step that runs if a later step fails.</li>
+            <li><strong>Idempotent:</strong> safe to run more than once. Running it twice has the same effect as running it once.</li>
+            <li><strong>Temporal Service (server):</strong> the cluster that stores workflow histories, timers and task queues. Your own code runs in separate worker processes.</li>
+          </ul>
+        </div>
+
+        <h2 id="building-blocks">2. The building blocks: workflows, activities, workers</h2>
+        <ul>
+          <li><strong>Workflow:</strong> a function holding the business logic, that is, what should happen and in what order. You write it in an ordinary language; SDKs exist for Go, Java, Python, TypeScript, .NET and PHP, among others. A workflow must be deterministic; section 4 explains why.</li>
+          <li><strong>Activity:</strong> a function that does real work in the outside world, such as calling an API, writing to a database, sending an email or running a model. Activities may fail, return different results each time, or run for a long time. Temporal retries them automatically.</li>
+          <li><strong>Worker:</strong> a process you deploy that asks Temporal for work on a named <strong>task queue</strong> and runs your workflow and activity code. Workers hold no durable state, so they can crash and be replaced freely.</li>
+        </ul>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+flowchart TB
+  C["Your app starts a workflow"] --> S["Temporal Service:<br/>event histories, timers,<br/>task queues"]
+  S <--> DB[("Database:<br/>Cassandra, PostgreSQL<br/>or MySQL")]
+  S -- "task queue" --> W1["Worker 1"]
+  S -- "task queue" --> W2["Worker 2"]
+  W1 --> A["Activities call<br/>external systems"]
+  W2 --> A
+          </div>
+          <div class="diagram-caption">Workers pull tasks from the Temporal Service and report results back. The service persists every event, so any worker can carry on where another stopped.</div>
+        </div>
+
+        <p>A minimal example in Python:</p>
+<pre><code class="language-python">from datetime import timedelta
+from temporalio import activity, workflow
+
+@activity.defn
+async def charge_payment(order_id: str) -&gt; str:
+    # Calls an external payments API; this may fail or be slow
+    return await payments_client.charge(order_id)
+
+@workflow.defn
+class OrderFulfillmentWorkflow:
+    @workflow.run
+    async def run(self, order_id: str) -&gt; None:
+        # Each activity is retried automatically if it fails
+        await workflow.execute_activity(
+            charge_payment, order_id,
+            start_to_close_timeout=timedelta(seconds=30),
+        )
+        await workflow.execute_activity(
+            provision_resource, order_id,
+            start_to_close_timeout=timedelta(minutes=5),
+        )
+        await workflow.execute_activity(
+            send_confirmation, order_id,
+            start_to_close_timeout=timedelta(seconds=10),
+        )</code></pre>
+        <p>This reads like ordinary async code. The difference: if the worker crashes after <code>charge_payment</code> finishes but before <code>provision_resource</code> starts, another worker picks up the workflow and continues from exactly that point. The payment is not charged again, and the workflow does not restart from scratch. You write no extra code for this.</p>
+
+        <h2 id="durability">3. How durability works: event history and replay</h2>
+        <p>Every significant moment in a workflow's life is appended to its <strong>event history</strong>: an activity was scheduled, an activity completed with a result, a timer fired, a signal arrived. The history is stored in Temporal's database (Cassandra, PostgreSQL or MySQL) and is never edited. It is the single source of truth for the workflow's state.</p>
+        <p>When a worker picks up a workflow, for example after a crash or a deployment, it does not load a memory snapshot. It <strong>replays</strong> the history: it runs the workflow function again from the top. During replay, calls to <code>execute_activity</code> do not call the activity again. If the history already holds that activity's result, Temporal hands back the recorded result instantly. The function fast-forwards to the end of the history and then continues live.</p>
+
+        <div class="diagram-container">
+          <div class="mermaid">
+sequenceDiagram
+  participant W as New worker
+  participant T as Temporal Service
+  W->>T: Fetch history for order-42
+  T-->>W: charge_payment completed: "pay_123"
+  Note over W: Re-run workflow code from the top
+  W->>W: execute_activity(charge_payment)<br/>returns "pay_123" from history,<br/>no real call
+  W->>T: History ends here: schedule provision_resource
+  Note over W,T: Execution continues live from this point
+          </div>
+          <div class="diagram-caption">Replay after a crash. Completed steps return their recorded results; only new steps actually run.</div>
+        </div>
+
+        <h2 id="determinism">4. The determinism rule</h2>
+        <p>Replay only works if the workflow code makes the same decisions every time it runs over the same history. If a replay takes a different path, the commands it issues will not match the recorded events, and Temporal stops the workflow with a <strong>non-determinism error</strong>.</p>
+        <p>So workflow code must not:</p>
+        <ul>
+          <li>read the clock directly (<code>datetime.now()</code>); use <code>workflow.now()</code>, which returns the time recorded in history;</li>
+          <li>generate random numbers or UUIDs directly; use <code>workflow.random()</code> and <code>workflow.uuid4()</code>;</li>
+          <li>make network calls or database queries; put those in activities;</li>
+          <li>start its own threads or goroutines outside Temporal's control;</li>
+          <li>read global mutable state or environment variables that might differ between runs.</li>
+        </ul>
+        <p>The rule is simpler than the list suggests. <strong>Anything that touches the outside world is an activity. Anything that only decides what to do next is the workflow.</strong></p>
+
+        <h3 id="versioning">Changing workflow code safely</h3>
+        <p>The most common production problem for new Temporal users is breaking determinism with a deploy. Suppose workflows are running and you rename an activity call, swap two steps, or insert a new step in the middle. In-flight workflows will replay the new code against their old history, the commands will not match, and they will fail.</p>
+        <p>Temporal's versioning API handles this. In Python it is called <code>workflow.patched()</code>:</p>
+<pre><code class="language-python">@workflow.run
+async def run(self, order: Order) -&gt; None:
+    if workflow.patched("add-fraud-check"):
+        # Only workflows that reach this point on the new code take this branch
+        await workflow.execute_activity(
+            fraud_check, order,
+            start_to_close_timeout=timedelta(seconds=10),
+        )
+    # Old and new workflows both continue here
+    await workflow.execute_activity(
+        charge_payment, order,
+        start_to_close_timeout=timedelta(seconds=30),
+    )</code></pre>
+        <p>The first time new code passes a patch, Temporal writes a marker into the history. On replay, workflows that started on the old code find no marker and skip the new branch, while new workflows take it. Once every pre-patch workflow has finished, replace the check with <code>workflow.deprecate_patch("add-fraud-check")</code>, and later remove it altogether. The Go and Java SDKs offer the same idea as <code>GetVersion</code>. It is tedious, but it is the right mental model: <strong>changing workflow code is like a database migration</strong>, not like editing an ordinary function.</p>
+        <p>Large users treat this as a platform concern. Stripe, which runs critical payment workflows on Temporal, has described an internal platform team and SDK wrappers that make versioning discipline consistent across teams.</p>
+
+        <h2 id="retries">5. Retries, timeouts and heartbeats</h2>
+        <p>Reliability lives in activities. Each activity call carries a retry policy and timeouts, and Temporal enforces them.</p>
+<pre><code class="language-python">from temporalio.common import RetryPolicy
+
+await workflow.execute_activity(
+    send_email, user_id,
+    start_to_close_timeout=timedelta(seconds=30),
+    retry_policy=RetryPolicy(
+        initial_interval=timedelta(seconds=1),   # first retry after 1 s
+        backoff_coefficient=2.0,                  # then 2 s, 4 s, 8 s ...
+        maximum_interval=timedelta(minutes=5),    # never wait more than 5 min
+        maximum_attempts=10,
+        non_retryable_error_types=["InvalidEmailError"],  # retrying won't help
+    ),
+)</code></pre>
+
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>Timeout</th><th>What it limits</th></tr></thead>
+            <tbody>
+              <tr><td><code>schedule_to_close_timeout</code></td><td>Total time from scheduling to completion, across all retries.</td></tr>
+              <tr><td><code>start_to_close_timeout</code></td><td>Time allowed for a single attempt.</td></tr>
+              <tr><td><code>schedule_to_start_timeout</code></td><td>Time the task may wait in the queue before a worker picks it up.</td></tr>
+              <tr><td><code>heartbeat_timeout</code></td><td>For long activities: if no heartbeat arrives within this window, the attempt is treated as lost and retried.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>Heartbeats</strong> are for activities that run for minutes or hours. The activity regularly calls <code>activity.heartbeat()</code> to say it is alive, optionally passing its progress. If the worker dies, the heartbeats stop, Temporal retries the activity on another worker, and the new attempt can read the last recorded progress and resume from that checkpoint instead of from zero:</p>
+<pre><code class="language-python">@activity.defn
+async def process_large_file(file_id: str, file_size: int, chunk_size: int) -&gt; None:
+    details = activity.info().heartbeat_details
+    start = details[0] if details else 0          # resume point from the last attempt
+
+    for offset in range(start, file_size, chunk_size):
+        await process_chunk(file_id, offset)
+        activity.heartbeat(offset + chunk_size)   # record progress</code></pre>
+        <p>This suits any chunked job: video encoding, large uploads, batch data migration, model training steps. Note that a chunk may be processed twice if the worker dies just after finishing it and before the heartbeat is recorded, so each chunk's processing should be idempotent.</p>
+
+        <h2 id="signals">6. Signals: talking to a running workflow</h2>
+        <p>A <strong>signal</strong> is an asynchronous message sent to a running workflow from outside. The workflow can change course when it receives one. This is how you build approval gates, human-in-the-loop steps and event-driven state changes without polling.</p>
+<pre><code class="language-python">from typing import Optional
+
+@workflow.defn
+class LoanApprovalWorkflow:
+    def __init__(self) -&gt; None:
+        self._approved: Optional[bool] = None
+
+    @workflow.signal
+    def approve(self, approved: bool) -&gt; None:
+        self._approved = approved
+
+    @workflow.run
+    async def run(self, loan_id: str) -&gt; str:
+        await workflow.execute_activity(
+            run_credit_check, loan_id,
+            start_to_close_timeout=timedelta(minutes=2),
+        )
+        # Wait, for days if necessary, until a human decides
+        await workflow.wait_condition(lambda: self._approved is not None)
+
+        if self._approved:
+            await workflow.execute_activity(
+                disburse_funds, loan_id,
+                start_to_close_timeout=timedelta(minutes=5),
+            )
+            return "approved"
+        return "rejected"</code></pre>
+        <p><code>wait_condition</code> suspends the workflow durably. Nothing polls while it waits. If the worker crashes, another worker replays the history and waits again. A workflow can sit like this for weeks.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: queries and updates</div>
+          <p>Signals are one-way. Temporal has two other message types. A <strong>query</strong> reads a running workflow's state without changing it, for example "which step is order 42 on?". An <strong>update</strong> changes state and returns a result to the caller, for example "add this item and tell me the new total".</p>
+        </div>
+
+        <h2 id="timers">7. Durable timers</h2>
+        <p>A workflow can sleep for any length of time:</p>
+<pre><code class="language-python">import asyncio
+
+@workflow.run
+async def run(self, customer_id: str) -&gt; None:
+    for month in range(12):
+        await workflow.execute_activity(
+            send_monthly_report, customer_id,
+            start_to_close_timeout=timedelta(minutes=1),
+        )
+        # Inside a workflow, asyncio.sleep becomes a durable Temporal timer
+        await asyncio.sleep(timedelta(days=30).total_seconds())</code></pre>
+        <p>This is not a thread sleeping. The workflow is suspended and uses no resources while it waits. The timer lives in Temporal's database, not in any process's memory, so if the Temporal Service restarts the next day, the timer still fires on schedule 29 days later. Any process shaped like "do something, wait, do something else" fits naturally, often replacing a cron job that has to rediscover its state on every run.</p>
+
+        <h2 id="child-workflows">8. Child workflows and fan-out</h2>
+        <p>A workflow can start <strong>child workflows</strong>. They break big processes into parts and let work run in parallel:</p>
+<pre><code class="language-python">import asyncio
+
+handles = [
+    workflow.execute_child_workflow(
+        ProcessOrderWorkflow.run, order_id,
+        id=f"order-{order_id}",          # stable ID derived from the order
+    )
+    for order_id in order_ids
+]
+await asyncio.gather(*handles)           # wait for all children to finish</code></pre>
+        <p>Each child has its own event history, retries and lifecycle. If one child fails, only that child fails, and the parent receives an ordinary error it can handle. This suits batch processing, per-tenant isolation and parallel pipeline steps.</p>
+        <p>Give children stable IDs based on what they process (an order ID, a user ID, a job ID). Temporal allows only one running workflow per ID, so starting a duplicate fails with an "already started" error rather than running the work twice. That gives you deduplication for free.</p>
+
+        <div class="callout callout-tip">
+          <div class="callout-title">Added context: don't fan out too wide from one parent</div>
+          <p>Every child adds events to the <em>parent's</em> history, and Temporal caps one workflow at 2,000 incomplete child workflows at a time. Fanning out to 10,000 orders from a single parent will hit these limits. Start children in batches, or build a tree: the parent starts, say, 100 children, and each of those starts 100 more.</p>
+        </div>
+
+        <h2 id="history-limits">9. History limits and Continue-As-New</h2>
+        <p>Temporal ends a workflow execution whose history exceeds <strong>51,200 events or 50 MB</strong>, and it warns at 10,240 events or 10 MB. The limit exists because replay time grows with history length: replaying 40,000 events takes noticeably longer than replaying 400.</p>
+        <p>Workflows that run indefinitely, such as polling loops, subscription managers or monitors, need <strong>Continue-As-New</strong>. It completes the current execution and immediately starts a new one with the same workflow ID and a fresh, empty history, passing the current state in as input.</p>
+<pre><code class="language-python">@workflow.run
+async def run(self, state: SyncState) -&gt; None:
+    while True:
+        await workflow.execute_activity(
+            process_batch, state.offset,
+            start_to_close_timeout=timedelta(minutes=5),
+        )
+        state.offset += BATCH_SIZE
+        # The SDK tells you when the history is getting long
+        if workflow.info().is_continue_as_new_suggested():
+            workflow.continue_as_new(state)</code></pre>
+        <p>Think of it as recursion without a growing stack: the same function is called again with updated arguments. The old history is kept for the configured retention period and then deleted. For workflows that run for months or years, continue well before the hard limit, for example around 10,000 events, to keep replay fast and predictable.</p>
+
+        <h2 id="task-queues">10. Task queues and deployments</h2>
+        <p>Temporal routes work to workers through named <strong>task queues</strong>. A worker polls one queue and runs only the code registered for it. That gives useful deployment control:</p>
+        <ul>
+          <li>Separate pools for separate queues, for example a high-priority queue served by larger machines and a batch queue served by smaller ones.</li>
+          <li>Activities that need GPUs can be sent to a queue that only GPU workers poll.</li>
+        </ul>
+<pre><code class="language-python">from temporalio.worker import Worker
+
+# A worker that serves the GPU queue
+worker = Worker(
+    client,
+    task_queue="ml-gpu-workers",
+    workflows=[TrainingWorkflow],
+    activities=[run_training_step, evaluate_model],
+)
+
+# Inside a workflow: send this activity to the GPU queue
+await workflow.execute_activity(
+    run_training_step, model_config,
+    task_queue="ml-gpu-workers",
+    start_to_close_timeout=timedelta(hours=2),
+)</code></pre>
+        <p>Rolling deployments work smoothly: old workers finish their in-flight tasks while new workers take new ones. Because of versioning (section 4), new code can go out without killing running workflows. Temporal's Worker Versioning feature goes further and can pin each workflow to the code version it started on.</p>
+
+        <h2 id="fit">11. When Temporal fits, and when it doesn't</h2>
+        <p>Temporal suits multi-step processes that need coordination, error recovery and state that builds up over time:</p>
+        <ul>
+          <li>long-running AI agents whose tool calls need retries and whose state must survive restarts;</li>
+          <li>financial flows where a half-finished transaction must be detected and compensated;</li>
+          <li>infrastructure provisioning across several cloud APIs that takes minutes or hours;</li>
+          <li>customer onboarding and subscription lifecycles that span days or weeks;</li>
+          <li>batch processing with fan-out and aggregation;</li>
+          <li>approval flows with human steps, without polling.</li>
+        </ul>
+        <p>Public examples include Netflix, which reported that moving cloud operations onto Temporal cut transient failures from about 4% to 0.0001%; Datadog, for incident-management workflows that run across days and restarts with a full audit trail; Stripe, for payment workflows; and Coinbase, which replaced a home-grown saga implementation. In each case correctness matters more than raw throughput.</p>
+        <p>Temporal is the wrong tool for:</p>
+        <ul>
+          <li>simple request–response APIs, where persisting every step is pure overhead;</li>
+          <li>high-throughput event streaming; Kafka or Flink handle millions of events per second, and Temporal is not a stream processor;</li>
+          <li>CPU-bound work that needs very low scheduling latency, since every task makes a round trip through the task queue;</li>
+          <li>stateless, short jobs that can simply restart from scratch.</li>
+        </ul>
+
+        <div class="callout callout-note">
+          <div class="callout-title">Summary</div>
+          <p>Temporal makes long-running, multi-step processes reliable by storing each workflow's progress as an append-only event history and replaying it after failures. Its primitives are workflows for orchestration, activities for side effects, signals for outside input, durable timers for waiting, and child workflows for composition. Together they replace a pile of hand-built infrastructure: status tables, cron jobs, retry loops and sagas. The one hard rule is determinism: workflow code must make the same decisions given the same history, so every non-deterministic operation belongs in an activity, and code changes to running workflows go through versioning.</p>
+        </div>
+      </article>
+
+      <aside class="toc-sidebar">
+        <div class="toc-title">Contents</div>
+        <ul class="toc-list">
+          <li><a href="#problem">1. The problem</a></li>
+          <li><a href="#building-blocks">2. Building blocks</a></li>
+          <li><a href="#durability">3. Event history and replay</a></li>
+          <li><a href="#determinism">4. The determinism rule</a></li>
+          <li class="toc-sub"><a href="#versioning">Changing code safely</a></li>
+          <li><a href="#retries">5. Retries, timeouts, heartbeats</a></li>
+          <li><a href="#signals">6. Signals</a></li>
+          <li><a href="#timers">7. Durable timers</a></li>
+          <li><a href="#child-workflows">8. Child workflows</a></li>
+          <li><a href="#history-limits">9. Continue-As-New</a></li>
+          <li><a href="#task-queues">10. Task queues</a></li>
+          <li><a href="#fit">11. When it fits</a></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-col">
+        <div class="footer-brand">
+          <div class="brand-icon">⚡</div>
+          <span>System Design Notes</span>
+        </div>
+        <p class="footer-tagline">Plain-language notes on how real systems are built.</p>
+      </div>
+      <div class="footer-col">
+        <h5>Related notes</h5>
+        <ul>
+          <li><a href="embedding-models-rag-retrieval.html">Embedding Models for AI Apps</a></li>
+          <li><a href="production-rag-indexing-observability.html">RAG in Production: Indexing and Observability</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h5>Repository</h5>
+        <ul>
+          <li><a href="https://github.com/Rishi-11-2/System-Design-Notes" target="_blank">GitHub Repository</a></li>
+          <li><a href="../index.html">All notes</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>Released under MIT License • Open Source Engineering Notes</p>
+    </div>
+  </footer>
+
+  <script src="../assets/js/main.js?v=3.9"></script>
+</body>
+</html>
