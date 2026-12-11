@@ -341,7 +341,7 @@ section:first-child > h2:first-child { margin-top: 0.5em; }
 
 /* Code blocks use one dark surface in every theme, so the highlight.js
    (Monokai) colours always have enough contrast. */
-pre {
+pre:not(.mermaid) {
   background: #1f2228 !important;
   color: #e4e7eb;
   border: 0 !important;
@@ -353,7 +353,7 @@ pre {
   line-height: 1.65;
 }
 pre code, pre code.hljs { background: none !important; color: inherit; padding: 0; }
-pre, pre code, .code-box, code, kbd, samp {
+pre:not(.mermaid), pre:not(.mermaid) code, .code-box, code, kbd, samp {
   font-family: var(--rd-mono) !important;
   font-variant-ligatures: none;
   font-feature-settings: "calt" 0, "liga" 0;
@@ -450,7 +450,10 @@ pre, pre code, .code-box, code, kbd, samp {
 
 .diagram-container, .diagram-wrapper, .mermaid-box, .arch-diagram {
   margin: 2.25em 0;
-  padding: 1.25rem;
+  padding: 1rem 0.75rem;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border-color);
   border-radius: var(--rd-radius);
   background: var(--bg-card);
@@ -509,7 +512,14 @@ pre, pre code, .code-box, code, kbd, samp {
   font-weight: 600;
   border-left-color: var(--primary);
 }
-.toc-sub, .toc-nav .toc-link.toc-sub, .toc-list ul a { padding-left: 1.85rem; font-size: 0.8rem; }
+.toc-sub, .toc-nav .toc-link.toc-sub, .toc-list ul a,
+.toc-list li.toc-sub > a { padding-left: 1.85rem; font-size: 0.8rem; }
+/* Mermaid measures labels at 13px (main.js); render them at that size so boxes fit. */
+.mermaid text, .mermaid .nodeLabel, .mermaid .edgeLabel, .mermaid .label,
+.mermaid tspan, .mermaid .messageText, .mermaid .noteText {
+  font-family: var(--rd-sans) !important;
+  font-size: 13px !important;
+}
 
 /* ---------- Previous / next ---------- */
 
@@ -641,3 +651,19 @@ pre, pre code, .code-box, code, kbd, samp {
   .navbar, .toc-sidebar, .post-sidebar, .back-to-top, #reading-progress, #progress { display: none !important; }
   .prose, .article-content, .post-content { max-width: none; font-size: 11.5pt; }
 }
+
+/* Diagrams written as <pre class="mermaid"> are not code blocks. */
+/* Wide diagrams keep readable text and scroll sideways inside their box. */
+.mermaid { max-width: 100%; overflow-x: auto; }
+
+pre.mermaid {
+  background: none !important;
+  color: inherit;
+  padding: 0;
+  margin: 0 auto;
+  border-radius: 0;
+  white-space: normal;
+}
+
+/* Monokai's comment colour is too dim on the code surface; lift it. */
+pre .hljs-comment, pre .hljs-quote, pre .hljs-meta { color: #a3a89c !important; }

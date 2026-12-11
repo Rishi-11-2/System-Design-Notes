@@ -414,8 +414,31 @@ async function initMermaid(forcedTheme) {
         taskTextOutsideColor: textCol,
         sectionBkgColor: isDark ? '#121519' : (isSepia ? '#e3d9c0' : '#ecebe6'),
         altSectionBkgColor: nodeBkg,
-        fontFamily: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-        fontSize: "14px"
+        fontFamily: "Inter, 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif",
+        fontSize: "13px"
+      },
+      // Sequence diagrams: wrap long messages instead of stretching sideways.
+      sequence: {
+        wrap: true,
+        width: 140,
+        actorMargin: 40,
+        messageMargin: 32,
+        boxMargin: 8,
+        noteMargin: 8,
+        mirrorActors: false
+      },
+      // Timing charts: fixed width and room on the left for section names,
+      // so labels don't collide inside the narrow article column.
+      gantt: {
+        useWidth: 680,
+        leftPadding: 150,
+        rightPadding: 30,
+        topPadding: 50,
+        barHeight: 26,
+        barGap: 8,
+        fontSize: 13,
+        sectionFontSize: 13,
+        numberSectionStyles: 2
       }
     });
 
@@ -429,6 +452,15 @@ async function initMermaid(forcedTheme) {
         el.innerHTML = el.dataset.mermaidSrc;
       }
     });
+
+    // Mermaid sizes each box from the label's measured width, so the web font
+    // must be loaded first or labels get clipped once Inter swaps in.
+    try {
+      await Promise.race([
+        document.fonts.load('13px Inter'),
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ]);
+    } catch (e) { /* measure with whatever font is available */ }
 
     try {
       await mermaid.run();
